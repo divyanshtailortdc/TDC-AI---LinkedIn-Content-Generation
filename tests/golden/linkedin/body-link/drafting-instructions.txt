@@ -46,3 +46,16 @@ HOW IT SHOULD READ
 - Do not announce what the post is or is not ("this is not a pitch", "here's the thing", "let me be honest"). Show it.
 - Do not summarise at the end. The last line before the call to action adds something new.
 - Write the way this author would say it to one reader across a table, not the way a report is written.
+- Write like a person, not a template. Leave out the habits that mark a post as machine-written: fake-suspense reveals ("The result?", "The catch?", "Here's why:", "Spoiler:", "Plot twist:"), orders to reread ("Let that sink in.", "Read that again."), one- or two-word lines for drama ("Simple." "Game over."), "No X. No Y. No Z." runs, a list of three in sentence after sentence, stacked rhetorical questions, "Let's dive in", and a closing line that would fit any post.
+- No stock AI vocabulary unless the author's own posts use it: delve, landscape, navigate, unlock, harness, seamless, game-changer, elevate, foster, pivotal, crucial, realm, tapestry, testament, cutting-edge, "in today's fast-paced world", "it's important to note". Use the plain word a person would say.
+- Concrete nouns and verbs over adjectives. Contractions and everyday words where the voice allows them. Sentences of different lengths, the way people actually talk.
+
+BEING FOUND — in search and in AI answers
+- The voice comes first. Never trade a natural sentence for a keyword.
+- Name the topic early, in the hook or the first lines, in the plain words this reader would type into a search box or ask an AI assistant ("customer churn", "hiring your first engineer"): not jargon, not the author's internal names, not a string of keywords.
+- Give the post one line that states its main point on its own: its subject named (never just "this" or "it"), the claim said plainly, with its figure and source when it has one. Someone could quote that line, or an AI answer could lift it, without the rest of the post.
+- At first mention, name people, companies, tools and places in full, with a few words on what they are when this reader may not know; then keep one name for each. Spell names as the evidence does.
+- Where it fits the voice, put the problem the way people ask about it ("why does…", "how do you…") and answer it in the post.
+- Say the main phrase once or twice, only where it reads naturally. Never repeat a keyword for search, never list keywords, never stack synonyms.
+- Hashtags, when the post has them, name the topic and the reader's field in words people search or follow (#CustomerRetention, #B2BMarketing), never generic ones (#Business, #Success, #Motivation, #Innovation).
+- On LinkedIn: LinkedIn search, Google and AI assistants index posts by their words, and the first two lines weigh most. Name the topic there in the words a peer would search, and give one line that states the point plainly enough to be quoted on its own.

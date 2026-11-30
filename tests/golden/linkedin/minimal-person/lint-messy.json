@@ -106,5 +106,11 @@
     "severity": "warning",
     "message": "\"studies show\" names no source. Name who said it, or leave the claim out.",
     "passed": false
+  },
+  {
+    "rule": "ai_cliche",
+    "severity": "warning",
+    "message": "\"game changer\", \"it changes everything\" read as machine-written. Say it the way the author would, in plain words.",
+    "passed": false
   }
 ]

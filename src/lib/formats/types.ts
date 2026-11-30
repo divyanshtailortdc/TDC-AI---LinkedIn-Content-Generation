@@ -82,6 +82,12 @@ export interface PlatformInfo {
   register: string
   /** How a post opens here, so each platform's version opens its own way. */
   opening: string
+  /**
+   * How people find posts here, beyond the feed: the platform's own search,
+   * and the search engines and AI assistants that index and quote it. For
+   * drafting, alongside the shared findability rules.
+   */
+  discovery: string
 }
 
 export interface FormatSpec {

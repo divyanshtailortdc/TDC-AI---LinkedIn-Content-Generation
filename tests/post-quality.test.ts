@@ -542,7 +542,10 @@ describe('writing rules follow the voice and the author\'s own posts', () => {
   it('derives settings from tone, directness and samples', () => {
     assert.deepStrictEqual(writingSettingsForVoice({ tone: 'candid', directness: 4 }, [{ content: 'My post' }]), {
       skip: ['filler_phrase'],
-      thresholds: { contrastFrames: DEFAULT_WRITING_THRESHOLDS.contrastFrames + 1 },
+      thresholds: {
+        contrastFrames: DEFAULT_WRITING_THRESHOLDS.contrastFrames + 1,
+        dramaFragments: DEFAULT_WRITING_THRESHOLDS.dramaFragments + 2
+      },
       authorText: 'My post'
     })
     assert.deepStrictEqual(writingSettingsForVoice({ tone: 'analytical', directness: 3 }), {

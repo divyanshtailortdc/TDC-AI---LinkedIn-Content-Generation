@@ -25,7 +25,9 @@ export const PLATFORMS: Record<PlatformId, PlatformInfo> = {
     register:
       'Professional and conversational: one idea made through one concrete example, written for peers.',
     opening:
-      'A specific moment, a figure from the evidence, or a claim a peer could disagree with, complete before the fold.'
+      'A specific moment, a figure from the evidence, or a claim a peer could disagree with, complete before the fold.',
+    discovery:
+      'LinkedIn search, Google and AI assistants index posts by their words, and the first two lines weigh most. Name the topic there in the words a peer would search, and give one line that states the point plainly enough to be quoted on its own.'
   },
   x: {
     id: 'x',
@@ -34,7 +36,9 @@ export const PLATFORMS: Record<PlatformId, PlatformInfo> = {
       'Fast, opinionated and news-aware. Works: sharp takes, reactions to what is happening in the field this week, short threads that break down a process or a misconception, one specific number. Falls flat: long build-ups, corporate announcements, anything that needs a picture to make sense.',
     register:
       'Sharp and compressed. One claim or observation, stated plainly, with no preamble and no sign-off. Reads like something said out loud to a peer.',
-    opening: 'The claim itself, in as few words as it takes. No scene-setting.'
+    opening: 'The claim itself, in as few words as it takes. No scene-setting.',
+    discovery:
+      'X search and AI assistants find posts by their words, not their hashtags. Use the plain name of the topic (the tool, the role, the problem) in the post itself; one or two words people search beat a hashtag.'
   },
   threads: {
     id: 'threads',
@@ -44,7 +48,9 @@ export const PLATFORMS: Record<PlatformId, PlatformInfo> = {
     register:
       'Conversational and informal, closer to talking than publishing. An opinion or a question starts a conversation; corporate polish falls flat.',
     opening:
-      'The way the author would start talking: an opinion or an honest question, not a headline.'
+      'The way the author would start talking: an opinion or an honest question, not a headline.',
+    discovery:
+      'Threads search and topic tags surface posts by their words. Name the subject plainly once, the way people talk about it.'
   },
   facebook: {
     id: 'facebook',
@@ -54,7 +60,9 @@ export const PLATFORMS: Record<PlatformId, PlatformInfo> = {
     register:
       'Warm and conversational, written for people who chose to follow the brand. Plain words, a personal angle, and a question people can answer from their own experience.',
     opening:
-      'Something followers recognise from their own life or work: a moment, a person, a familiar problem.'
+      'Something followers recognise from their own life or work: a moment, a person, a familiar problem.',
+    discovery:
+      'Facebook search finds posts by their words and places. Name the subject, and the place or event when there is one, in plain words followers would use.'
   },
   instagram: {
     id: 'instagram',
@@ -64,7 +72,9 @@ export const PLATFORMS: Record<PlatformId, PlatformInfo> = {
     register:
       'Visual first and personal. The caption supports an image: the first line hooks, the rest tells the story behind the visual. Lighter and warmer than LinkedIn, with short paragraphs.',
     opening:
-      'A short line that makes the image make sense, or makes someone stop scrolling to read it. Not a headline.'
+      'A short line that makes the image make sense, or makes someone stop scrolling to read it. Not a headline.',
+    discovery:
+      'Instagram search reads the caption, so the first line and the words people search (the subject, the skill, the place) matter more than a pile of hashtags. Say what the post is about in plain words early.'
   },
   youtube: {
     id: 'youtube',
@@ -74,7 +84,9 @@ export const PLATFORMS: Record<PlatformId, PlatformInfo> = {
     register:
       'Clear and helpful, a knowledgeable person explaining to camera. Plain spoken words; the title says exactly what the viewer gets.',
     opening:
-      'A spoken first line that promises the one thing the viewer will know by the end, then delivers it.'
+      'A spoken first line that promises the one thing the viewer will know by the end, then delivers it.',
+    discovery:
+      'YouTube and Google search read the title, the description and the spoken words. Name the question or how-to the way people type it, early, in the title and the first spoken line.'
   }
 }
 
