@@ -39,13 +39,13 @@ import {
 import { cn } from '@/lib/cn'
 import { PAGE_SIZE, paginate } from '@/lib/pagination'
 import {
-  Check,
   CheckSquare,
   Compass,
   Edit2,
   Link as LinkIcon,
   Loader2,
   MessageSquare,
+  Play,
   Plus,
   Sparkles,
   Square,
@@ -60,6 +60,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   createGoal,
   deleteGoal,
+  resumeGoal,
   suggestGoalsAction,
   updateGoal,
   type GoalPayload
@@ -346,6 +347,29 @@ export function GoalsClient({
         type: 'error',
         title: 'Delete Failed',
         message: err.message || 'Failed to delete goal'
+      })
+    } finally {
+      setActionId(null)
+    }
+  }
+
+  // A paused goal cannot be ticked or run; resuming makes it a normal goal.
+  const handleResume = async (goalId: string) => {
+    setActionId(goalId)
+    try {
+      const resumed = await resumeGoal(goalId, accountId)
+      if (!resumed.success) throw new Error(resumed.error)
+      showToast({
+        type: 'success',
+        title: 'Goal Resumed',
+        message: 'The goal is active again. You can now select it for runs.'
+      })
+    } catch (err: any) {
+      setError(err.message || 'Failed to resume goal')
+      showToast({
+        type: 'error',
+        title: 'Resume Failed',
+        message: err.message || 'Failed to resume goal'
       })
     } finally {
       setActionId(null)
@@ -818,25 +842,17 @@ export function GoalsClient({
                         ? 'Deselect all'
                         : `Select all active (${activeCount})`}
                     </button>
-                    {selectedActiveCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={deselectAll}
-                        className="text-muted hover:text-foreground text-xs font-medium px-2 py-1 transition-colors cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
-                    {selectedActiveCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleGenerateForSelected}
-                        className="bg-accent hover:bg-accent-hover text-background flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                      >
-                        <Wand2 className="h-3 w-3" />
-                        Generate ideas ({selectedActiveCount})
-                      </button>
-                    )}
+                    {/* With every goal ticked, Deselect all already clears. */}
+                    {selectedActiveCount > 0 &&
+                      selectedActiveCount < activeCount && (
+                        <button
+                          type="button"
+                          onClick={deselectAll}
+                          className="text-muted hover:text-foreground text-xs font-medium px-2 py-1 transition-colors cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
                   </div>
                 )}
               </div>
@@ -859,54 +875,46 @@ export function GoalsClient({
                       <div
                         key={g.id}
                         className={cn(
-                          'relative space-y-4 rounded-xl border p-5 transition-all',
+                          'relative space-y-4 rounded-xl border p-5 transition-colors',
                           isSelected
-                            ? 'border-accent/60 bg-accent/4 ring-2 ring-accent/20 shadow-xs'
+                            ? 'border-brand/60 bg-brand/5'
                             : g.isActive
-                              ? 'border-border bg-surface hover:border-border/80'
-                              : 'border-border bg-surface/50 opacity-80'
+                              ? 'border-border bg-surface'
+                              : 'border-border bg-surface/50'
                         )}
                       >
                         <div className="flex items-start justify-between gap-4">
                           <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                            {/* Multi-select Checkbox */}
-                            <div className="pt-0.5">
-                              <label
-                                className={cn(
-                                  'relative flex items-center justify-center cursor-pointer',
-                                  !g.isActive && 'cursor-not-allowed opacity-40'
-                                )}
-                                title={
-                                  g.isActive
-                                    ? isSelected
-                                      ? 'Deselect goal'
-                                      : 'Select goal to generate ideas'
-                                    : 'Resume goal to select'
-                                }
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  disabled={!g.isActive}
-                                  onChange={() => toggleGoalSelection(g.id)}
-                                  className="peer sr-only"
-                                />
-                                <div
-                                  className={cn(
-                                    'flex h-4.5 w-4.5 items-center justify-center rounded-md border transition-all',
-                                    isSelected
-                                      ? 'border-accent bg-accent text-background shadow-xs'
-                                      : 'border-border bg-surface hover:border-accent/60'
-                                  )}
-                                >
-                                  {isSelected && (
-                                    <Check className="h-3 w-3 stroke-3" />
-                                  )}
-                                </div>
-                              </label>
-                            </div>
+                            {/* Ticks the goal for a run; a paused goal can't be ticked. */}
+                            <label
+                              className={cn(
+                                '-m-1.5 flex shrink-0 p-1.5',
+                                g.isActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                              )}
+                              title={
+                                g.isActive
+                                  ? isSelected
+                                    ? 'Deselect goal'
+                                    : 'Select goal to generate ideas'
+                                  : 'Paused. Resume the goal to select it.'
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                disabled={!g.isActive}
+                                onChange={() => toggleGoalSelection(g.id)}
+                                aria-label={`Select ${g.displayTitle}`}
+                                className="accent-brand mt-1 h-4 w-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                              />
+                            </label>
 
-                            <div className="min-w-0 flex-1">
+                            <div
+                              className={cn(
+                                'min-w-0 flex-1',
+                                !g.isActive && 'opacity-70'
+                              )}
+                            >
                               <div className="mb-1 flex flex-wrap items-center gap-2">
                                 <span className="bg-accent/10 text-accent rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase">
                                   {g.objectiveType.replace(/_/g, ' ')}
@@ -914,6 +922,11 @@ export function GoalsClient({
                                 <h3 className="text-foreground text-base font-semibold">
                                   {g.displayTitle}
                                 </h3>
+                                {!g.isActive && (
+                                  <span className="bg-surface-hover text-muted rounded-full px-2 py-0.5 text-[11px] font-medium">
+                                    Paused
+                                  </span>
+                                )}
                                 {goalPlatformsLabel(g.platforms) && (
                                   <span className="border-border text-muted rounded-full border px-2 py-0.5 text-[11px] font-medium">
                                     {goalPlatformsLabel(g.platforms)}
@@ -1001,6 +1014,22 @@ export function GoalsClient({
                             {usageLabel(usage[g.id])}
                           </p>
                           <div className="flex items-center gap-2">
+                            {!g.isActive && (
+                              <button
+                                type="button"
+                                disabled={actionId === g.id}
+                                onClick={() => handleResume(g.id)}
+                                className="border-border text-foreground hover:bg-surface-hover inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                                title="Paused goals are left out of runs and the schedule. Resume to use this goal again."
+                              >
+                                {actionId === g.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5" />
+                                )}
+                                Resume goal
+                              </button>
+                            )}
                             {g.isActive && (
                               <button
                                 type="button"
@@ -1040,38 +1069,6 @@ export function GoalsClient({
         </div>
       </div>
 
-      {/* Floating Bottom Multi-Select Action Bar */}
-      {selectedActiveCount > 0 && !isEditing && (
-        <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-border bg-surface/95 px-5 py-3 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent/20 text-xs font-bold text-accent">
-              {selectedActiveCount}
-            </span>
-            <span className="text-sm font-semibold text-foreground whitespace-nowrap">
-              {selectedActiveCount === 1
-                ? '1 goal selected'
-                : `${selectedActiveCount} goals selected`}
-            </span>
-          </div>
-          <div className="h-4 w-px bg-border" />
-          <button
-            type="button"
-            onClick={deselectAll}
-            className="text-muted hover:text-foreground text-xs font-medium transition-colors cursor-pointer"
-          >
-            Clear
-          </button>
-          <button
-            type="button"
-            onClick={handleGenerateForSelected}
-            className="bg-accent hover:bg-accent-hover text-background flex h-9 items-center gap-2 rounded-xl px-4 text-xs font-semibold shadow-md transition-all hover:scale-[1.02] cursor-pointer whitespace-nowrap"
-          >
-            <Wand2 className="h-4 w-4" />
-            Generate ideas for {selectedActiveCount}{' '}
-            {selectedActiveCount === 1 ? 'goal' : 'goals'}
-          </button>
-        </div>
-      )}
     </div>
   )
 }
