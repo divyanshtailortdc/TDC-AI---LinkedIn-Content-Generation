@@ -1,5 +1,6 @@
 import { findUnsupportedAbsolutes } from '~/lib/ai/skills/ideation/guard'
 import {
+  AI_TELL_PATTERNS,
   CAPABILITY_CLAIMS,
   CONTRAST_FRAME_PATTERNS,
   DEFAULT_REPETITION_LIMITS,
@@ -7,6 +8,7 @@ import {
   FEATURE_SHEET_LIMITS,
   FEATURE_SHEET_PATTERNS,
   FILLER_PHRASE_PATTERNS,
+  GENERIC_OPENING_PATTERNS,
   GENERIC_PHRASE_PATTERNS,
   LIST_LINE_PATTERN,
   MEDIA_NARRATION_PATTERNS,
@@ -98,6 +100,37 @@ export function findMetaStatements(text: string): string[] {
 
 export function findFillerPhrases(text: string): string[] {
   return firstMatches(FILLER_PHRASE_PATTERNS, text)
+}
+
+/**
+ * Stock AI vocabulary and the rhetorical tics of machine-written posts, and
+ * an opening that clears its throat ("In today's…", "Have you ever
+ * wondered…"), checked on the first line only.
+ */
+export function findAiCliches(text: string): string[] {
+  const opening = text.trim().split(/\n/)[0] ?? ''
+  return Array.from(
+    new Set([
+      ...firstMatches(GENERIC_OPENING_PATTERNS, opening),
+      ...firstMatches([...GENERIC_PHRASE_PATTERNS, ...AI_TELL_PATTERNS], text)
+    ])
+  )
+}
+
+/**
+ * Sentences of one or two words used for drama ("Simple." "Game over."). A
+ * list item or a question is not one; a few read as rhythm, a run of them as
+ * a template.
+ */
+export function findDramaFragments(text: string): string[] {
+  return text
+    .split(/\n+|(?<=[.!])\s+/)
+    .map(s => s.trim())
+    .filter(s => /[.!]$/.test(s) && !LIST_LINE_PATTERN.test(s))
+    .filter(s => {
+      const n = s.split(/\s+/).filter(w => /\p{L}/u.test(w)).length
+      return n >= 1 && n <= 2
+    })
 }
 
 export function countEmDashes(text: string): number {

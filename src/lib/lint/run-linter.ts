@@ -13,6 +13,8 @@ import {
   countContrastFrames,
   countEmDashes,
   ctaSimilarity,
+  findAiCliches,
+  findDramaFragments,
   findExperienceClaims,
   findFillerPhrases,
   findMetaStatements,
@@ -810,6 +812,32 @@ export function runLinter(opts: LintOptions): LintFinding[] {
     warn(
       'filler_phrase',
       `${quoted(filler)} is throat-clearing. Say the point.`
+    )
+  }
+
+  // Banned words are reported above, so a cliché that overlaps one is not
+  // reported twice; nor is a cliché inside a longer one.
+  const overlaps = (a: string, b: string) => a.includes(b) || b.includes(a)
+  const cliches = notAuthors(findAiCliches(prose))
+    .filter(c => !detectedBanned.some(word => overlaps(c, word)))
+    .filter((c, _, all) => !all.some(other => other !== c && other.includes(c)))
+  if (cliches.length > 0) {
+    warn(
+      'ai_cliche',
+      `${quoted(cliches)} ${cliches.length === 1 ? 'reads' : 'read'} as machine-written. Say it the way the author would, in plain words.`
+    )
+  }
+
+  // An author whose own posts already run on short fragments writes that way.
+  const fragments = findDramaFragments(prose)
+  const authorFragments = authorText ? findDramaFragments(authorText).length : 0
+  if (
+    fragments.length > limits.dramaFragments &&
+    authorFragments <= limits.dramaFragments
+  ) {
+    warn(
+      'drama_fragments',
+      `${fragments.length} one- or two-word sentences (${quoted(fragments.slice(0, 3))}) read as a template. Fold most of them into the sentences around them.`
     )
   }
 

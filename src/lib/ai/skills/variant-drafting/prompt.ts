@@ -33,6 +33,8 @@ import {
 } from '../../context-blocks'
 import { CASUAL_TRUTH_RULES, casualStyleRules } from '../shared/casual-rules'
 import { renderIdeaEvidence } from '../shared/evidence'
+import { findabilityRules } from '../shared/findability'
+import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
 import type { VariantDraft } from './schema'
@@ -136,6 +138,10 @@ ${
 - Never ask for engagement for its own sake ("comment YES", "tag a friend", "like if you agree").
 - Write the way this author would say it to one reader, not the way a report is written.`
 }
+${NATURAL_WRITING_RULES}
+
+BEING FOUND — in search and in AI answers (each request says how its platform's search works)
+${findabilityRules(style)}
 ${feedback ? `\nREVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them\n${feedback}\n` : ''}`
 }
 
@@ -337,6 +343,7 @@ export function buildFormatPrompt(
     `PLATFORM: ${platform.label}`,
     `How posts read here: ${spec.register ?? platform.register}`,
     `How posts open here: ${spec.opening ?? platform.opening} Do not reuse the idea's opening concept word for word.`,
+    `How people find posts here: ${platform.discovery}`,
     ...(note?.audience
       ? [`Who follows this author on ${platform.label}: ${note.audience}. Write for them.`]
       : []),
