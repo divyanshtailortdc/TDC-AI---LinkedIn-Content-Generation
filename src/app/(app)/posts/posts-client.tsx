@@ -392,6 +392,29 @@ function inDateRange(value: Date | string, from: string, to: string): boolean {
   return true
 }
 
+/** What narrows the list before the platform tabs and status chips do. */
+type ListScope = {
+  runId: string | null
+  from: string
+  to: string
+  /** Trimmed and lowercased; empty matches every post. */
+  query: string
+}
+
+/** Whether a post is in the run, the date range and the search. */
+function inScope(p: PostDetail, { runId, from, to, query }: ListScope): boolean {
+  if (runId && p.runId !== runId) return false
+  if (!inDateRange(p.createdAt, from, to)) return false
+  if (query) {
+    // Tags are searched as shown in the preview (#tag), whether or not they
+    // were stored with the #, so "#tag" and "tag" both find them.
+    const tags = (p.hashtags || []).map(t => `#${t.replace(/^#+/, '')}`)
+    const haystack = `${p.hook} ${p.body} ${p.accountName} ${tags.join(' ')}`.toLowerCase()
+    if (!haystack.includes(query)) return false
+  }
+  return true
+}
+
 /**
  * The list as shown: posts already narrowed by platform, dates and search,
  * with the hidden and status filters applied, in the chosen order. Hidden
@@ -648,28 +671,19 @@ export function PostsClientInner({
   // Posts matching the run, the dates and the search: what the platform tabs
   // and status chips then narrow. All posts here already belong to the
   // active identity (scoped server-side).
-  const basePosts = useMemo(() => {
-    const query = deferredQuery.trim().toLowerCase()
-    return posts.filter(p => {
-      if (filterRunId && p.runId !== filterRunId) return false
-      if (!inDateRange(p.createdAt, dateFrom, dateTo)) return false
-      if (query) {
-        // Tags are searched as shown in the preview (#tag), whether or not they
-        // were stored with the #, so "#tag" and "tag" both find them.
-        const tags = (p.hashtags || []).map(t => `#${t.replace(/^#+/, '')}`)
-        const haystack =
-          `${p.hook} ${p.body} ${p.accountName} ${tags.join(' ')}`.toLowerCase()
-        if (!haystack.includes(query)) return false
-      }
-      return true
-    })
-  }, [posts, filterRunId, dateFrom, dateTo, deferredQuery])
+  const scope = useMemo<ListScope>(
+    () => ({
+      runId: filterRunId,
+      from: dateFrom,
+      to: dateTo,
+      query: deferredQuery.trim().toLowerCase()
+    }),
+    [filterRunId, dateFrom, dateTo, deferredQuery]
+  )
+  const basePosts = useMemo(() => posts.filter(p => inScope(p, scope)), [posts, scope])
 
   const platformPosts = useMemo(
-    () =>
-      platformFilter
-        ? basePosts.filter(p => p.platform === platformFilter)
-        : basePosts,
+    () => (platformFilter ? basePosts.filter(p => p.platform === platformFilter) : basePosts),
     [basePosts, platformFilter]
   )
 
@@ -836,25 +850,26 @@ export function PostsClientInner({
     }
   }
 
-  // ---- Select: tick posts, or every post shown, and delete them together ----
+  // ---- Select: every card has a checkbox; ticking one brings up the bar
+  // with Select all and Delete, and it goes away once nothing is ticked ----
 
-  const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [isLoadingAll, setIsLoadingAll] = useState(false)
   // Only the posts the list shows count, so a filter changed meanwhile never
-  // deletes posts out of sight. With none shown there is nothing to select.
-  const canSelect = filteredPosts.length > 0
-  const inSelectMode = selecting && canSelect
+  // deletes posts out of sight.
   const selectedIds = filteredPosts.filter(p => selected.has(p.id)).map(p => p.id)
-  const allSelected = canSelect && selectedIds.length === filteredPosts.length
+  const hasSelection = selectedIds.length > 0
+  // With older batches still to load, "all" isn't on hand yet.
+  const allSelected =
+    nextCursor === null && hasSelection && selectedIds.length === filteredPosts.length
 
-  // Select all has to mean every post, so the older batches not loaded yet
-  // come in first.
-  const startSelecting = async () => {
+  // Select all means every post the filters show, on every page, so the
+  // older batches not loaded yet come in first.
+  const selectAll = async () => {
     let cursor = nextCursor
+    const more: PostDetail[] = []
     if (cursor !== null) {
       setIsLoadingAll(true)
-      const more: PostDetail[] = []
       try {
         while (cursor !== null) {
           const res = await loadMorePosts(cursor || null)
@@ -875,12 +890,12 @@ export function PostsClientInner({
       })
       setNextCursor(cursor)
     }
-    setSelecting(true)
-  }
-
-  const stopSelecting = () => {
-    setSelecting(false)
-    setSelected(new Set())
+    // The batches just loaded go through the list's filters too.
+    const loaded = more.filter(
+      p => inScope(p, scope) && (!platformFilter || p.platform === platformFilter)
+    )
+    const shown = queueOf([...platformPosts, ...loaded], statusFilter, showHidden, sortOrder)
+    setSelected(new Set(shown.map(p => p.id)))
   }
 
   const setPostSelected = (id: string, on: boolean) =>
@@ -1040,7 +1055,6 @@ export function PostsClientInner({
     onDelete: () => setPendingDelete([post.id]),
     onApprove: () => void approvePost(post),
     onReject: () => setPendingReject(post),
-    selecting: inSelectMode,
     selected: selected.has(post.id),
     onSelectChange: (on: boolean) => setPostSelected(post.id, on)
   })
@@ -1345,30 +1359,6 @@ export function PostsClientInner({
                   </button>
                 ))}
               </div>
-              {/* Ticks posts to delete them together; the bar below the list
-                  has Select all and Delete. */}
-              {canSelect && (
-                <button
-                  type="button"
-                  aria-pressed={inSelectMode}
-                  onClick={() => (inSelectMode ? stopSelecting() : void startSelecting())}
-                  disabled={isLoadingAll}
-                  className={buttonClassName({
-                    variant: 'secondary',
-                    size: 'sm',
-                    className: cn('h-9', FOCUS_RING)
-                  })}
-                >
-                  {isLoadingAll ? (
-                    <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
-                  ) : inSelectMode ? (
-                    <X aria-hidden className="h-4 w-4" />
-                  ) : (
-                    <SquareCheck aria-hidden className="h-4 w-4" />
-                  )}
-                  {inSelectMode ? 'Cancel' : 'Select'}
-                </button>
-              )}
             </div>
           </div>
 
@@ -1561,38 +1551,46 @@ export function PostsClientInner({
             </nav>
           )}
 
-          {/* While selecting: how many are ticked, Select all (every post
-              the filters show, on every page), and Delete. */}
-          {inSelectMode && (
-            <div className="pointer-events-none sticky bottom-0 z-20 pt-2">
+          {/* Only while posts are ticked: how many, Select all (every post
+              the filters show, on every page), and Delete. Unticking the
+              last one takes it away. */}
+          {hasSelection && (
+            // Kept clear of the Help button in the bottom right corner.
+            <div className="pointer-events-none sticky bottom-0 z-20 pt-2 pr-12">
               <div
                 role="region"
                 aria-label="Selected posts"
-                className="border-border bg-surface pointer-events-auto mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border p-2 pl-4 shadow-lg"
+                className="border-border bg-surface pointer-events-auto mx-auto flex w-fit max-w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border p-2 pl-3 shadow-lg motion-safe:animate-[dialog-in_200ms_cubic-bezier(0.16,1,0.3,1)] sm:gap-x-4 sm:pl-4"
               >
-                <p className="text-foreground text-sm font-medium tabular-nums">
+                <p aria-live="polite" className="text-foreground text-sm font-medium tabular-nums">
                   {selectedIds.length} selected
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      setSelected(
-                        allSelected ? new Set() : new Set(filteredPosts.map(p => p.id))
-                      )
-                    }
+                    disabled={isLoadingAll}
+                    onClick={() => (allSelected ? setSelected(new Set()) : void selectAll())}
                     className={buttonClassName({
                       variant: 'secondary',
                       size: 'sm',
                       className: FOCUS_RING
                     })}
                   >
-                    <SquareCheck aria-hidden className="h-3.5 w-3.5" />
-                    {allSelected ? 'Unselect all' : `Select all ${filteredPosts.length}`}
+                    {isLoadingAll ? (
+                      <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      // Left out on a phone, so the bar fits on one line.
+                      <SquareCheck aria-hidden className="hidden h-3.5 w-3.5 sm:block" />
+                    )}
+                    {allSelected
+                      ? 'Unselect all'
+                      : nextCursor === null
+                        ? `Select all ${filteredPosts.length}`
+                        : 'Select all'}
                   </button>
                   <button
                     type="button"
-                    disabled={selectedIds.length === 0}
+                    disabled={isLoadingAll}
                     onClick={() => setPendingDelete(selectedIds)}
                     className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-[13px] font-semibold text-white transition-colors hover:bg-rose-700 focus-visible:ring-2 focus-visible:ring-rose-500/50 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-[#1b1b1f]"
                   >
@@ -1600,18 +1598,6 @@ export function PostsClientInner({
                     {allSelected && selectedIds.length > 1
                       ? `Delete all ${selectedIds.length}`
                       : `Delete ${selectedIds.length}`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={stopSelecting}
-                    aria-label="Stop selecting"
-                    title="Stop selecting"
-                    className={cn(
-                      'text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg',
-                      FOCUS_RING
-                    )}
-                  >
-                    <X aria-hidden className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -1640,8 +1626,7 @@ type PostItemProps = {
   onDelete: () => void
   onApprove: () => void
   onReject: () => void
-  /** Select mode: it shows a checkbox, and a click ticks it instead of opening the post. */
-  selecting: boolean
+  /** Its checkbox is ticked, for Select all and Delete in the selection bar. */
   selected: boolean
   onSelectChange: (selected: boolean) => void
 }
@@ -2116,26 +2101,10 @@ function PostMenu({
 }
 
 /**
- * The whole card opens the post: a link stretched over it, with the menu and
- * footer action above it. While selecting, a click ticks the card instead; its
- * checkbox is the control keyboards and screen readers use.
+ * The whole card opens the post: a link stretched over it, with the checkbox,
+ * menu and footer action above it.
  */
-function CardCover({
-  post,
-  href,
-  selecting,
-  selected,
-  onSelectChange
-}: Pick<PostItemProps, 'post' | 'href' | 'selecting' | 'selected' | 'onSelectChange'>) {
-  if (selecting) {
-    return (
-      <div
-        aria-hidden
-        onClick={() => onSelectChange(!selected)}
-        className="absolute inset-0 z-0 cursor-pointer rounded-[inherit]"
-      />
-    )
-  }
+function CardCover({ post, href }: Pick<PostItemProps, 'post' | 'href'>) {
   return (
     <Link
       href={href}
@@ -2145,7 +2114,10 @@ function CardCover({
   )
 }
 
-/** A card's or row's checkbox while selecting. */
+/**
+ * A card's or row's checkbox, always shown. Its label pads it out to a larger
+ * target, so a near miss ticks it rather than opening the post.
+ */
 function SelectBox({
   post,
   selected,
@@ -2153,17 +2125,20 @@ function SelectBox({
   className
 }: Pick<PostItemProps, 'post' | 'selected' | 'onSelectChange'> & { className?: string }) {
   return (
-    <input
-      type="checkbox"
-      checked={selected}
-      onChange={e => onSelectChange(e.target.checked)}
-      aria-label={`Select: ${post.hook}`}
+    <label
       className={cn(
-        'accent-accent pointer-events-auto h-4 w-4 shrink-0 cursor-pointer',
-        FOCUS_RING,
+        'pointer-events-auto relative -m-1.5 flex shrink-0 cursor-pointer items-center justify-center p-1.5',
         className
       )}
-    />
+    >
+      <input
+        type="checkbox"
+        checked={selected}
+        onChange={e => onSelectChange(e.target.checked)}
+        aria-label={`Select: ${post.hook}`}
+        className={cn('accent-accent h-4 w-4 cursor-pointer rounded', FOCUS_RING)}
+      />
+    </label>
   )
 }
 
@@ -2173,7 +2148,7 @@ function SelectBox({
  * next (Approve while it awaits review).
  */
 function PostCard(props: PostItemProps) {
-  const { post, href, mounted, reviewable, selecting, selected } = props
+  const { post, href, mounted, reviewable, selected } = props
   const format = formatOf(post.formatId)
   const spec = FORMATS[format]
   const badge = mediaBadge(post)
@@ -2183,7 +2158,7 @@ function PostCard(props: PostItemProps) {
     <article
       className={cn(
         'group bg-surface relative flex flex-col rounded-2xl border shadow-xs transition-[border-color,box-shadow] hover:shadow-sm motion-reduce:transition-none',
-        selecting && selected
+        selected
           ? 'border-brand/60 ring-brand/20 ring-2'
           : 'border-border hover:border-foreground/20'
       )}
@@ -2191,7 +2166,6 @@ function PostCard(props: PostItemProps) {
       <CardCover {...props} />
 
       <div className="pointer-events-none relative flex items-center gap-2 px-4 pt-4">
-        {selecting && <SelectBox {...props} />}
         <PlatformMark platform={post.platform} colored className="h-5 w-5 shrink-0" />
         <span
           className="text-foreground min-w-0 truncate text-[13px] font-semibold"
@@ -2208,6 +2182,11 @@ function PostCard(props: PostItemProps) {
 
       <div className="pointer-events-none px-4 pt-3">
        <div className="relative">
+        {/* Its checkbox, on the picture's top left so the header keeps its room. */}
+        <SelectBox
+          {...props}
+          className="absolute top-2 left-2 z-10 m-0 rounded-md bg-white/95 shadow-sm dark:bg-neutral-900/90"
+        />
         {/* Deleted from its platform: a red tag on the picture's top right. */}
         <DeletedFromPlatformTag
           post={post}
@@ -2291,7 +2270,7 @@ function PostCard(props: PostItemProps) {
 
 /** One post as a row, for the list view: the card's facts in a line. */
 function PostRow(props: PostItemProps) {
-  const { post, href, mounted, reviewable, selecting, selected } = props
+  const { post, href, mounted, reviewable, selected } = props
   const spec = FORMATS[formatOf(post.formatId)]
   const picture = thumbnailSourceOf(post)
   const figure = postFigure(post)
@@ -2299,11 +2278,11 @@ function PostRow(props: PostItemProps) {
     <div
       className={cn(
         'group relative flex items-center gap-3 px-4 py-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl motion-reduce:transition-none',
-        selecting && selected ? 'bg-brand/5' : 'hover:bg-surface-hover/50'
+        selected ? 'bg-brand/5' : 'hover:bg-surface-hover/50'
       )}
     >
       <CardCover {...props} />
-      {selecting && <SelectBox {...props} className="relative" />}
+      <SelectBox {...props} />
       <div className="pointer-events-none relative shrink-0">
         {picture ? (
           <Thumbnail

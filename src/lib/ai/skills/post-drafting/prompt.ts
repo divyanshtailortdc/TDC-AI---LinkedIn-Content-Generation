@@ -30,6 +30,7 @@ import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
+import { postContentTypes, renderSkillsBlock } from '@/lib/skill-library'
 import type { DraftGenerationResult } from './schema'
 
 /** The exemplars that teach rhythm better than any slider can. */
@@ -159,6 +160,12 @@ export function buildPrompt(
       : ''
   // Only for an idea made from a shared post, so every other prompt stays as it was.
   const reference = renderReferenceForDrafting(idea.reference)
+  // In the prompt, not the cached instructions: a carousel's skills differ
+  // from its run's other posts, whose instructions it shares.
+  const skills = renderSkillsBlock(ctx.skills, {
+    contentTypes: postContentTypes(mediaFormat),
+    platforms: [platformOf(ctx).id]
+  })
 
   return `Write the post for this approved idea.
 ${recent}${habits}
@@ -172,7 +179,7 @@ Reader takeaway: ${idea.audienceTakeaway || ''}
 
 EVIDENCE YOU MAY USE (nothing outside this):
 ${renderIdeaEvidence(idea.supportingEvidence)}
-${reference ? `\n${reference}\n` : ''}
+${reference ? `\n${reference}\n` : ''}${skills ? `\n${skills}\n` : ''}
 Produce:
 1. hook — at most ${constraints.hook_max_chars} characters, a complete thought that survives the fold
 2. body — the rest of the post after the hook; do not repeat the hook. Plain text; hook and body together about ${constraints.target_chars} characters${

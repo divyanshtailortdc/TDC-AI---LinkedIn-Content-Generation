@@ -11,6 +11,7 @@ import type {
 } from '~/lib/ai/skills/media-brief/schema'
 import { renderBrandForArtDirector } from '~/lib/brand/prompt'
 import { DEFAULT_BRAND_THEME } from '~/lib/brand/theme'
+import { renderSkillsBody } from '~/lib/skill-library'
 
 /**
  * What the art director knows about a post besides its text: the goal it
@@ -25,6 +26,7 @@ export type MediaBriefContext = Pick<
   | 'evidence'
   | 'accountName'
   | 'accountContext'
+  | 'imageSkills'
   | 'goal'
   | 'idea'
   | 'knowledge'
@@ -86,11 +88,16 @@ export function buildMediaBriefContext(
   // there was analyzed.
   const platform = platformOf(ctx)
   const look = visualIdentityFor(ctx.platformInsights, platform.id)
+  const imageSkills = renderSkillsBody(ctx.skills, {
+    contentTypes: ['image'],
+    platforms: [platform.id]
+  })
   return {
     thesis: idea?.thesis || idea?.coreArgument || idea?.title || null,
     evidence,
     accountName: ctx.account.name,
     accountContext: renderMediaContext(ctx),
+    ...(imageSkills ? { imageSkills } : {}),
     goal: goal
       ? {
           title: goal.title,

@@ -37,6 +37,7 @@ import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
+import { postContentTypes, renderSkillsBlock } from '@/lib/skill-library'
 import type { VariantDraft } from './schema'
 import { GOAL_HEADING } from '../post-drafting/prompt'
 
@@ -333,6 +334,15 @@ export function buildFormatPrompt(
     spec.structure === 'script'
       ? renderInsightsForVideo(ctx.platformInsights, spec.platform)
       : renderInsightsForDrafting(ctx.platformInsights?.[spec.platform], spec.platform)
+  // This format's skills: a video's script takes video skills, a post that
+  // is or may become a carousel takes carousel skills too.
+  const skills = renderSkillsBlock(ctx.skills, {
+    contentTypes: postContentTypes(
+      media?.mayChooseCarousel ? 'carousel' : media?.format,
+      { script: spec.structure === 'script' }
+    ),
+    platforms: [spec.platform]
+  })
 
   const lines = [
     `Write the ${spec.label} for this idea.`,
@@ -365,6 +375,7 @@ export function buildFormatPrompt(
     `- ${emojiRule(ctx, spec)}`,
     `- Links: ${linkRule(ctx, spec)}`,
     ...(visual ? [`- Media: ${visual}`] : []),
+    ...(skills ? ['', skills] : []),
     ...(siblingOpenings.length > 0
       ? [
           '',

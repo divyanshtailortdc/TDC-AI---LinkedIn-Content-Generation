@@ -49,6 +49,9 @@ THE SLIDES, in swipe order, with the words each one carries (separated by /)
 ${slides}
 
 ${section('WHO POSTS IT AND WHO SEES IT', ctx.accountContext)}${section(
+    "THIS ACCOUNT'S SKILLS FOR IMAGES — follow them wherever they bear on this image",
+    ctx.imageSkills
+  )}${section(
     'WHAT THE ACCOUNT OFFERS — the only products or services a slide may show',
     (ctx.offerings || []).map(o => `- ${o}`).join('\n')
   )}${section(

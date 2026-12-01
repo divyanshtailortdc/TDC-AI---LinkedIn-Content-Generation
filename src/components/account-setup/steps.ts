@@ -1,6 +1,7 @@
 import { IDENTITY_PATH } from '@/lib/identity-path'
 import {
   BookOpen,
+  GraduationCap,
   Mic,
   Play,
   SlidersHorizontal,
@@ -55,6 +56,15 @@ export const SETUP_STEPS: SetupStep[] = [
     icon: SlidersHorizontal,
     title: 'Preferences',
     description: 'What gets written, how it sounds, and what to avoid.'
+  },
+  {
+    key: 'skills',
+    label: 'Skills',
+    path: '/skills',
+    icon: GraduationCap,
+    title: 'Skills',
+    description: 'Expertise the AI adds for your field, readers, platforms and content.',
+    optional: true
   },
   {
     key: 'runs',
