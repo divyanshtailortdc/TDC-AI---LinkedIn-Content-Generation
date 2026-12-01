@@ -424,6 +424,11 @@ export interface DeriveMediaBriefInput {
   accountName?: string
   /** Who posts and who sees it, from renderMediaContext. */
   accountContext?: string
+  /**
+   * The identity's skills for images (src/lib/skill-library), without a
+   * heading; absent when none applies.
+   */
+  imageSkills?: string
   /** Visual direction already chosen for this post: the reviewer's, or the approved idea's. */
   direction?: string
   goal?: MediaGoal | null

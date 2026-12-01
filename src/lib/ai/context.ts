@@ -19,6 +19,12 @@ import { resolveBrandTheme, type ResolvedBrandTheme } from '@/lib/brand/theme'
 import { getPlatform } from '@/lib/platforms'
 import { DEFAULT_FORMAT } from '@/lib/formats'
 import { insightsInUse, type InsightRow } from '@/lib/profile-insights/in-use'
+import {
+  cleanDisabledSkills,
+  cleanIdentitySkills,
+  resolveSkills,
+  skillProfileOf
+} from '@/lib/skill-library'
 import { isOldNews } from '~/lib/intel/settings'
 import { loadReviewHistory } from './review-history'
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
@@ -163,6 +169,8 @@ export async function loadGenerationContext(
         .filter(g => g.isActive)
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
 
+  const prefs = resolvePreferences(preferences, voice, platform)
+
   return {
     account,
     voice: voice ?? null,
@@ -176,12 +184,27 @@ export async function loadGenerationContext(
     selectedGoals,
     primaryGoal: selectedGoals[0] ?? null,
     preferencesId: preferences?.id ?? null,
-    prefs: resolvePreferences(preferences, voice, platform),
+    prefs,
     history,
     brand,
     platform,
     // What its profiles showed, while they are still this identity's.
-    platformInsights: insightsInUse(insightRows, account)
+    platformInsights: insightsInUse(insightRows, account),
+    // Its own skills and the shared ones matched to it; each prompt picks
+    // those for its content and platform. Checks never read them.
+    skills: full
+      ? resolveSkills({
+          profile: skillProfileOf({
+            account,
+            audiences,
+            channelAudiences: Object.values(prefs.channels.settings).map(
+              note => note?.audience
+            )
+          }),
+          identitySkills: cleanIdentitySkills(preferences?.identitySkills),
+          disabledShared: cleanDisabledSkills(preferences?.disabledSkills)
+        })
+      : []
   }
 }
 

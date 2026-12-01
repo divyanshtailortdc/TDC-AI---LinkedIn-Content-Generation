@@ -14,7 +14,12 @@ import type { GenerationContext } from '../../context'
 import { runSkill, SkillError } from '../../run-skill'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../../usage'
 import { toDraft } from './guard'
-import { buildInstructions, renderAnalysis, renderPlatformBlock } from './prompt'
+import {
+  buildInstructions,
+  renderAnalysis,
+  renderMediaPostSkills,
+  renderPlatformBlock
+} from './prompt'
 import { mediaPostProblems, type MediaCheckContext } from './quality'
 import {
   MediaPostItemSchema,
@@ -164,6 +169,7 @@ export function buildRewritePrompt(
 ): string {
   const { kind, draft, part } = input
   const instruction = input.instruction?.trim()
+  const skills = renderMediaPostSkills(ctx, [draft.platform])
   return [
     `The author uploaded this ${kind} and a post was written from it for the platform below.`,
     '',
@@ -175,6 +181,7 @@ export function buildRewritePrompt(
     '',
     renderPlatformBlock(ctx, draft.platform, draft.formatId, kind),
     '',
+    ...(skills ? [skills, ''] : []),
     'THE POST AS IT STANDS',
     renderPost(draft),
     '',

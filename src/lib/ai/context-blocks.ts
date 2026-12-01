@@ -17,6 +17,7 @@ import { getPlatform, type PlatformId, type PlatformSpec } from '@/lib/platforms
 import { parseAccountType } from '@/lib/identity-profile'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
+import type { ActiveSkill } from '@/lib/skill-library'
 import {
   goalServes,
   isCasualStyle,
@@ -212,6 +213,13 @@ export interface GenerationContext {
    * them, means nothing was learned there: prompts read as they did before.
    */
   platformInsights?: PlatformInsights
+  /**
+   * The skills that apply to this identity (src/lib/skill-library): its own,
+   * then the shared ones matched to it. Each prompt picks those for its
+   * content and platform (renderSkillsBlock); absent or empty, prompts read
+   * as they did before skills existed.
+   */
+  skills?: ActiveSkill[]
 }
 
 /**
@@ -244,13 +252,19 @@ function toEmojiLevel(policy: string | null | undefined): EmojiLevel {
  * back to the defaults a new voice config starts with.
  */
 type PreferencesRow = typeof preferencesTable.$inferSelect
+type OptionalPreferenceColumns =
+  | 'enabledFormats'
+  | 'channelSettings'
+  | 'identitySkills'
+  | 'disabledSkills'
 
 export function resolvePreferences(
-  // The channel columns are optional so a row read before they existed (or
-  // built by a caller that does not care about channels) still resolves.
+  // The channel and skill columns are optional so a row read before they
+  // existed (or built by a caller that does not care about them) still
+  // resolves. Skills are not resolved here: loadGenerationContext does that.
   row:
-    | (Omit<PreferencesRow, 'enabledFormats' | 'channelSettings'> &
-        Partial<Pick<PreferencesRow, 'enabledFormats' | 'channelSettings'>>)
+    | (Omit<PreferencesRow, OptionalPreferenceColumns> &
+        Partial<Pick<PreferencesRow, OptionalPreferenceColumns>>)
     | undefined
     | null,
   voice?: VoiceConfig | null,

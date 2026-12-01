@@ -1,0 +1,2 @@
+ALTER TABLE "preferences" ADD COLUMN "identity_skills" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "preferences" ADD COLUMN "disabled_skills" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -461,6 +461,11 @@ export const preferencesTable = pgTable('preferences', {
     .$type<Record<string, { audience?: string; tone?: string; style?: string }>>()
     .default({})
     .notNull(),
+  // The identity's own skills (src/lib/skill-library, IdentitySkill), read
+  // through cleanIdentitySkills, and the slugs of the shared skills it
+  // switched off. Kept here because every generation already loads this row.
+  identitySkills: jsonb('identity_skills').$type<unknown[]>().default([]).notNull(),
+  disabledSkills: jsonb('disabled_skills').$type<string[]>().default([]).notNull(),
   ...commonFieldDefs.dates
 })
 

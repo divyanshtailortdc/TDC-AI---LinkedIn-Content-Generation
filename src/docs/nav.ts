@@ -95,6 +95,13 @@ export const DOCS_NAV: DocNavSection[] = [
           'How many ideas a run proposes, and what to stay away from.'
       },
       {
+        title: 'Skills',
+        icon: 'skills',
+        slug: 'account-setup/skills',
+        description:
+          'Expertise the AI adds for your field, readers, platforms and content.'
+      },
+      {
         title: 'Starting a Run',
         icon: 'play',
         slug: 'account-setup/runs',
