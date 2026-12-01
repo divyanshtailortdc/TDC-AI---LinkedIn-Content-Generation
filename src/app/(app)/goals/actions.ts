@@ -234,6 +234,29 @@ export async function suggestGoalsAction(
   }
 }
 
+/**
+ * Makes a paused goal active again, so runs offer it and the schedule uses
+ * it. Goals are paused by AI setup (a new goal added while another is active)
+ * and by switching company; this is the way back.
+ */
+export async function resumeGoal(rawGoalId: string, rawAccountId: string) {
+  const user = await requireUser()
+  return setupAction(async () => {
+    const goalId = parseSetupPayload(GoalIdSchema, rawGoalId)
+    const accountId = parseSetupPayload(AccountIdSchema, rawAccountId)
+    await requireOwnedAccount(user.id, accountId)
+    await db
+      .update(goalsTable)
+      .set({ isActive: true, updatedAt: new Date() })
+      .where(
+        and(eq(goalsTable.id, goalId), eq(goalsTable.accountId, accountId))
+      )
+
+    revalidateGoals()
+    return {}
+  })
+}
+
 export async function deleteGoal(rawGoalId: string, rawAccountId: string) {
   const user = await requireUser()
   return setupAction(() => removeGoal(user, rawGoalId, rawAccountId))

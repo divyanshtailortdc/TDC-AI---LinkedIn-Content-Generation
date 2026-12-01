@@ -14,6 +14,8 @@ import {
   type GenerationContext
 } from '../../context'
 import { renderExemplars } from '../post-drafting/prompt'
+import { findabilityRules } from '../shared/findability'
+import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { featureGroups } from './features'
 import { renderSkillsBlock } from '@/lib/skill-library'
 import type { MediaAnalysis } from './schema'
@@ -129,6 +131,10 @@ ${MEDIA_MESSAGE_RULES}
 
 HOW THE POSTS READ
 ${MEDIA_WRITING_RULES}
+${NATURAL_WRITING_RULES}
+
+BEING FOUND — in search and in AI answers (each platform below says how its search works)
+${findabilityRules('professional')}
 
 CLOSING QUESTION
 ${renderClosingBlock(ctx)}`
@@ -218,6 +224,7 @@ export function renderPlatformBlock(
     })`,
     `How posts read here: ${spec.register ?? info.register}`,
     `Opening: ${spec.opening ?? info.opening}`,
+    `Being found: ${info.discovery}`,
     `Length: the hook, body, call to action and hashtags together must stay under ${spec.limits.maxChars} characters${counted}; aim for about ${spec.limits.targetChars}.`,
     spec.limits.foldChars
       ? `The hook must be a complete thought within the first ${spec.limits.foldChars} characters, before "more".`

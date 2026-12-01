@@ -18,6 +18,8 @@ export type WritingCheck =
   | 'filler_phrase'
   | 'copied_source_text'
   | 'repeated_cta'
+  | 'ai_cliche'
+  | 'drama_fragments'
   // Checked for posts written from uploaded media (media-post/quality.ts),
   // not by runLinter.
   | 'promotional_language'
@@ -36,13 +38,16 @@ export interface WritingThresholds {
   copiedRunWords: number
   /** Similarity, 0 to 1, at which two closing asks read as the same ask. */
   sameCtaSimilarity: number
+  /** One- or two-word sentences ("Simple." "Game over.") allowed in one post. */
+  dramaFragments: number
 }
 
 export const DEFAULT_WRITING_THRESHOLDS: WritingThresholds = {
   contrastFrames: 2,
   emDashes: 3,
   copiedRunWords: 8,
-  sameCtaSimilarity: 0.7
+  sameCtaSimilarity: 0.7,
+  dramaFragments: 2
 }
 
 /** Settings for one account's checks; every part is optional. */
@@ -152,6 +157,38 @@ export const GENERIC_PHRASE_PATTERNS: RegExp[] = [
   // Writing about its own research instead of the subject.
   /\b(?:the|our|my)\s+(?:sources|pages|references)\s+(?:we|i)\s+(?:use|used|rely\s+on|relied\s+on|draw\s+on|drew\s+on|cite|have)\b/i,
   /\b(?:the|our)\s+sources\s+(?:provided|available|given)\b/i
+]
+
+/** Where a sentence starts: the text's start, a line's, or after a stop. */
+const SENTENCE_START = String.raw`(?<=^|[.!?:;]\s+|\n\s*)`
+
+/**
+ * The rhetorical tics of machine-written social posts: a question asked only
+ * to be answered ("The result?"), orders to reread, announced reveals and
+ * "No X. No Y. No Z." runs. Checked on every post with
+ * GENERIC_PHRASE_PATTERNS (ai_cliche); the drafting prompts name the same
+ * habits (src/lib/ai/skills/shared/natural-writing.ts). A phrase the
+ * author's own posts use is theirs, and not flagged.
+ */
+export const AI_TELL_PATTERNS: RegExp[] = [
+  new RegExp(
+    `${SENTENCE_START}(?:and\\s+|but\\s+)?the\\s+(?:(?:real|best|worst|hard|scary|crazy|funny|surprising)\\s+)?(?:results?|catch|kicker|twist|secret|truth|lesson|answer|outcome|part|reason|problem|difference|takeaway|irony)\\s*\\?`,
+    'im'
+  ),
+  /\bhere(?:'s|’s|\s+is)\s+(?:why|how|what\s+(?:happened|changed|(?:i|we)\s+learned))\s*(?:[:.…]|$)/im,
+  /\blet\s+that\s+sink\s+in\b/i,
+  /\bread\s+that\s+(?:again|twice)\b/i,
+  new RegExp(
+    `${SENTENCE_START}(?:spoiler(?:\\s+alert)?|plot\\s+twist|(?:the\\s+)?bottom\\s+line|key\\s+takeaways?|tl;?dr)\\s*:`,
+    'im'
+  ),
+  /\blet(?:'s|’s|\s+us)\s+(?:dive|dig)\s+(?:in|into|deeper)\b/i,
+  /\blet(?:'s|’s|\s+us)\s+(?:unpack|break\s+(?:it|this|that)\s+down)\b/i,
+  /\b(?:buckle\s+up|without\s+further\s+ado|in\s+a\s+nutshell|food\s+for\s+thought|stop\s+scrolling)\b/i,
+  /\b(?:this|that|it)\s+changes\s+everything\b/i,
+  /\bwhat\s+(?:nobody|no\s+one)\s+(?:tells\s+you|talks\s+about)\b/i,
+  // "No meetings. No Slack. No email."
+  /(?:\bno\s+[\w'’-]+(?:\s+[\w'’-]+)?[.!]\s+){2}no\s+[\w'’-]+/i
 ]
 
 /**
@@ -377,8 +414,8 @@ export const GENERIC_OPENING_PATTERNS: RegExp[] = [
 /**
  * What the account's voice and posts change about the checks:
  * - a candid voice says "to be honest" and "here's the thing" on purpose;
- * - a punchy voice (directness 4-5) leans on short contrasts, so one more is
- *   allowed;
+ * - a punchy voice (directness 4-5) leans on short contrasts and short
+ *   sentences, so one more contrast and two more fragments are allowed;
  * - anything the author already writes in their own posts is theirs.
  */
 export function writingSettingsForVoice(
@@ -391,6 +428,7 @@ export function writingSettingsForVoice(
   const thresholds: Partial<WritingThresholds> = {}
   if ((voice?.directness ?? 3) >= 4) {
     thresholds.contrastFrames = DEFAULT_WRITING_THRESHOLDS.contrastFrames + 1
+    thresholds.dramaFragments = DEFAULT_WRITING_THRESHOLDS.dramaFragments + 2
   }
 
   const authorText = samplePosts

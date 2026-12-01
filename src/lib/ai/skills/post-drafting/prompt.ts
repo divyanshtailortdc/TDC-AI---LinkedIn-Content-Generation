@@ -18,7 +18,7 @@ import {
   styleFor,
   type GenerationContext
 } from '../../context-blocks'
-import { isCasualStyle } from '@/lib/formats'
+import { isCasualStyle, PLATFORMS as FORMAT_PLATFORMS } from '@/lib/formats'
 import { renderInsightsForDrafting } from '@/lib/profile-insights/render'
 import {
   CASUAL_TRUTH_RULES,
@@ -26,6 +26,8 @@ import {
   casualStyleRules
 } from '../shared/casual-rules'
 import { renderIdeaEvidence } from '../shared/evidence'
+import { findabilityRules } from '../shared/findability'
+import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
 import { postContentTypes, renderSkillsBlock } from '@/lib/skill-library'
@@ -114,6 +116,11 @@ ${
 - Do not summarise at the end. The last line before the call to action adds something new.
 - Write the way this author would say it to one reader across a table, not the way a report is written.`
 }
+${NATURAL_WRITING_RULES}
+
+BEING FOUND — in search and in AI answers
+${findabilityRules(style)}
+- On ${platformOf(ctx).name}: ${FORMAT_PLATFORMS[platformOf(ctx).id].discovery}
 ${feedback ? `\nREVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them\n${feedback}\n` : ''}${profile ? `\n${profile}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR ACTUALLY WRITES — match the rhythm, structure and idiom of these real posts:\n\n${exemplars}` : ''}`
 }
 
