@@ -37,7 +37,8 @@ import {
   statStoredFile,
   storeUpload,
   uploadIdOf,
-  uploadValueOf
+  uploadValueOf,
+  viewableImageUrl
 } from '~/lib/media/image-store'
 import { REVIEWER_UPLOAD_SOURCE } from '~/lib/media/media-source'
 import {
@@ -53,6 +54,13 @@ import {
   platformPageName,
   platformPageProblem
 } from './link'
+import {
+  fileNameFromDisposition,
+  fileNameFromUrl,
+  mediaTypeFromName,
+  resolveSharedLink,
+  sharedLinkNotReadable
+} from './shared-link'
 import {
   aspectRatioOf,
   UPLOAD_IMAGE_MIN_EDGE,
@@ -145,10 +153,12 @@ const PAGE_MAX_BYTES = 2_000_000
 /** Opens a shared link (public addresses only, see safeFetch). */
 async function openLink(link: string, accept: string): Promise<Response> {
   try {
-    return await safeFetch(link, {
-      signal: AbortSignal.timeout(60_000),
-      headers: { Accept: accept }
-    })
+    // Share links (Drive, Dropbox, OneDrive) redirect a few times first.
+    return await safeFetch(
+      link,
+      { signal: AbortSignal.timeout(60_000), headers: { Accept: accept } },
+      6
+    )
   } catch (err) {
     throw new MediaUploadError(
       err instanceof UnsafeUrlError
@@ -159,35 +169,65 @@ async function openLink(link: string, accept: string): Promise<Response> {
 }
 
 const NOT_MEDIA =
-  'That link is not a JPEG, PNG or WebP image or an MP4 or MOV video. Link straight to the file, or upload it.'
+  'That link is not a JPEG, PNG or WebP image or an MP4 or MOV video. Link straight to the file, share it from Google Drive, Dropbox or OneDrive, or upload it.'
 
 const contentTypeOf = (response: Response) =>
   (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
 
 /**
+ * A fetched file's type and name: from its headers, else (Drive and Dropbox
+ * often send application/octet-stream) from its file name's extension.
+ */
+function linkedFileOf(response: Response, url: string) {
+  const declared = contentTypeOf(response)
+  const fileName =
+    fileNameFromDisposition(response.headers.get('content-disposition')) ||
+    fileNameFromUrl(response.url || url)
+  return {
+    type: uploadTypeOf(declared) ?? mediaTypeFromName(declared, fileName),
+    fileName
+  }
+}
+
+/**
  * The media a shared link leads to, opened but not yet read: the file
- * itself, or for a web page the image or video the page offers when shared
- * (pageMediaLinks). Only public addresses are fetched (safeFetch); a social
- * platform's post pages are not fetched at all. Throws MediaUploadError
- * saying what the user can do instead.
+ * itself, a Google Drive, Dropbox or OneDrive share link's file (see
+ * ./shared-link), or for a web page the image or video the page offers when
+ * shared (pageMediaLinks). Only public addresses are fetched (safeFetch); a
+ * social platform's post pages are not fetched at all. Throws
+ * MediaUploadError saying what the user can do instead.
  */
 export async function openLinkedMedia(link: string): Promise<{
   response: Response
   type: NonNullable<ReturnType<typeof uploadTypeOf>>
   mediaUrl: string
+  fileName: string
 }> {
   const platform = platformPageName(link)
   if (platform) throw new MediaUploadError(platformPageProblem(platform))
+  const resolved = resolveSharedLink(link)
+  if (resolved.kind === 'refused') throw new MediaUploadError(resolved.message)
+  // A share link that gives back a page, or a refusal, is not shared openly.
+  const notShared = resolved.provider ? sharedLinkNotReadable(resolved.provider) : null
 
-  let mediaUrl = link
-  let response = await openLink(link, 'image/*,video/*,text/html;q=0.5')
+  let mediaUrl = resolved.url
+  let response = await openLink(mediaUrl, 'image/*,video/*,text/html;q=0.5')
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
-    throw new MediaUploadError(linkStatusProblem(response.status))
+    throw new MediaUploadError(
+      notShared && [401, 403, 404].includes(response.status)
+        ? notShared
+        : linkStatusProblem(response.status)
+    )
   }
-  if (!uploadTypeOf(contentTypeOf(response)) && /html/.test(contentTypeOf(response))) {
+  let file = linkedFileOf(response, mediaUrl)
+  if (!file.type && notShared) {
+    await response.body?.cancel().catch(() => {})
+    throw new MediaUploadError(notShared)
+  }
+  if (!file.type && /html/.test(contentTypeOf(response))) {
     const { text: html } = await readTextCapped(response, PAGE_MAX_BYTES)
-    const candidates = pageMediaLinks(html, response.url || link).filter(
+    const candidates = pageMediaLinks(html, response.url || mediaUrl).filter(
       candidate => !platformPageName(candidate)
     )
     if (!candidates.length) {
@@ -200,8 +240,10 @@ export async function openLinkedMedia(link: string): Promise<{
     for (const candidate of candidates) {
       const tried = await openLink(candidate, 'image/*,video/*').catch(() => null)
       if (!tried) continue
-      if (tried.ok && uploadTypeOf(contentTypeOf(tried))) {
+      const triedFile = tried.ok ? linkedFileOf(tried, candidate) : null
+      if (triedFile?.type) {
         found = tried
+        file = triedFile
         mediaUrl = candidate
         break
       }
@@ -218,12 +260,12 @@ export async function openLinkedMedia(link: string): Promise<{
     response = found
   }
 
-  const type = uploadTypeOf(contentTypeOf(response))
+  const type = file.type
   if (!type) {
     await response.body?.cancel().catch(() => {})
     throw new MediaUploadError(NOT_MEDIA)
   }
-  return { response, type, mediaUrl }
+  return { response, type, mediaUrl, fileName: file.fileName }
 }
 
 /**
@@ -235,7 +277,7 @@ export async function uploadFromLink(
   link: string
 ): Promise<UploadSummary & { previewUrl: string }> {
   if (!canStoreUploads()) throw new MediaUploadError(NO_STORAGE)
-  const { response, type, mediaUrl } = await openLinkedMedia(link)
+  const { response, type, fileName } = await openLinkedMedia(link)
   const max = UPLOAD_MAX_BYTES[type.kind]
   const { bytes, truncated } = await readBodyCapped(response, max)
   const problem = validateUploadFile({
@@ -248,20 +290,14 @@ export async function uploadFromLink(
     mediaType: type.mediaType,
     extension: type.extension
   })
-  const path = (() => {
-    try {
-      return decodeURIComponent(new URL(mediaUrl).pathname.split('/').pop() ?? '')
-    } catch {
-      return ''
-    }
-  })()
   return {
     uploadId: uploadIdOf(value),
     kind: type.kind,
     mediaType: type.mediaType,
     byteSize: bytes.length,
-    fileName: cleanFileName(path),
-    previewUrl: mediaUrl
+    fileName: cleanFileName(fileName || fileNameFromUrl(link)),
+    // A share link or a page opens no image or video itself: preview the kept copy.
+    previewUrl: await viewableImageUrl(value)
   }
 }
 

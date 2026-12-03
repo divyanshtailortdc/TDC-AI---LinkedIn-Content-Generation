@@ -421,16 +421,13 @@ export function CreateFromMediaClient({
     const controller = new AbortController()
     uploadAbort.current = controller
     try {
-      const { upload: done } = await postJson<{
+      const { upload: fetched } = await postJson<{
         upload: Upload & { previewUrl?: string }
       }>('/api/media-posts/upload', { link: value }, controller.signal)
+      // A share link (Drive, Dropbox…) opens a page: preview the kept copy.
+      const { previewUrl, ...done } = fetched
       setUpload(done)
-      // A page's link was read for its image: show that image, not the page.
-      setPreview({
-        url: done.previewUrl ?? value,
-        kind: done.kind,
-        local: false
-      })
+      setPreview({ url: previewUrl || value, kind: done.kind, local: false })
       selectDefaults(done.kind)
     } catch (err) {
       if (controller.signal.aborted) return
@@ -856,7 +853,8 @@ export function CreateFromMediaClient({
                     >
                       <label className="relative min-w-0 flex-1">
                         <span className="sr-only">
-                          Or share a link to an image or video
+                          Or share a link to an image or video: Google
+                          Drive, Dropbox, OneDrive or a link to the file
                         </span>
                         <Link2
                           aria-hidden
@@ -867,7 +865,7 @@ export function CreateFromMediaClient({
                           inputMode="url"
                           value={link}
                           onChange={e => setLink(e.target.value)}
-                          placeholder="Or paste a link to an image, a video or a web page"
+                          placeholder="Or paste a file, web page, Google Drive or Dropbox link"
                           disabled={!storageReady || uploading}
                           className={cn(FIELD_CLASS, 'h-9 py-0 pl-8')}
                         />
@@ -883,6 +881,10 @@ export function CreateFromMediaClient({
                         Use link
                       </Button>
                     </form>
+                    <p className="text-muted text-xs">
+                      Share links must be open to anyone with the link.
+                      YouTube and social media links cannot be read.
+                    </p>
                   </div>
                 )}
                 {mediaError && (
