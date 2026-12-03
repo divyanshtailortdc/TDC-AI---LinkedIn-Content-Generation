@@ -153,6 +153,7 @@ function doc(id: string, overrides: Partial<KnowledgeDocument> = {}): KnowledgeD
     sourceType: 'url',
     sourceUrl: `https://example.com/${id}`,
     content: '',
+    contentHash: null,
     author: null,
     publishedAt: null,
     wordCount: 0,

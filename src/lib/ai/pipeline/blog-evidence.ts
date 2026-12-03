@@ -4,12 +4,13 @@ import type { Idea } from '@/db/schema'
 import type { BlogBrief, BlogKind, BlogSource } from '@/lib/blogs/types'
 import { ownHosts } from '@/lib/research/source-credibility'
 import { isWebSearchConfigured } from '@/lib/research/web-search'
-import { scrapeUrl } from '@/lib/scraper'
+import { ArticleFetchError, looksLikePlaceholderPage, scrapeArticle, scrapeUrl } from '@/lib/scraper'
 import { ResearchAgentError, runResearchAgent } from '../agents/research'
 import {
   blogFreshnessDays,
   blogResearchInstructions,
   buildBlogResearchPrompt,
+  limitsWithSites,
   researchLimitsFor
 } from '../agents/research/blog-prompt'
 import type { GenerationContext } from '../context-blocks'
@@ -17,6 +18,7 @@ import { retrieveKnowledgePassages } from '../embeddings'
 import { inferRegion } from '../region'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../usage'
 import {
+  authorLinkSource,
   confirmSnippetSources,
   ideaSourcesFrom,
   knowledgeSourcesFrom,
@@ -64,6 +66,115 @@ function hostOf(url: string | null | undefined): string {
   }
 }
 
+/** Each of the author's reference links is read within this long. */
+const AUTHOR_LINK_TIMEOUT_MS = 25_000
+
+/** A reference link that could not be used, and why, in the author's words. */
+export type UnreadLink = { url: string; reason: string }
+
+/** What the author is told about reference links that could not be used. */
+export function unreadLinksNote(unread: UnreadLink[]): string {
+  const listed = unread
+    .slice(0, 3)
+    .map(link => `${hostOf(link.url) || link.url}: ${link.reason}`)
+  const more = unread.length > 3 ? `; and ${unread.length - 3} more` : ''
+  const one = unread.length === 1
+  return `${one ? 'One of your reference links' : `${unread.length} of your reference links`} could not be used (${listed.join('; ')}${more}). Nothing in the piece comes from ${one ? 'it' : 'them'}: add a page that can be read, or put the facts you need in the instructions.`
+}
+
+/** Why a reference link could not be read, said plainly. */
+function unreadReason(err: unknown): string {
+  if (err instanceof ArticleFetchError) {
+    const said = err.message
+      .replace(/\.$/, '')
+      .replace(/^The site answered HTTP (40[13])$/, 'the site refused it (HTTP $1)')
+    return said.charAt(0).toLowerCase() + said.slice(1)
+  }
+  if (err instanceof Error && err.name === 'TimeoutError') return 'it took too long to load'
+  return 'it could not be opened'
+}
+
+/**
+ * The author's reference links, each read (public pages only, as research
+ * reads them) and made a source of its passages on the piece's subject
+ * (authorLinkSource). Links that cannot be read, or hold no text, are named
+ * in `unread`; reading never fails the generation.
+ */
+export async function readAuthorLinks(
+  links: string[],
+  input: {
+    terms: string[]
+    ownHosts: string[]
+    regionCode?: string
+  }
+): Promise<{ sources: BlogSource[]; unread: UnreadLink[] }> {
+  const read = await Promise.all(
+    links.map(async (url): Promise<BlogSource | UnreadLink> => {
+      try {
+        const page = await scrapeArticle(url, {
+          minWords: 40,
+          maxRedirects: 4,
+          timeoutMs: AUTHOR_LINK_TIMEOUT_MS
+        })
+        if (looksLikePlaceholderPage(page.title, page.content)) {
+          return { url, reason: 'the site showed a bot check instead of the page' }
+        }
+        const source = authorLinkSource({
+          url,
+          title: page.title,
+          text: page.content,
+          terms: input.terms,
+          siteName: page.siteName,
+          publishedAt: page.publishedAt,
+          ownHosts: input.ownHosts,
+          regionCode: input.regionCode
+        })
+        return source ?? { url, reason: 'the page has no text to quote' }
+      } catch (err) {
+        return { url, reason: unreadReason(err) }
+      }
+    })
+  )
+  return {
+    sources: read.filter((item): item is BlogSource => 'origin' in item),
+    unread: read.filter((item): item is UnreadLink => !('origin' in item))
+  }
+}
+
+/** The words the author's pages are searched for: the topic and its keywords. */
+const termsOf = (brief: BlogBrief) => [
+  brief.topic,
+  brief.primaryKeyword,
+  ...brief.secondaryKeywords
+]
+
+/**
+ * A regeneration's sources when only the author's reference links changed:
+ * the saved pool without the links it had, the brief's links read again, and
+ * the whole numbered anew (the text is written again, so ids may move).
+ */
+export async function refreshAuthorLinks(
+  ctx: GenerationContext,
+  input: { brief: BlogBrief; saved: BlogSource[] }
+): Promise<{ sources: BlogSource[]; notes: string[] }> {
+  const hosts = ownHosts([ctx.account.websiteUrl, ...ctx.offerings.map(o => o.url)])
+  const { sources: author, unread } = await readAuthorLinks(input.brief.referenceLinks ?? [], {
+    terms: termsOf(input.brief),
+    ownHosts: hosts,
+    regionCode: inferRegion(ctx)?.code
+  })
+  const kept = input.saved.filter(source => source.fromAuthor !== 'link')
+  return {
+    sources: numberSources(
+      kept.filter(source => source.origin === 'web'),
+      kept.filter(source => source.origin === 'idea'),
+      kept.filter(source => source.origin === 'knowledge'),
+      author
+    ),
+    notes: unread.length > 0 ? [unreadLinksNote(unread)] : []
+  }
+}
+
 /**
  * The evidence a blog is written from: web research on its topic (when
  * asked for and set up), the identity's knowledge passages closest to it
@@ -90,29 +201,48 @@ export async function gatherBlogSources(
     ctx.account.websiteUrl,
     ...ctx.offerings.map(o => o.url)
   ])
+  const region = inferRegion(ctx)
+  // The author's reference links are read whatever the research setting,
+  // while research runs.
+  const referenceLinks = brief.referenceLinks ?? []
+  const authorJob = referenceLinks.length
+    ? readAuthorLinks(referenceLinks, {
+        terms: termsOf(brief),
+        ownHosts: hosts,
+        regionCode: region?.code
+      })
+    : Promise.resolve({ sources: [] as BlogSource[], unread: [] as UnreadLink[] })
+  // Websites to search first only mean something to web research.
+  const sourceSites = brief.research ? (brief.sourceSites ?? []) : []
+  const researchLimits = limitsWithSites(limits, sourceSites.length)
   let web: BlogSource[] = []
   // The text of each page research read, by URL.
   let pageTexts: Record<string, string> = {}
+  // Whether web research ran and returned (its findings may still be none).
+  let researched = false
+  // Without research, the research stage is the reading of the author's links.
+  if (referenceLinks.length > 0 && !brief.research) await input.onStage('research')
   if (brief.research) {
     if (!isWebSearchConfigured) {
       notes.push(NO_SEARCH_KEY_NOTE)
     } else {
       await input.onStage('research')
-      const region = inferRegion(ctx)
       try {
         const result = await runResearchAgent(ctx, {
-          instructions: blogResearchInstructions(limits),
+          instructions: blogResearchInstructions(researchLimits),
           prompt: buildBlogResearchPrompt(ctx, {
             topic: brief.topic,
             primaryKeyword: brief.primaryKeyword,
             secondaryKeywords: brief.secondaryKeywords,
             style: brief.style,
             freshnessDays: blogFreshnessDays(brief.style),
-            kind: input.kind
+            kind: input.kind,
+            sourceSites,
+            referenceLinks
           }),
           timeoutMs: BLOG_RESEARCH_TIMEOUT_MS,
           freshnessDays: blogFreshnessDays(brief.style),
-          limits
+          limits: researchLimits
         })
         usage = addUsage(usage, result.usage)
         web = webSourcesFrom(
@@ -124,10 +254,12 @@ export async function gatherBlogSources(
             regionCode: region?.code,
             regionName: region?.name,
             ownHosts: hosts,
-            pageTitles: result.pageTitles
+            pageTitles: result.pageTitles,
+            authorSites: sourceSites
           }
         )
         pageTexts = result.pageTexts
+        researched = true
       } catch (err) {
         if (err instanceof ResearchAgentError)
           usage = addUsage(usage, err.usage)
@@ -167,11 +299,24 @@ export async function gatherBlogSources(
     external = withPageContext(kept, { ...pageTexts, ...confirmed.pageTexts })
   }
 
+  const author = await authorJob
+  if (author.unread.length > 0) notes.push(unreadLinksNote(author.unread))
+  if (
+    researched &&
+    sourceSites.length > 0 &&
+    !external.some(source => source.fromAuthor === 'site')
+  ) {
+    notes.push(
+      `Web research found nothing it could use on ${sourceSites.join(', ')}, so the piece draws on other sources.`
+    )
+  }
+
   return {
     sources: numberSources(
       external.filter(source => source.origin === 'web'),
       external.filter(source => source.origin === 'idea'),
-      knowledge
+      knowledge,
+      author.sources
     ),
     usage,
     notes

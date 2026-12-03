@@ -16,10 +16,12 @@ import {
   Bold,
   Heading2,
   Heading3,
+  ImagePlus,
   Italic,
   Link2,
   List,
   ListOrdered,
+  Loader2,
   MessageSquareQuote,
   Pilcrow,
   Quote,
@@ -32,11 +34,21 @@ import { Menu } from './menu'
 
 /**
  * The document's formatting bar: paragraph, H2, H3, bold, italic, lists,
- * quote, link, tables, labelled boxes, undo and redo. Buttons keep the
- * editor's selection (mousedown does not take focus) and show which formats
- * apply where the cursor is.
+ * quote, link, tables, labelled boxes, the author's own picture (when the
+ * page offers it), undo and redo. Buttons keep the editor's selection
+ * (mousedown does not take focus) and show which formats apply where the
+ * cursor is.
  */
-export function EditorToolbar({ editor }: { editor: Editor | null }) {
+export function EditorToolbar({
+  editor,
+  onAddPicture,
+  addingPicture = false
+}: {
+  editor: Editor | null
+  /** Uploads a picture of the author's and puts it in at the cursor. */
+  onAddPicture?: () => void
+  addingPicture?: boolean
+}) {
   const state = useEditorState({
     editor,
     selector: ({ editor: current }) =>
@@ -66,7 +78,9 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
   const [linkError, setLinkError] = useState<string | null>(null)
   const inputId = useId()
 
-  const disabled = !editor || !state?.editable
+  // The state is read on the editor's first transaction; until then (a page
+  // just loaded) the editor itself says whether it can be edited.
+  const disabled = !editor || !(state?.editable ?? editor.isEditable)
   const run = (command: (chain: ChainedCommands) => ChainedCommands) => () => {
     if (editor) command(editor.chain().focus()).run()
   }
@@ -235,6 +249,19 @@ export function EditorToolbar({ editor }: { editor: Editor | null }) {
               : [])
           ]}
         />
+        {onAddPicture && (
+          <ToolButton
+            label={addingPicture ? 'Adding your picture…' : 'Add a picture of your own'}
+            disabled={disabled || addingPicture}
+            onClick={onAddPicture}
+          >
+            {addingPicture ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ImagePlus className="h-4 w-4" />
+            )}
+          </ToolButton>
+        )}
         <Divider />
         <ToolButton
           label="Undo"

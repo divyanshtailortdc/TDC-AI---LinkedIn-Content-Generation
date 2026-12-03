@@ -51,6 +51,45 @@ const KIND_RESEARCH: Record<BlogKind, string> = {
     'An in-depth article: besides the facts and figures, the context and background behind them, evidence that cuts the other way or limits a conclusion, and statements from recognised authorities (official bodies, researchers, the organisations involved) that could be quoted word for word.'
 }
 
+/** Searches and page reads added for each website the author named, up to this many sites. */
+const SITE_ALLOWANCE_CAP = 3
+
+/**
+ * The limits with room for the websites the author named: a search and a
+ * page read each (for at most three sites), and a step more to use them.
+ */
+export function limitsWithSites(limits: ResearchLimits, sites: number): ResearchLimits {
+  const extra = Math.min(Math.max(0, sites), SITE_ALLOWANCE_CAP)
+  if (extra === 0) return limits
+  return {
+    ...limits,
+    maxSteps: limits.maxSteps + 1,
+    maxSearches: limits.maxSearches + extra,
+    maxPageReads: limits.maxPageReads + extra
+  }
+}
+
+/** What the author chose, for research: websites to search first, pages already read. */
+export function renderAuthorSourcesForResearch(input: {
+  sourceSites?: string[]
+  referenceLinks?: string[]
+}): string {
+  const sites = input.sourceSites ?? []
+  const links = input.referenceLinks ?? []
+  const parts: string[] = []
+  if (sites.length > 0) {
+    parts.push(
+      `Websites the author wants evidence from: ${sites.join(', ')}. Search each of them first, with the site: operator and a specific query (for example "site:${sites[0]} <the fact you need>"), and read their most relevant pages. Take findings from them wherever they cover a point; then search the wider web for what they do not cover. When a site has nothing on the topic, move on without mentioning it.`
+    )
+  }
+  if (links.length > 0) {
+    parts.push(
+      `Pages the author already gave as references (they are read separately; do not search for or read them again):\n${links.map(link => `- ${link}`).join('\n')}`
+    )
+  }
+  return parts.join('\n\n')
+}
+
 /**
  * How far back blog research looks: news analysis needs this month's news;
  * other pieces take established studies and references of any date (0 sets
@@ -70,10 +109,15 @@ export function buildBlogResearchPrompt(
     freshnessDays: number
     /** Absent: a blog post's research. */
     kind?: BlogKind
+    /** Websites to search first (hosts). */
+    sourceSites?: string[]
+    /** Pages the author gave, read separately. */
+    referenceLinks?: string[]
   }
 ): string {
   const region = inferRegion(ctx)
   const keywords = input.secondaryKeywords.map(k => `"${k}"`).join(', ')
+  const author = renderAuthorSourcesForResearch(input)
   return `<account>
 ${renderIdentityBlock(ctx)}
 
@@ -90,5 +134,5 @@ Find evidence this piece could use. ${
     input.freshnessDays > 0
       ? `Prefer sources from the last ${input.freshnessDays} days.`
       : 'Prefer recent sources where the subject moves quickly; established studies and references of any date are fine.'
-  }`
+  }${author ? `\n\n${author}` : ''}`
 }

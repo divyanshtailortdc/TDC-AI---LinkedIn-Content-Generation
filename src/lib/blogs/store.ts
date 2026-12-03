@@ -274,6 +274,11 @@ export async function replaceSectionImage(
     /** The picture the text shows now. */
     imageId: string
     image: BlogImage
+    /**
+     * New alt text and caption for the node (an upload shows something
+     * else); absent: the node keeps its own.
+     */
+    text?: { alt: string; caption: string }
     usage?: CallUsage
     now?: Date
   }
@@ -289,7 +294,7 @@ export async function replaceSectionImage(
       content: row.content.content.map(block => {
         if (block.type !== 'image' || block.attrs.imageId !== input.imageId) return block
         found = true
-        return { ...block, attrs: { ...block.attrs, imageId: input.image.id } }
+        return { ...block, attrs: { ...block.attrs, ...input.text, imageId: input.image.id } }
       })
     }
     if (!found) return { ok: false, reason: 'conflict' }
@@ -314,6 +319,40 @@ export async function replaceSectionImage(
  * change. The text is untouched, so the lock version stays and no version
  * is kept; a check of an older lock version is refused.
  */
+/**
+ * Adds a picture the author uploaded to the blog's list, for the editor to
+ * place in its unsaved text: the text, and so the lock version, stay as they
+ * are (the next save keeps the picture because the list now has it). Not
+ * while a generation runs: its save rewrites the text.
+ */
+export async function addSectionImage(
+  database: BlogDb,
+  input: {
+    accountId: string
+    blogId: string
+    image: BlogImage
+    usage?: CallUsage
+    now?: Date
+  }
+): Promise<SaveOutcome> {
+  const now = input.now ?? new Date()
+  return database.transaction(async (tx): Promise<SaveOutcome> => {
+    const row = await lockOwned(tx, input.accountId, input.blogId)
+    if (!row) return { ok: false, reason: 'not_found' }
+    if (isRunning(row, now)) return { ok: false, reason: 'generating' }
+    const [blog] = await tx
+      .update(blogsTable)
+      .set({
+        images: [...(row.images ?? []), input.image],
+        ...(input.usage && { usage: addUsage(row.usage, input.usage) }),
+        updatedAt: now
+      })
+      .where(eq(blogsTable.id, row.id))
+      .returning()
+    return { ok: true, blog: blog! }
+  })
+}
+
 export async function setBlogVerification(
   database: BlogDb,
   input: {
@@ -452,4 +491,31 @@ export async function deleteIdentityBlog(
     .where(and(eq(blogsTable.id, blogId), eq(blogsTable.accountId, accountId)))
     .returning({ id: blogsTable.id })
   return rows.length > 0
+}
+
+/**
+ * The author's reference links and websites on a blog's brief, changed for
+ * a new version. Called while that version's generation claim is held, so
+ * the run reads them and no other change races it.
+ */
+export async function setBlogAuthorSources(
+  database: BlogDb,
+  input: {
+    accountId: string
+    blogId: string
+    referenceLinks: string[]
+    sourceSites: string[]
+  }
+): Promise<void> {
+  await database
+    .update(blogsTable)
+    .set({
+      brief: sql`${blogsTable.brief} || ${JSON.stringify({
+        referenceLinks: input.referenceLinks,
+        sourceSites: input.sourceSites
+      })}::jsonb`
+    })
+    .where(
+      and(eq(blogsTable.id, input.blogId), eq(blogsTable.accountId, input.accountId))
+    )
 }

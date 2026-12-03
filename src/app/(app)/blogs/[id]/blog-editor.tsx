@@ -7,6 +7,7 @@ import { markDataChanged } from '@/components/refresh-on-back'
 import { showToast } from '@/components/toast-notification'
 import { TextField } from '@/components/ui/field'
 import { TruncatedText } from '@/components/ui/tooltip'
+import { sameEntries } from '@/lib/blogs/author-sources'
 import { downloadUrl } from '@/lib/blogs/browser-export'
 import { blogWordCount, docSignature, type BlogDoc } from '@/lib/blogs/doc'
 import type { BlogEdit } from '@/lib/blogs/input'
@@ -58,6 +59,7 @@ import {
 } from '../actions'
 import { BlogStatusChip } from '../blog-status'
 import type { BlogEditorBlog, BlogLabels } from '../blogs-data'
+import { usePictureUploads } from './use-picture-uploads'
 import { BlogPreview } from './blog-preview'
 import { BlogProgress } from './blog-progress'
 import { BriefPanel } from './brief-panel'
@@ -168,15 +170,29 @@ export function BlogEditor({
     () => signatureOf(draft) !== signatureOf(editOf(saved)),
     [draft, saved]
   )
+  // The author's own pictures. Its callbacks run on a click, after the
+  // functions they call (defined below) exist.
+  const uploads = usePictureUploads({
+    blog: saved,
+    savedFirst: () => savedFirst(),
+    applyServer: blog => applyServer(blog),
+    setSaved,
+    editorRef
+  })
   const busy =
     saving ||
     rewriting !== null ||
     regenerating ||
     makingImage ||
     remakingPicture !== null ||
+    uploads.busy ||
     checking
   const editable =
-    !regenerating && rewriting === null && !makingImage && remakingPicture === null
+    !regenerating &&
+    rewriting === null &&
+    !makingImage &&
+    remakingPicture === null &&
+    !uploads.busy
   const researchUsed = saved.sources.some(source => source.origin === 'web')
   const imageReady = saved.featuredImage?.status === 'ready'
   const liveChecks = useMemo(
@@ -281,12 +297,20 @@ export function BlogEditor({
     researchAgain: boolean
     newImage: boolean
     saveFirst: boolean
+    referenceLinks: string[]
+    sourceSites: string[]
   }) => {
     if (dirty && choice.saveFirst && !(await save())) return false
+    const linksChanged = !sameEntries(
+      choice.referenceLinks,
+      saved.brief.referenceLinks ?? []
+    )
     const result = await regenerateBlog(saved.id, {
       instruction: choice.instruction,
       researchAgain: choice.researchAgain,
-      newImage: choice.newImage
+      newImage: choice.newImage,
+      referenceLinks: choice.referenceLinks,
+      sourceSites: choice.sourceSites
     })
     if (!result.success) {
       showToast({
@@ -298,7 +322,9 @@ export function BlogEditor({
     }
     markDataChanged()
     setFailureSeen(false)
-    setSourcesReused(!choice.researchAgain && saved.sources.length > 0)
+    setSourcesReused(
+      !choice.researchAgain && !linksChanged && saved.sources.length > 0
+    )
     startedGenerating()
     return true
   }
@@ -375,16 +401,20 @@ export function BlogEditor({
     })
   }
   const remakeRef = useRef(remakePicture)
+  const replaceRef = useRef(uploads.replacePicture)
   useEffect(() => {
     remakeRef.current = remakePicture
+    replaceRef.current = uploads.replacePicture
   })
   const imagesContext = useMemo<BlogImagesContextValue>(
     () => ({
       images: saved.images,
       remake: (imageId, direction) => remakeRef.current(imageId, direction),
-      remaking: remakingPicture
+      replace: (imageId, file) => replaceRef.current(imageId, file),
+      remaking: remakingPicture ?? uploads.replacing,
+      uploading: uploads.replacing !== null
     }),
-    [saved.images, remakingPicture]
+    [saved.images, remakingPicture, uploads.replacing]
   )
 
   const removeImage = async () => {
@@ -814,10 +844,12 @@ export function BlogEditor({
                       alt={draft.featuredAlt}
                       caption={draft.featuredCaption}
                       making={makingImage}
+                      uploading={uploads.uploadingImage}
                       disabled={!editable || busy}
                       onAlt={featuredAlt => patch({ featuredAlt })}
                       onCaption={featuredCaption => patch({ featuredCaption })}
                       onMake={makeImage}
+                      onUpload={uploads.uploadFeatured}
                       onRemove={() => void removeImage()}
                       onDownload={() => void downloadImage()}
                     />
@@ -858,6 +890,8 @@ export function BlogEditor({
                         editable={editable}
                         onChange={onDocChange}
                         onEditor={onEditor}
+                        onAddPicture={() => void uploads.addPicture()}
+                        addingPicture={uploads.addingPicture}
                       />
                     </BlogImagesContext.Provider>
                   </DiagramColorContext.Provider>
@@ -977,6 +1011,8 @@ export function BlogEditor({
           dirty={dirty}
           researchOn={saved.brief.research}
           hasImage={imageReady || Object.keys(saved.images).length > 0}
+          referenceLinks={saved.brief.referenceLinks ?? []}
+          sourceSites={saved.brief.sourceSites ?? []}
           onCancel={() => setDialog(null)}
           onConfirm={regenerate}
         />

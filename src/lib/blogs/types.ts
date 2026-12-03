@@ -159,7 +159,11 @@ export const BLOG_LIMITS = {
   url: 2000,
   caseDetails: 3000,
   altText: 300,
-  caption: 300
+  caption: 300,
+  /** Pages the author gives the piece to read and cite. */
+  referenceLinks: 8,
+  /** Websites the author asks web research to search first. */
+  sourceSites: 5
 } as const
 
 /** What the user asked for when the blog was started; kept for regenerations. */
@@ -185,6 +189,17 @@ export type BlogBrief = {
    * Empty for other styles, and for blogs briefed before it existed.
    */
   caseDetails: string
+  /**
+   * Pages the author wants the piece to draw on and cite, read whatever
+   * the research setting. Absent on blogs briefed before they existed.
+   */
+  referenceLinks?: string[]
+  /**
+   * Websites (hosts, "gartner.com") web research searches first; what it
+   * finds on them is kept even where a page would otherwise be screened
+   * out. Used only with research on. Absent on older briefs.
+   */
+  sourceSites?: string[]
 }
 
 export type FaqItem = { question: string; answer: string }
@@ -213,6 +228,11 @@ export type BlogSource = {
   verifiedOn?: 'page' | 'snippet'
   /** A knowledge passage from the identity's own site (not a third party's page about it). */
   ownPage?: boolean
+  /**
+   * Chosen by the author: a reference link they gave ('link'), or a page
+   * research found on a website they named ('site').
+   */
+  fromAuthor?: 'link' | 'site'
   publishedAt?: string
   rating?: SourceRating
   cited: boolean
@@ -370,6 +390,18 @@ export type BlogPlan = {
   imageDirection?: string
   /** Pictures for sections, 0-3; absent on older plans. */
   supportingImages?: PlannedImage[]
+  /** Where the author's own pictures go; absent when there were none. */
+  ownPictures?: OwnPicturePlacement[]
+}
+
+/** One of the author's uploaded pictures, placed in a section by the plan. */
+export type OwnPicturePlacement = {
+  /** The picture's id in blogs.images. */
+  pictureId: string
+  /** 1 = the first section… */
+  sectionIndex: number
+  alt: string
+  caption: string
 }
 
 // ---------------------------------------------------------------------------
@@ -431,6 +463,8 @@ export type FeaturedImage =
       model: string | null
       prompt: string
       createdAt: string
+      /** 'upload': the author's own picture (no model, no prompt). Absent: made. */
+      origin?: PictureOrigin
     }
   | { status: 'failed'; error: string; alt: string; prompt: string }
 
@@ -461,10 +495,42 @@ export type BlogImage = {
   createdAt: string
   /** The vision check still saw problems after the retry: worth a look. */
   flagged?: boolean
+  /** 'upload': the author's own picture; `concept` says what it shows. Absent: made. */
+  origin?: PictureOrigin
 }
 
+/** Where a picture came from: absent for one the image model made. */
+export type PictureOrigin = 'upload'
+
+/**
+ * Pictures the author uploads (src/lib/blogs/uploads.ts): the browser
+ * shrinks each to `maxSide` as a JPEG first, so one fits a request (server
+ * actions take 4 MB), and the server checks again.
+ */
+export const BLOG_UPLOAD = {
+  types: ['image/jpeg', 'image/png', 'image/webp'] as const,
+  /** Largest file the server takes, after the browser shrank it. */
+  maxBytes: 3.5 * 1024 * 1024,
+  /** Longest side the browser shrinks to, and the server stores at most. */
+  maxSide: 2000,
+  /** Shorter than this on its longest side is too small to publish. */
+  minSide: 200,
+  /** Pictures for the text the New blog form takes, besides the featured one. */
+  formPictures: 3,
+  /** What the author may say a picture shows. */
+  note: 200,
+  /** The whole New blog form with its pictures, under the 4 MB request limit. */
+  formBytes: 3.8 * 1024 * 1024
+} as const
+
 /** A picture as renderers and the editor see it: where to load it, and its size. */
-export type BlogImageView = { src: string; width: number; height: number }
+export type BlogImageView = {
+  src: string
+  width: number
+  height: number
+  /** 'upload': the author's own picture (the editor labels it). */
+  origin?: PictureOrigin
+}
 
 // ---------------------------------------------------------------------------
 // Verification (src/lib/blogs/citations.ts, src/lib/ai/skills/blog-verification)

@@ -263,7 +263,8 @@ function knowledgeOrigin(source: BlogSource): string {
 /**
  * The evidence pool as the model sees it: numbered, framed as data, fenced.
  * Each web source says whether its words were confirmed on the page or seen
- * only in a search snippet, and each knowledge passage whose page it is.
+ * only in a search snippet, and whether the author chose it; each knowledge
+ * passage whose page it is.
  */
 export function renderBlogSources(sources: BlogSource[]): string {
   if (sources.length === 0) return NO_SOURCES
@@ -285,6 +286,13 @@ export function renderBlogSources(sources: BlogSource[]): string {
           }${s.publishedAt ? ` (${s.publishedAt})` : ''}`
         ]
         if (s.url) lines.push(`    URL: ${frameEvidenceText(s.url, 500)}`)
+        if (s.fromAuthor === 'link') {
+          lines.push(
+            '    Chosen by the author: a page they want this piece to draw on and cite; use it wherever its facts bear on a point'
+          )
+        } else if (s.fromAuthor === 'site') {
+          lines.push('    From a website the author asked research to use: prefer it where it covers a point')
+        }
         if (s.verifiedOn === 'page') {
           lines.push('    Checked: confirmed on the page')
         } else if (s.verifiedOn === 'snippet') {

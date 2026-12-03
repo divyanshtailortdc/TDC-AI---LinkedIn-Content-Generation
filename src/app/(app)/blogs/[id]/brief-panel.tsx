@@ -11,8 +11,9 @@ import {
   type BlogPlan,
   type SearchQuestion
 } from '@/lib/blogs/types'
-import { Copy } from 'lucide-react'
+import { Copy, ExternalLink } from 'lucide-react'
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import type { BlogLabels } from '../blogs-data'
 
 /**
@@ -42,7 +43,9 @@ export function BriefPanel({
   const reader = brief.audience.audienceId
     ? (labels.audience ?? 'One of your audiences')
     : brief.audience.note || 'All your audiences'
-  const rows: Array<[string, string]> = [
+  const links = brief.referenceLinks ?? []
+  const sites = brief.sourceSites ?? []
+  const rows: Array<[string, ReactNode]> = [
     ['Type', BLOG_KIND_LABELS[kind]],
     ['Topic', brief.topic],
     ['Primary keyword', brief.primaryKeyword || 'Chosen by the AI'],
@@ -57,7 +60,32 @@ export function BriefPanel({
     ...(labels.idea
       ? ([['From the idea', labels.idea]] as Array<[string, string]>)
       : []),
+    [
+      'Reference links',
+      links.length > 0 ? (
+        <ul className="space-y-0.5">
+          {links.map(link => (
+            <li key={link}>
+              <a
+                href={link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-brand-strong inline-flex items-start gap-1 [overflow-wrap:anywhere] underline-offset-2 hover:underline"
+              >
+                {link.replace(/^https?:\/\/(www\.)?/, '')}
+                <ExternalLink aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        'None'
+      )
+    ],
     ['Web research', brief.research ? 'On' : 'Off'],
+    ...(brief.research && sites.length > 0
+      ? ([['Websites to search', sites.join(', ')]] as Array<[string, string]>)
+      : []),
     ['Knowledge base', brief.knowledge ? 'On' : 'Off'],
     ['FAQ', brief.faq ? 'On' : 'Off'],
     ...(brief.instructions

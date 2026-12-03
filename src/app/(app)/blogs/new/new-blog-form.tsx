@@ -23,6 +23,7 @@ import { cn } from '@/lib/cn'
 import {
   ArrowLeft,
   FileText,
+  ImageIcon,
   Library,
   Lightbulb,
   MessageSquareText,
@@ -35,9 +36,15 @@ import {
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useId, useState, useTransition, type ReactNode } from 'react'
-import { createBlog } from '../actions'
 import type { NewBlogOptions } from '../blogs-data'
 import { KeywordInput } from '../keyword-input'
+import { SourceListInput } from '../source-list-input'
+import {
+  createWithPictures,
+  NO_PICTURES,
+  PicturesField,
+  type FormPicturesValue
+} from './pictures-field'
 
 const KIND_NOTES: Record<BlogKind, string> = {
   blog: 'Conversational and practical: written to the reader, short paragraphs, clear steps, an FAQ.',
@@ -102,6 +109,15 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
   )
   const [instructions, setInstructions] = useState(brief.instructions ?? '')
   const [caseDetails, setCaseDetails] = useState(brief.caseDetails ?? '')
+  const [referenceLinks, setReferenceLinks] = useState<string[]>(
+    brief.referenceLinks ?? []
+  )
+  const [sourceSites, setSourceSites] = useState<string[]>(
+    brief.sourceSites ?? []
+  )
+  const linksNoteId = useId()
+  const sitesNoteId = useId()
+  const [pictures, setPictures] = useState<FormPicturesValue>(NO_PICTURES)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -120,7 +136,7 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
   const submit = () => {
     setError(null)
     startTransition(async () => {
-      const result = await createBlog({
+      const result = await createWithPictures(pictures, {
         requestId,
         kind,
         ideaId: prefill?.ideaId ?? null,
@@ -140,7 +156,10 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
           knowledge,
           faq,
           instructions,
-          caseDetails: style === 'case_study' ? caseDetails : ''
+          caseDetails: style === 'case_study' ? caseDetails : '',
+          referenceLinks,
+          // Websites only steer web research.
+          sourceSites: research ? sourceSites : []
         }
       })
       if (!result.success) {
@@ -399,7 +418,28 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
             title="Sources"
             description="Where the facts and examples come from."
           >
-            <div className="divide-border -my-1 divide-y">
+            <Field
+              label="Reference links"
+              hint={`Optional · ${referenceLinks.length}/${BLOG_LIMITS.referenceLinks}`}
+            >
+              {id => (
+                <>
+                  <p id={linksNoteId} className="text-muted text-xs leading-relaxed">
+                    Pages you want the piece to read and cite: a report, a
+                    study, a news story, your own article. Each is read even
+                    with web research off and listed in the references.
+                  </p>
+                  <SourceListInput
+                    id={id}
+                    kind="link"
+                    value={referenceLinks}
+                    onChange={setReferenceLinks}
+                    describedBy={linksNoteId}
+                  />
+                </>
+              )}
+            </Field>
+            <div className="divide-border border-border -mb-1 divide-y border-t">
               <Toggle
                 label="Research the web"
                 note={
@@ -411,6 +451,31 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
                 disabled={!options.researchAvailable}
                 onChange={setResearch}
               />
+              {research && (
+                <div className="pb-3">
+                  <Field
+                    label="Websites to search"
+                    hint={`Optional · ${sourceSites.length}/${BLOG_LIMITS.sourceSites}`}
+                  >
+                    {id => (
+                      <>
+                        <p id={sitesNoteId} className="text-muted text-xs leading-relaxed">
+                          Sites you trust for this topic. Research searches
+                          them first and keeps what it finds there, then the
+                          wider web for the rest.
+                        </p>
+                        <SourceListInput
+                          id={id}
+                          kind="site"
+                          value={sourceSites}
+                          onChange={setSourceSites}
+                          describedBy={sitesNoteId}
+                        />
+                      </>
+                    )}
+                  </Field>
+                </div>
+              )}
               <Toggle
                 label="Use my knowledge base"
                 note={
@@ -432,6 +497,18 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
                 }}
               />
             </div>
+          </Section>
+
+          <Section
+            icon={ImageIcon}
+            title="Your pictures"
+            description="Optional. Your own pictures go in instead of made ones."
+          >
+            <PicturesField
+              value={pictures}
+              onChange={setPictures}
+              onError={setError}
+            />
           </Section>
 
           <Section

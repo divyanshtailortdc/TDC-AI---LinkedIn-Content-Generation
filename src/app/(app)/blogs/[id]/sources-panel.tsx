@@ -12,8 +12,8 @@ import { cn } from '@/lib/cn'
 import { AlertTriangle, CheckCircle2, CircleDashed, ExternalLink, ShieldCheck, XCircle } from 'lucide-react'
 
 /**
- * What the blog was written from (web and idea sources S1…, knowledge
- * passages K1…) and how its citations held up: each sentence that links a
+ * What the blog was written from (the author's links, web and idea sources
+ * S1…, knowledge passages K1…) and how its citations held up: each sentence that links a
  * source, checked against it, and what still needs the author's eye.
  * References in the exports list the sources that support the text.
  */
@@ -137,6 +137,16 @@ export function SourcesPanel({
                 {source.cited && (
                   <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                     Cited
+                  </span>
+                )}
+                {source.fromAuthor === 'link' && (
+                  <span className="bg-brand/10 text-brand-strong rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                    Your link
+                  </span>
+                )}
+                {source.fromAuthor === 'site' && (
+                  <span className="bg-brand/10 text-brand-strong rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                    From a site you chose
                   </span>
                 )}
                 {source.verifiedOn === 'page' && (

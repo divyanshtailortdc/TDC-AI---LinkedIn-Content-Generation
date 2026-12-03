@@ -182,7 +182,10 @@ export const EMPTY_HISTORY: ReviewHistory = {
  * thousands of characters: prompts use its summary and claims, and only
  * embedding (~/lib/ai/embeddings) reads the text, loading it itself.
  */
-export type ContextKnowledgeDocument = Omit<KnowledgeDocument, 'content'>
+export type ContextKnowledgeDocument = Omit<
+  KnowledgeDocument,
+  'content' | 'contentHash'
+>
 
 export interface GenerationContext {
   account: Account

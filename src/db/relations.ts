@@ -1,6 +1,9 @@
 import { relations } from 'drizzle-orm'
 import {
   accountsTable,
+  agentApprovalsTable,
+  agentMessagesTable,
+  agentThreadsTable,
   audiencesTable,
   blogRevisionsTable,
   blogsTable,
@@ -40,7 +43,8 @@ export const accountsRelations = relations(accountsTable, ({ one, many }) => ({
   ideas: many(ideasTable),
   postDrafts: many(postDraftsTable),
   feedback: many(feedbackTable),
-  newsletters: many(newslettersTable)
+  newsletters: many(newslettersTable),
+  agentThreads: many(agentThreadsTable)
 }))
 
 export const voiceConfigsRelations = relations(voiceConfigsTable, ({ one }) => ({
@@ -272,3 +276,43 @@ export const blogRevisionsRelations = relations(blogRevisionsTable, ({ one }) =>
     references: [blogsTable.id]
   })
 }))
+
+export const agentThreadsRelations = relations(
+  agentThreadsTable,
+  ({ one, many }) => ({
+    account: one(accountsTable, {
+      fields: [agentThreadsTable.accountId],
+      references: [accountsTable.id]
+    }),
+    messages: many(agentMessagesTable),
+    approvals: many(agentApprovalsTable)
+  })
+)
+
+export const agentMessagesRelations = relations(
+  agentMessagesTable,
+  ({ one }) => ({
+    thread: one(agentThreadsTable, {
+      fields: [agentMessagesTable.threadId],
+      references: [agentThreadsTable.id]
+    }),
+    account: one(accountsTable, {
+      fields: [agentMessagesTable.accountId],
+      references: [accountsTable.id]
+    })
+  })
+)
+
+export const agentApprovalsRelations = relations(
+  agentApprovalsTable,
+  ({ one }) => ({
+    thread: one(agentThreadsTable, {
+      fields: [agentApprovalsTable.threadId],
+      references: [agentThreadsTable.id]
+    }),
+    account: one(accountsTable, {
+      fields: [agentApprovalsTable.accountId],
+      references: [accountsTable.id]
+    })
+  })
+)

@@ -10,7 +10,12 @@ import {
 } from '@/lib/formats'
 import type { PlatformId } from '@/lib/platforms'
 import { postCharCount } from '@/lib/post-text'
-import { readBodyCapped, safeFetch, UnsafeUrlError } from '@/lib/safe-url'
+import {
+  readBodyCapped,
+  readTextCapped,
+  safeFetch,
+  UnsafeUrlError
+} from '@/lib/safe-url'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -42,6 +47,12 @@ import {
 import { draftColumnsOf, type MediaPostDraft } from './drafts'
 import { storedAnalysisFields } from './stored-analysis'
 import { inspectImage, inspectVideo, UnreadableMediaError } from './inspect'
+import {
+  linkStatusProblem,
+  pageMediaLinks,
+  platformPageName,
+  platformPageProblem
+} from './link'
 import {
   aspectRatioOf,
   UPLOAD_IMAGE_MIN_EDGE,
@@ -128,20 +139,15 @@ export async function startUpload(
   }
 }
 
-/**
- * Fetches media someone shared as a link and keeps it as an upload. Only a
- * public address is fetched (safeFetch), and no more than the size cap.
- */
-export async function uploadFromLink(
-  accountId: string,
-  link: string
-): Promise<UploadSummary> {
-  if (!canStoreUploads()) throw new MediaUploadError(NO_STORAGE)
-  let response: Response
+/** A shared page is read for its media up to this size; the tags are in its head. */
+const PAGE_MAX_BYTES = 2_000_000
+
+/** Opens a shared link (public addresses only, see safeFetch). */
+async function openLink(link: string, accept: string): Promise<Response> {
   try {
-    response = await safeFetch(link, {
+    return await safeFetch(link, {
       signal: AbortSignal.timeout(60_000),
-      headers: { Accept: 'image/*,video/*' }
+      headers: { Accept: accept }
     })
   } catch (err) {
     throw new MediaUploadError(
@@ -150,20 +156,86 @@ export async function uploadFromLink(
         : 'That link could not be opened. Check it, or download the file and upload it.'
     )
   }
+}
+
+const NOT_MEDIA =
+  'That link is not a JPEG, PNG or WebP image or an MP4 or MOV video. Link straight to the file, or upload it.'
+
+const contentTypeOf = (response: Response) =>
+  (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+
+/**
+ * The media a shared link leads to, opened but not yet read: the file
+ * itself, or for a web page the image or video the page offers when shared
+ * (pageMediaLinks). Only public addresses are fetched (safeFetch); a social
+ * platform's post pages are not fetched at all. Throws MediaUploadError
+ * saying what the user can do instead.
+ */
+export async function openLinkedMedia(link: string): Promise<{
+  response: Response
+  type: NonNullable<ReturnType<typeof uploadTypeOf>>
+  mediaUrl: string
+}> {
+  const platform = platformPageName(link)
+  if (platform) throw new MediaUploadError(platformPageProblem(platform))
+
+  let mediaUrl = link
+  let response = await openLink(link, 'image/*,video/*,text/html;q=0.5')
   if (!response.ok) {
-    throw new MediaUploadError(
-      `That link answered ${response.status}. Check it, or upload the file.`
-    )
+    await response.body?.cancel().catch(() => {})
+    throw new MediaUploadError(linkStatusProblem(response.status))
   }
-  const declared = (response.headers.get('content-type') ?? '')
-    .split(';')[0]!
-    .trim()
-  const type = uploadTypeOf(declared)
+  if (!uploadTypeOf(contentTypeOf(response)) && /html/.test(contentTypeOf(response))) {
+    const { text: html } = await readTextCapped(response, PAGE_MAX_BYTES)
+    const candidates = pageMediaLinks(html, response.url || link).filter(
+      candidate => !platformPageName(candidate)
+    )
+    if (!candidates.length) {
+      throw new MediaUploadError(
+        'That page has no image or video to take. Link straight to the file, or upload it.'
+      )
+    }
+    let found: Response | null = null
+    let refused: number | null = null
+    for (const candidate of candidates) {
+      const tried = await openLink(candidate, 'image/*,video/*').catch(() => null)
+      if (!tried) continue
+      if (tried.ok && uploadTypeOf(contentTypeOf(tried))) {
+        found = tried
+        mediaUrl = candidate
+        break
+      }
+      if (!tried.ok) refused ??= tried.status
+      await tried.body?.cancel().catch(() => {})
+    }
+    if (!found) {
+      throw new MediaUploadError(
+        refused
+          ? linkStatusProblem(refused)
+          : 'The image on that page is not a JPEG, PNG or WebP file. Save it and upload it, or link straight to the file.'
+      )
+    }
+    response = found
+  }
+
+  const type = uploadTypeOf(contentTypeOf(response))
   if (!type) {
-    throw new MediaUploadError(
-      'That link is not a JPEG, PNG or WebP image or an MP4 or MOV video. Link straight to the file, or upload it.'
-    )
+    await response.body?.cancel().catch(() => {})
+    throw new MediaUploadError(NOT_MEDIA)
   }
+  return { response, type, mediaUrl }
+}
+
+/**
+ * Fetches media someone shared as a link (openLinkedMedia) and keeps it as
+ * an upload, reading no more than the size cap.
+ */
+export async function uploadFromLink(
+  accountId: string,
+  link: string
+): Promise<UploadSummary & { previewUrl: string }> {
+  if (!canStoreUploads()) throw new MediaUploadError(NO_STORAGE)
+  const { response, type, mediaUrl } = await openLinkedMedia(link)
   const max = UPLOAD_MAX_BYTES[type.kind]
   const { bytes, truncated } = await readBodyCapped(response, max)
   const problem = validateUploadFile({
@@ -178,7 +250,7 @@ export async function uploadFromLink(
   })
   const path = (() => {
     try {
-      return decodeURIComponent(new URL(link).pathname.split('/').pop() ?? '')
+      return decodeURIComponent(new URL(mediaUrl).pathname.split('/').pop() ?? '')
     } catch {
       return ''
     }
@@ -188,7 +260,8 @@ export async function uploadFromLink(
     kind: type.kind,
     mediaType: type.mediaType,
     byteSize: bytes.length,
-    fileName: cleanFileName(path)
+    fileName: cleanFileName(path),
+    previewUrl: mediaUrl
   }
 }
 

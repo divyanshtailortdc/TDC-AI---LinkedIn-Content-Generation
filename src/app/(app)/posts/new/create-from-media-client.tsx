@@ -421,13 +421,16 @@ export function CreateFromMediaClient({
     const controller = new AbortController()
     uploadAbort.current = controller
     try {
-      const { upload: done } = await postJson<{ upload: Upload }>(
-        '/api/media-posts/upload',
-        { link: value },
-        controller.signal
-      )
+      const { upload: done } = await postJson<{
+        upload: Upload & { previewUrl?: string }
+      }>('/api/media-posts/upload', { link: value }, controller.signal)
       setUpload(done)
-      setPreview({ url: value, kind: done.kind, local: false })
+      // A page's link was read for its image: show that image, not the page.
+      setPreview({
+        url: done.previewUrl ?? value,
+        kind: done.kind,
+        local: false
+      })
       selectDefaults(done.kind)
     } catch (err) {
       if (controller.signal.aborted) return
@@ -864,7 +867,7 @@ export function CreateFromMediaClient({
                           inputMode="url"
                           value={link}
                           onChange={e => setLink(e.target.value)}
-                          placeholder="Or paste a link to an image or video"
+                          placeholder="Or paste a link to an image, a video or a web page"
                           disabled={!storageReady || uploading}
                           className={cn(FIELD_CLASS, 'h-9 py-0 pl-8')}
                         />

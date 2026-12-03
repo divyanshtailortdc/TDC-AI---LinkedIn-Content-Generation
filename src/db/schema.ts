@@ -93,6 +93,13 @@ import {
 import type { LintFinding } from '../lib/lint/run-linter'
 import type { CallUsage } from '../lib/ai/usage'
 import type { SignalKind, SourceRating } from '../lib/research/source-credibility'
+import {
+  AGENT_APPROVAL_STATUSES,
+  AGENT_MESSAGE_ROLES,
+  type AgentApprovalStatus,
+  type AgentMessageRole,
+  type AgentWorkflowSkillSlug
+} from '../lib/agent/constants'
 import { authUsersTable } from './auth-schema'
 
 export * from './auth-schema'
@@ -123,6 +130,10 @@ export const commonFieldDefs = {
       .defaultNow()
   }
 }
+
+const tsvector = customType<{ data: string }>({
+  dataType: () => 'tsvector'
+})
 
 // ---------------------------------------------------------------------------
 // 1. Accounts — persona/profile identity
@@ -312,6 +323,7 @@ export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
   sourceType: varchar('source_type', { length: 20 }).notNull(),
   sourceUrl: text('source_url'),
   content: text('content').notNull(),
+  contentHash: varchar('content_hash', { length: 64 }),
   author: text('author'),
   publishedAt: commonFieldDefs.date('published_at'),
   wordCount: integer('word_count').default(0).notNull(),
@@ -352,6 +364,9 @@ export const documentChunksTable = pgTable(
       dimensions: EMBEDDING_DIMENSIONS
     }).notNull(),
     embeddingModel: varchar('embedding_model', { length: 100 }).notNull(),
+    searchVector: tsvector('search_vector').generatedAlwaysAs(
+      sql`to_tsvector('simple', coalesce(content, ''))`
+    ),
     createdAt: commonFieldDefs.dates.createdAt
   },
   table => [
@@ -359,6 +374,7 @@ export const documentChunksTable = pgTable(
       'hnsw',
       table.embedding.op('vector_cosine_ops')
     ),
+    index('document_chunks_search_idx').using('gin', table.searchVector),
     index('document_chunks_account_idx').on(table.accountId),
     uniqueIndex('document_chunks_document_chunk_uq').on(
       table.documentId,
@@ -1269,10 +1285,6 @@ export type MailAttachmentMeta = {
   size: number
 }
 
-const tsvector = customType<{ data: string }>({
-  dataType: () => 'tsvector'
-})
-
 export const mailMessagesTable = pgTable(
   'mail_messages',
   {
@@ -2145,6 +2157,136 @@ export const blogRevisionsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// 28. AI Agent Copilot (threads, messages, critical tool approvals)
+// ---------------------------------------------------------------------------
+
+/**
+ * An identity-scoped chat thread with the AI Copilot. Every message and
+ * tool execution inside a thread is strictly isolated to `(userId, accountId)`.
+ */
+export const agentThreadsTable = pgTable(
+  'agent_threads',
+  {
+    id: commonFieldDefs.id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    title: text('title').default('New chat').notNull(),
+    /** Compact summary of turns up to `summaryUpToSeq` for sliding context compaction. */
+    summary: text('summary'),
+    summaryUpToSeq: integer('summary_up_to_seq').default(0).notNull(),
+    /** Workflow skill slugs loaded in this thread so gating persists across turns. */
+    loadedSkills: jsonb('loaded_skills')
+      .$type<AgentWorkflowSkillSlug[]>()
+      .default([])
+      .notNull(),
+    /** Atomic turn concurrency lease to prevent simultaneous streams on one thread. */
+    activeTurnLockUntil: commonFieldDefs.date('active_turn_lock_until'),
+    archivedAt: commonFieldDefs.date('archived_at'),
+    lastMessageAt: commonFieldDefs
+      .date('last_message_at')
+      .defaultNow()
+      .notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('agent_threads_user_account_last_idx').on(
+      table.userId,
+      table.accountId,
+      table.lastMessageAt
+    )
+  ]
+)
+
+/**
+ * One persisted turn message inside an agent thread, storing AI SDK v7 UIMessage
+ * parts (text, tool calls, tool outputs, approval parts, data progress parts).
+ */
+export const agentMessagesTable = pgTable(
+  'agent_messages',
+  {
+    id: commonFieldDefs.id(),
+    threadId: uuid('thread_id')
+      .notNull()
+      .references(() => agentThreadsTable.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    role: varchar('role', { length: 20 })
+      .$type<AgentMessageRole>()
+      .notNull(),
+    parts: jsonb('parts').$type<unknown[]>().default([]).notNull(),
+    model: varchar('model', { length: 100 }),
+    usage: jsonb('usage').$type<Partial<CallUsage>>(),
+    createdAt: commonFieldDefs.dates.createdAt
+  },
+  table => [
+    uniqueIndex('agent_messages_thread_seq_uq').on(table.threadId, table.seq),
+    index('agent_messages_account_idx').on(table.accountId, table.createdAt),
+    check(
+      'agent_messages_role_check',
+      sql`${table.role} in (${sqlList(AGENT_MESSAGE_ROLES)})`
+    )
+  ]
+)
+
+/**
+ * Server-side audit and single-use execution ledger for critical agent tool
+ * approvals (approve, schedule, publish, cancel, delete).
+ */
+export const agentApprovalsTable = pgTable(
+  'agent_approvals',
+  {
+    id: commonFieldDefs.id(),
+    threadId: uuid('thread_id')
+      .notNull()
+      .references(() => agentThreadsTable.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    approvalId: text('approval_id').notNull(),
+    toolCallId: text('tool_call_id').notNull(),
+    toolName: varchar('tool_name', { length: 64 }).notNull(),
+    argsHash: varchar('args_hash', { length: 64 }).notNull(),
+    argsSnapshot: jsonb('args_snapshot')
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<AgentApprovalStatus>()
+      .default('pending')
+      .notNull(),
+    error: text('error'),
+    expiresAt: commonFieldDefs.date('expires_at').notNull(),
+    decidedAt: commonFieldDefs.date('decided_at'),
+    executedAt: commonFieldDefs.date('executed_at'),
+    createdAt: commonFieldDefs.dates.createdAt
+  },
+  table => [
+    uniqueIndex('agent_approvals_thread_call_uq').on(
+      table.threadId,
+      table.toolCallId
+    ),
+    index('agent_approvals_user_account_idx').on(
+      table.userId,
+      table.accountId,
+      table.createdAt
+    ),
+    check(
+      'agent_approvals_status_check',
+      sql`${table.status} in (${sqlList(AGENT_APPROVAL_STATUSES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // Convenience aliases
 // ---------------------------------------------------------------------------
 
@@ -2264,3 +2406,9 @@ export type AiUsageRow = typeof aiUsageTable.$inferSelect
 export type Blog = typeof blogsTable.$inferSelect
 export type NewBlog = typeof blogsTable.$inferInsert
 export type BlogRevision = typeof blogRevisionsTable.$inferSelect
+export type AgentThread = typeof agentThreadsTable.$inferSelect
+export type NewAgentThread = typeof agentThreadsTable.$inferInsert
+export type AgentMessage = typeof agentMessagesTable.$inferSelect
+export type NewAgentMessage = typeof agentMessagesTable.$inferInsert
+export type AgentApproval = typeof agentApprovalsTable.$inferSelect
+export type NewAgentApproval = typeof agentApprovalsTable.$inferInsert

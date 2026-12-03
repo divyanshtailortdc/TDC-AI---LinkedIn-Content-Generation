@@ -23,7 +23,9 @@ export function DocEditor({
   editable,
   onChange,
   onEditor,
-  placeholder
+  placeholder,
+  onAddPicture,
+  addingPicture
 }: {
   value: BlogDoc
   editable: boolean
@@ -31,6 +33,9 @@ export function DocEditor({
   /** The editor once it exists, for scrolling to a heading. */
   onEditor?: (editor: Editor | null) => void
   placeholder?: string
+  /** Offers the toolbar's picture button: uploads one and puts it in at the cursor. */
+  onAddPicture?: () => void
+  addingPicture?: boolean
 }) {
   const reported = useRef(docSignature(value))
   const changed = useRef(onChange)
@@ -85,7 +90,7 @@ export function DocEditor({
 
   return (
     <div>
-      <EditorToolbar editor={editor} />
+      <EditorToolbar editor={editor} onAddPicture={onAddPicture} addingPicture={addingPicture} />
       <EditorContent editor={editor} />
     </div>
   )

@@ -71,10 +71,12 @@ export async function indexKnowledgeDocument(
   return chunks.length
 }
 
-async function backfillMissingChunks(
+export async function backfillMissingChunks(
   docs: RetrievableDocument[],
-  modelId: string
+  modelId: string,
+  maxBackfill = MAX_BACKFILL_PER_RUN
 ): Promise<void> {
+  if (docs.length === 0) return
   const indexed = await db
     .selectDistinct({ documentId: documentChunksTable.documentId })
     .from(documentChunksTable)
@@ -90,7 +92,7 @@ async function backfillMissingChunks(
   const indexedIds = new Set(indexed.map(row => row.documentId))
   const missingIds = docs
     .filter(d => !indexedIds.has(d.id))
-    .slice(0, MAX_BACKFILL_PER_RUN)
+    .slice(0, maxBackfill)
     .map(d => d.id)
   if (missingIds.length === 0) return
 

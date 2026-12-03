@@ -107,6 +107,10 @@ export async function createClaimedBlog(
     kind: BlogKind
     brief: BlogBrief
     title?: string
+    /** The author's own featured image, uploaded with the form. */
+    featuredImage?: FeaturedImage | null
+    /** The author's own pictures for the text, uploaded with the form. */
+    images?: BlogImage[]
   },
   now: Date = new Date()
 ): Promise<
@@ -124,6 +128,8 @@ export async function createClaimedBlog(
       kind: values.kind,
       brief: values.brief,
       title: values.title ?? '',
+      ...(values.featuredImage && { featuredImage: values.featuredImage }),
+      ...(values.images?.length && { images: values.images }),
       generationStatus: 'generating',
       generationStartedAt: now,
       createdAt: now,

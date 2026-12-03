@@ -10,7 +10,9 @@ import {
   type BlogClaim
 } from '@/lib/blogs/claim'
 import { blogWordCount, docImages, docSections } from '@/lib/blogs/doc'
+import { sameEntries } from '@/lib/blogs/author-sources'
 import {
+  parseAuthorSources,
   parseCreateInput,
   parseInstruction,
   parsePublishInput,
@@ -21,10 +23,17 @@ import { makeFeaturedImage, makeSupportingImage } from '@/lib/blogs/featured-ima
 import { keepKnownPictures } from '@/lib/blogs/pictures'
 import { FEATURED_IMAGE_DEPS } from '@/lib/blogs/featured-image-deps'
 import {
+  formInput,
+  hasFormPictures,
+  readFormPictures,
+  storeFormPictures
+} from '@/lib/blogs/form-pictures'
+import {
   deleteIdentityBlog,
   findIdentityBlog,
   restoreBlogRevision,
   saveBlogEdit,
+  setBlogAuthorSources,
   setBlogPublished as setPublished,
   setBlogShareLink,
   setFeaturedImage,
@@ -39,7 +48,11 @@ import {
   type BlogSnapshot
 } from '@/lib/blogs/types'
 import { DEFAULT_BRAND_THEME } from '@/lib/brand/theme'
-import { deleteBlogImages, loadImageDataUrl } from '@/lib/media/image-store'
+import {
+  deleteBlogImages,
+  deleteStoredImages,
+  loadImageDataUrl
+} from '@/lib/media/image-store'
 import { requireIdentityId } from '@/lib/identity'
 import { requireUser } from '@/lib/session'
 import { and, eq } from 'drizzle-orm'
@@ -97,6 +110,7 @@ function startGeneration(
     instruction?: string | null
     researchAgain?: boolean
     newImage?: boolean
+    linksChanged?: boolean
   } = {}
 ) {
   after(() =>
@@ -130,15 +144,21 @@ const snapshotContent = (blog: Blog, snapshot: BlogSnapshot): BlogContent => ({
   verification: blog.verification ?? null
 })
 
-/** Starts a blog from the New blog form; answers with its id at once. */
+/**
+ * Starts a blog from the New blog form; answers with its id at once. The
+ * form comes as an object, or as FormData when it carries the author's own
+ * pictures (src/lib/blogs/form-pictures.ts), which the blog starts with.
+ */
 export async function createBlog(
   raw: unknown
 ): Promise<{ success: true; id: string } | Failure> {
   await requireUser()
   try {
-    const parsed = parseCreateInput(raw)
+    const form = raw instanceof FormData ? raw : null
+    const parsed = parseCreateInput(form ? formInput(form) : raw)
     if (!parsed.ok) return { success: false, error: parsed.error }
     if (!isAICapable) return { success: false, error: NOT_AI }
+    const uploaded = form ? await readFormPictures(form) : null
     const accountId = await requireIdentityId()
     const { requestId, kind, ideaId, goalId, brief } = parsed.value
 
@@ -178,14 +198,19 @@ export async function createBlog(
         return { success: false, error: 'That audience was not found.' }
     }
 
+    const own = hasFormPictures(uploaded) ? await storeFormPictures(requestId, uploaded) : null
     const created = await createClaimedBlog(db, {
       id: requestId,
       accountId,
       ideaId,
       goalId,
       kind,
-      brief
+      brief,
+      featuredImage: own?.featuredImage ?? null,
+      images: own?.images ?? []
     })
+    // A resent form made its blog the first time: these copies are not needed.
+    if (own && created.outcome !== 'created') after(() => deleteStoredImages(own.stored))
     if (created.outcome === 'taken') {
       return { success: false, error: 'Reload the page and try again.' }
     }
@@ -251,17 +276,50 @@ export async function retryBlogGeneration(
   }
 }
 
-/** Writes a new version of the whole blog, with what the user asked for. */
+/**
+ * Writes a new version of the whole blog, with what the user asked for.
+ * Reference links or websites sent with it replace the brief's: changed
+ * links are read again, changed websites mean researching again.
+ */
 export async function regenerateBlog(
   blogId: string,
-  raw: { instruction?: unknown; researchAgain?: unknown; newImage?: unknown }
+  raw: {
+    instruction?: unknown
+    researchAgain?: unknown
+    newImage?: unknown
+    referenceLinks?: unknown
+    sourceSites?: unknown
+  }
 ): Promise<{ success: true } | Failure> {
   await requireUser()
   try {
     const parsed = parseInstruction(raw?.instruction)
     if (!parsed.ok) return { success: false, error: parsed.error }
+    const chosen = parseAuthorSources({
+      referenceLinks: raw?.referenceLinks,
+      sourceSites: raw?.sourceSites
+    })
+    if (!chosen.ok) return { success: false, error: chosen.error }
     if (!isAICapable) return { success: false, error: NOT_AI }
     const accountId = await requireIdentityId()
+    const before = await findIdentityBlog(db, accountId, blogId)
+    if (!before) return { success: false, error: NOT_FOUND }
+    const links = chosen.referenceLinks ?? before.brief.referenceLinks ?? []
+    const sites = chosen.sourceSites ?? before.brief.sourceSites ?? []
+    const linksChanged = !sameEntries(links, before.brief.referenceLinks ?? [])
+    const sitesChanged = !sameEntries(sites, before.brief.sourceSites ?? [])
+    const running =
+      before.generationStatus === 'generating' && !isGenerationStale(before)
+    if (running) return { success: false, error: GENERATING }
+    // Saved before the claim, which the run reads them after.
+    if (linksChanged || sitesChanged) {
+      await setBlogAuthorSources(db, {
+        accountId,
+        blogId: before.id,
+        referenceLinks: links,
+        sourceSites: sites
+      })
+    }
     const claim = await claimBlogGeneration(db, { accountId, blogId })
     if (!claim) {
       const blog = await findIdentityBlog(db, accountId, blogId)
@@ -269,8 +327,10 @@ export async function regenerateBlog(
     }
     startGeneration(accountId, claim, {
       instruction: parsed.instruction,
-      researchAgain: raw?.researchAgain === true,
-      newImage: raw?.newImage === true
+      researchAgain:
+        raw?.researchAgain === true || (sitesChanged && before.brief.research),
+      newImage: raw?.newImage === true,
+      linksChanged
     })
     return { success: true }
   } catch (err) {
@@ -535,6 +595,8 @@ export async function remakeFeaturedImage(
       return { success: false, error: GENERATING }
     }
     const current = blog.featuredImage
+    // The author's own picture is being replaced: its words describe it, not the new one.
+    const own = current?.status === 'ready' && current.origin === 'upload'
     const theme = await loadBrandTheme(accountId).catch(() => DEFAULT_BRAND_THEME)
     const made = await withAiSpend({ source: 'blogs', accountId }, () =>
       makeFeaturedImage(
@@ -544,7 +606,9 @@ export async function remakeFeaturedImage(
           concept:
             blog.plan?.featuredImage.concept ||
             `An editorial picture about ${blog.brief.topic}`,
-          alt: current?.alt || blog.plan?.featuredImage.alt || blog.title,
+          alt: own
+            ? blog.plan?.featuredImage.alt || blog.title
+            : current?.alt || blog.plan?.featuredImage.alt || blog.title,
           style: blog.plan?.featuredImage.style ?? 'photo',
           theme,
           direction: parsed.instruction ?? undefined,
@@ -561,7 +625,11 @@ export async function remakeFeaturedImage(
       blogId: blog.id,
       image: {
         ...made.image,
-        caption: current?.status === 'ready' ? current.caption : ''
+        caption: own
+          ? (blog.plan?.featuredImage.caption ?? '')
+          : current?.status === 'ready'
+            ? current.caption
+            : ''
       },
       usage: made.usage
     })
@@ -610,7 +678,8 @@ export async function remakeSectionImage(
           blogId: blog.id,
           title: blog.title || blog.brief.topic,
           section: section?.heading ?? '',
-          concept: current.concept || node.attrs.alt,
+          // An uploaded picture nothing was written about has neither: its section says what fits.
+          concept: current.concept || node.attrs.alt || section?.heading || blog.brief.topic,
           alt: node.attrs.alt,
           caption: node.attrs.caption,
           style: planned?.style ?? blog.plan?.featuredImage.style ?? 'photo',

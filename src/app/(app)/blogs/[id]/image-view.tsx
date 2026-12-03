@@ -1,6 +1,7 @@
 'use client'
 
 import { TextField } from '@/components/ui/field'
+import { choosePictureFile } from '@/lib/blogs/picture-file'
 import { BLOG_LIMITS, type BlogImageView } from '@/lib/blogs/types'
 import { cn } from '@/lib/cn'
 import {
@@ -8,15 +9,16 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps
 } from '@tiptap/react'
-import { ImageOff, Loader2, PencilLine, RefreshCw, Trash2 } from 'lucide-react'
+import { ImageOff, ImageUp, Loader2, PencilLine, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { createContext, useContext, useId, useState } from 'react'
 import { BlogDialog } from './blog-dialog'
 
 /**
  * A section picture in the editor: the picture with its caption, and Edit
- * (alt text and caption), Make again (with an optional direction) and
- * Remove. The cursor cannot enter it; it moves as one block. Removing it
- * only takes it out of the text: earlier versions keep it.
+ * (alt text and caption), Make again (with an optional direction), Replace
+ * (with the author's own picture) and Remove. The cursor cannot enter it;
+ * it moves as one block. Removing it only takes it out of the text: earlier
+ * versions keep it.
  */
 
 export type BlogImagesContextValue = {
@@ -24,21 +26,27 @@ export type BlogImagesContextValue = {
   images: Record<string, BlogImageView>
   /** Makes the picture again; resolves when the blog has been reloaded. */
   remake: (imageId: string, direction: string) => Promise<void>
-  /** The picture being made again, if any. */
+  /** Puts the author's picture in its place; resolves when the blog has been reloaded. */
+  replace: (imageId: string, file: File) => Promise<void>
+  /** The picture being made again or replaced, if any. */
   remaking: string | null
+  /** The busy picture is being replaced with an upload, not made again. */
+  uploading: boolean
 }
 
 export const BlogImagesContext = createContext<BlogImagesContextValue>({
   images: {},
   remake: async () => {},
-  remaking: null
+  replace: async () => {},
+  remaking: null,
+  uploading: false
 })
 
 const button =
   'border-border bg-surface text-foreground hover:bg-surface-hover inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium shadow-xs disabled:opacity-60'
 
 function ImageView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
-  const { images, remake, remaking } = useContext(BlogImagesContext)
+  const { images, remake, replace, remaking, uploading } = useContext(BlogImagesContext)
   const [editing, setEditing] = useState(false)
   const [remaking_, setRemaking] = useState(false)
   const imageId = String(node.attrs.imageId ?? '')
@@ -47,6 +55,11 @@ function ImageView({ node, updateAttributes, deleteNode, selected, editor }: Nod
   const view = images[imageId]
   const editable = editor.isEditable
   const busy = remaking === imageId
+  const own = view?.origin === 'upload'
+  const choose = async () => {
+    const file = await choosePictureFile()
+    if (file) await replace(imageId, file)
+  }
   return (
     <NodeViewWrapper
       as="figure"
@@ -75,8 +88,15 @@ function ImageView({ node, updateAttributes, deleteNode, selected, editor }: Nod
       {busy && (
         <p className="bg-surface/90 text-foreground absolute inset-x-0 top-1/3 mx-auto flex w-max items-center gap-2 rounded-lg px-3 py-2 text-sm shadow">
           <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
-          Making it again… this takes up to two minutes.
+          {uploading
+            ? 'Uploading your picture and writing its alt text…'
+            : 'Making it again… this takes up to two minutes.'}
         </p>
+      )}
+      {own && editable && !busy && (
+        <span className="bg-surface/90 text-foreground absolute top-2 left-2 rounded-md px-2 py-0.5 text-xs font-medium opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          Your picture
+        </span>
       )}
       {caption && <figcaption>{caption}</figcaption>}
       {editable && !busy && (
@@ -85,6 +105,16 @@ function ImageView({ node, updateAttributes, deleteNode, selected, editor }: Nod
             <PencilLine aria-hidden className="h-3.5 w-3.5" />
             Edit
           </button>
+          <button
+            type="button"
+            onClick={() => void choose()}
+            disabled={remaking !== null}
+            title="Replace it with a picture of your own"
+            className={button}
+          >
+            <ImageUp aria-hidden className="h-3.5 w-3.5" />
+            Replace
+          </button>
           {view && (
             <button
               type="button"
@@ -92,8 +122,12 @@ function ImageView({ node, updateAttributes, deleteNode, selected, editor }: Nod
               disabled={remaking !== null}
               className={button}
             >
-              <RefreshCw aria-hidden className="h-3.5 w-3.5" />
-              Make again
+              {own ? (
+                <Sparkles aria-hidden className="h-3.5 w-3.5" />
+              ) : (
+                <RefreshCw aria-hidden className="h-3.5 w-3.5" />
+              )}
+              {own ? 'Make with AI' : 'Make again'}
             </button>
           )}
           <button
@@ -119,6 +153,7 @@ function ImageView({ node, updateAttributes, deleteNode, selected, editor }: Nod
       )}
       {remaking_ && (
         <RemakeDialog
+          own={own}
           onCancel={() => setRemaking(false)}
           onConfirm={direction => {
             setRemaking(false)
@@ -186,9 +221,12 @@ function ImageTextDialog({
 }
 
 function RemakeDialog({
+  own,
   onCancel,
   onConfirm
 }: {
+  /** The picture is the author's own: the new one is made in its place. */
+  own: boolean
   onCancel: () => void
   onConfirm: (direction: string) => void
 }) {
@@ -196,9 +234,13 @@ function RemakeDialog({
   const id = useId()
   return (
     <BlogDialog
-      title="Make this picture again"
-      description="A new picture of the same subject, in the piece's look. Unsaved changes are saved first; the picture it replaces stays under Versions. About $0.06."
-      confirmLabel="Make again"
+      title={own ? 'Make a picture with AI' : 'Make this picture again'}
+      description={
+        own
+          ? "A made picture of what yours shows, in the piece's look, in place of yours. Unsaved changes are saved first; your picture stays under Versions. About $0.06."
+          : "A new picture of the same subject, in the piece's look. Unsaved changes are saved first; the picture it replaces stays under Versions. About $0.06."
+      }
+      confirmLabel={own ? 'Make it' : 'Make again'}
       onCancel={onCancel}
       onConfirm={() => onConfirm(direction.trim())}
     >

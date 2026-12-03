@@ -207,7 +207,19 @@ export function toEditorBlog(
     images: Object.fromEntries(
       (blog.images ?? []).flatMap(image => {
         const src = imageUrls[image.id]
-        return src ? [[image.id, { src, width: image.width, height: image.height }]] : []
+        return src
+          ? [
+              [
+                image.id,
+                {
+                  src,
+                  width: image.width,
+                  height: image.height,
+                  ...(image.origin && { origin: image.origin })
+                }
+              ]
+            ]
+          : []
       })
     ),
     searchQuestions: blog.searchQuestions ?? []
