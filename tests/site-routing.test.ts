@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import { NextRequest } from 'next/server'
 import robots from '../src/app/robots'
+import { sharePath } from '../src/lib/blogs/share'
 import { SITE_PATH } from '../src/lib/site'
 import { proxy } from '../src/proxy'
 
@@ -36,6 +37,11 @@ describe('the public website', () => {
 
   it('lets anyone open the website at its own path', () => {
     assert.strictEqual(outcome(proxy(request(SITE_PATH))), 'next')
+  })
+
+  it('lets signed-out visitors open a blog shared by link', () => {
+    const path = sharePath('a'.repeat(32))
+    assert.strictEqual(outcome(proxy(request(path))), 'next')
   })
 
   it('still sends signed-out visitors of app pages to sign in', () => {
