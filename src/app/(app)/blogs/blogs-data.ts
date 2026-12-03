@@ -11,7 +11,7 @@ import {
   knowledgeDocumentsTable,
   type Blog
 } from '@/db/schema'
-import { isAICapable } from '@/lib/ai'
+import { hasAIGateway, isAICapable } from '@/lib/ai'
 import type { BlogDestinationId } from '@/lib/blogs/destinations'
 import { docImages, type BlogDoc } from '@/lib/blogs/doc'
 import type { BlogInclude } from '@/lib/blogs/render'
@@ -38,7 +38,7 @@ import {
   type SearchQuestion
 } from '@/lib/blogs/types'
 import { DEFAULT_PRIMARY, resolveBrandTheme } from '@/lib/brand/theme'
-import { viewableImageUrl } from '@/lib/media/image-store'
+import { canStoreUploads, viewableImageUrl } from '@/lib/media/image-store'
 import { isUuid } from '@/lib/ids'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { isWebSearchConfigured } from '@/lib/research/web-search'
@@ -357,6 +357,10 @@ export type NewBlogOptions = {
   knowledgeCount: number
   researchAvailable: boolean
   aiAvailable: boolean
+  /** A video can be uploaded to write from (file storage is set up). */
+  videoAvailable: boolean
+  /** What is said in a video can be transcribed (the AI gateway is set up). */
+  transcriptionAvailable: boolean
   /** An idea (?idea=) or an earlier blog's brief (?from=) to start from. */
   prefill: {
     kind: BlogKind
@@ -435,6 +439,8 @@ export async function loadNewBlogOptions(
     knowledgeCount: Number(knowledge?.value ?? 0),
     researchAvailable: isWebSearchConfigured,
     aiAvailable: isAICapable,
+    videoAvailable: canStoreUploads(),
+    transcriptionAvailable: hasAIGateway,
     prefill: prefill && {
       ...prefill,
       brief: {

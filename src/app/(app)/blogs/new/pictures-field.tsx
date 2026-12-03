@@ -118,9 +118,6 @@ export function PicturesField({
     <div className="space-y-5">
       <div className="space-y-1.5">
         <p className="text-foreground text-sm font-medium">Featured image</p>
-        <p className="text-muted text-xs">
-          Shown above the title and in link previews. Without one, a picture is made for the piece.
-        </p>
         {value.featured ? (
           <PictureRow
             picture={value.featured}
@@ -141,10 +138,7 @@ export function PicturesField({
 
       <div className="space-y-1.5">
         <p className="text-foreground text-sm font-medium">Pictures for the text</p>
-        <p className="text-muted text-xs">
-          Up to {BLOG_UPLOAD.formPictures}. Each goes in the section it fits best, with alt text and a
-          caption written for it; fewer pictures are made to go with them.
-        </p>
+        <p className="text-muted text-xs">Up to {BLOG_UPLOAD.formPictures}</p>
         {value.pictures.map((picture, i) => (
           <PictureRow
             key={picture.url}

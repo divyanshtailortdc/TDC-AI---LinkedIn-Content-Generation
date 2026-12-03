@@ -31,6 +31,7 @@ import {
   X
 } from 'lucide-react'
 import Link from 'next/link'
+import { postJson, putFile } from '~/lib/media-upload/browser-upload'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MediaAnalysis } from '~/lib/ai/skills/media-post/schema'
@@ -146,55 +147,6 @@ function defaultScheduleValue(): string {
   at.setMinutes(0, 0, 0)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`
-}
-
-/** PUTs the file to its signed link, reporting progress; rejects with a message. */
-function putFile(
-  url: string,
-  file: File,
-  mediaType: string,
-  onProgress: (fraction: number) => void,
-  signal: AbortSignal
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    xhr.open('PUT', url)
-    xhr.setRequestHeader('Content-Type', mediaType)
-    xhr.upload.onprogress = e => {
-      if (e.lengthComputable) onProgress(e.loaded / e.total)
-    }
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(`The upload failed (${xhr.status}). Try again.`))
-    xhr.onerror = () =>
-      reject(
-        new Error(
-          'The upload could not reach storage. Check your connection; if it keeps failing, the storage bucket may not allow uploads from this site (CORS).'
-        )
-      )
-    xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'))
-    signal.addEventListener('abort', () => xhr.abort(), { once: true })
-    xhr.send(file)
-  })
-}
-
-async function postJson<T>(
-  url: string,
-  body: unknown,
-  signal?: AbortSignal
-): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal
-  })
-  const data = await res.json().catch(() => null)
-  if (!res.ok || !data?.success) {
-    throw new Error(data?.error || 'Something went wrong. Try again.')
-  }
-  return data as T
 }
 
 const emptyDraft = (

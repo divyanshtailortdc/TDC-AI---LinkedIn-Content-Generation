@@ -112,7 +112,7 @@ export interface VideoFacts {
 }
 
 /** Runs ffmpeg; its stdout as bytes and stderr as text, whatever its exit code. */
-function runFfmpeg(
+export function runFfmpeg(
   ffmpeg: string,
   args: string[],
   signal?: AbortSignal,

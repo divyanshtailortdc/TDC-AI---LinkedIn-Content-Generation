@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  Film,
   Globe,
   Newspaper,
   Plus,
@@ -93,17 +94,28 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
         title="Blogs & Articles"
         description="Long-form, SEO-ready pieces for your own website"
         actions={
-          <Link href="/blogs/new" className={buttonClassName({ size: 'sm' })}>
-            <Plus aria-hidden className="h-4 w-4" />
-            New blog or article
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/blogs/new?video=1"
+              title="Upload a video or paste its link: AI writes the piece from what it shows and says"
+              aria-label="Write a blog or article from a video"
+              className={buttonClassName({ variant: 'secondary', size: 'sm' })}
+            >
+              <Film aria-hidden className="text-accent h-4 w-4" />
+              <span className="hidden sm:inline">From a video</span>
+            </Link>
+            <Link href="/blogs/new" className={buttonClassName({ size: 'sm' })}>
+              <Plus aria-hidden className="h-4 w-4" />
+              New blog or article
+            </Link>
+          </div>
         }
       />
       <div className="bg-background flex-1 overflow-y-auto p-4 sm:p-6">
         {blogs.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="mx-auto max-w-5xl space-y-4">
+          <div className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <FilterChips
                 label="Show blogs by status"

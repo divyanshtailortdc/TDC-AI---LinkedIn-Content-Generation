@@ -6,6 +6,7 @@ import {
   type BlogDestinationId
 } from './destinations'
 import { sanitizeDoc, slugify, type BlogDoc } from './doc'
+import { BlogVideoReferenceSchema } from './video'
 import {
   BLOG_KINDS,
   BLOG_LENGTHS,
@@ -75,7 +76,6 @@ export const BlogBriefSchema = z
       .pipe(
         z
           .string()
-          .min(1, 'Enter a topic.')
           .max(BLOG_LIMITS.topic, 'Keep the topic under 300 characters.')
       ),
     primaryKeyword: z
@@ -147,10 +147,15 @@ export const BlogBriefSchema = z
         const { sites, error } = normalizeSourceSites(list)
         if (error) ctx.addIssue({ code: 'custom', message: error })
         return sites
-      })
+      }),
+    video: BlogVideoReferenceSchema.nullish()
   })
   // A case study is written only from a real case the user describes.
   .superRefine((brief, ctx) => {
+    // With a video, an empty topic is the one the video suggests.
+    if (!brief.topic && !brief.video?.suggestedTopic) {
+      ctx.addIssue({ code: 'custom', path: ['topic'], message: 'Enter a topic.' })
+    }
     if (
       brief.style === 'case_study' &&
       brief.caseDetails.length < CASE_DETAILS_MIN
@@ -162,12 +167,14 @@ export const BlogBriefSchema = z
       })
     }
   })
-  .transform((brief): BlogBrief => ({
+  .transform(({ video, ...brief }): BlogBrief => ({
     ...brief,
+    topic: brief.topic || video?.suggestedTopic || '',
     // The primary keyword is not also a secondary one.
     secondaryKeywords: brief.secondaryKeywords.filter(
       k => k.toLowerCase() !== brief.primaryKeyword.toLowerCase()
-    )
+    ),
+    ...(video && { video })
   }))
 
 const firstError = (error: z.ZodError) =>

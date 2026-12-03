@@ -19,6 +19,7 @@ import {
   renderBlogSources,
   renderCaseDetails,
   renderIdea,
+  renderVideoReference,
   BRAND_RELEVANCE,
   SEARCH_PHRASE,
   WEB_PAGE_CTA
@@ -145,6 +146,7 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
       ? `\nThe author's instructions; follow them unless they conflict with the truth rules:\n${brief.instructions}`
       : '',
     renderCaseDetails(brief) ? `\n${renderCaseDetails(brief)}` : '',
+    renderVideoReference(brief) ? `\n${renderVideoReference(brief)}` : '',
     '',
     'HOW THIS STYLE IS USUALLY BUILT — adapt it to this topic; do not copy it',
     `Structure: ${blueprint.structure}`,

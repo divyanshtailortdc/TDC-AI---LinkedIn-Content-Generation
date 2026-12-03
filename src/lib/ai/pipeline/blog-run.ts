@@ -84,6 +84,7 @@ import {
   type SearchQuestion,
   type VerificationIssueKind
 } from '@/lib/blogs/types'
+import { videoAuthorText } from '@/lib/blogs/video'
 import { blockingFindings, runBlogLinter } from '@/lib/lint/blog-linter'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { findExperienceClaims, longestSharedRun } from '@/lib/lint/writing-checks'
@@ -252,7 +253,13 @@ const DEFAULT_DEPS: BlogRunDeps = {
 
 /** The author's own words: their details and what they wrote in the brief. */
 function authorTexts(brief: BlogBrief): string[] {
-  return [brief.instructions, brief.audience.note, brief.caseDetails ?? ''].filter(Boolean)
+  return [
+    brief.instructions,
+    brief.audience.note,
+    brief.caseDetails ?? '',
+    // The video it is written from: its figures and quotes are the author's.
+    videoAuthorText(brief.video)
+  ].filter(Boolean)
 }
 
 /** What the checks know besides the text: from the plan and the research. */

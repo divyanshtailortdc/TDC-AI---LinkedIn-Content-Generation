@@ -5,7 +5,10 @@ import { NewBlogForm } from './new-blog-form'
 
 export const dynamic = 'force-dynamic'
 
-/** `?idea=<id>` starts from an idea; `?from=<blog id>` from an earlier blog's brief. */
+/**
+ * `?idea=<id>` starts from an idea; `?from=<blog id>` from an earlier blog's
+ * brief; `?video=1` with the video picker open.
+ */
 export default async function NewBlogPage({
   searchParams
 }: {
@@ -20,5 +23,5 @@ export default async function NewBlogPage({
     ideaId: one(params.idea),
     blogId: one(params.from)
   })
-  return <NewBlogForm options={options} />
+  return <NewBlogForm options={options} startWithVideo={one(params.video) === '1'} />
 }

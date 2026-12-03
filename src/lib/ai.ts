@@ -48,6 +48,7 @@ export type AIStage =
   | 'blog_picture_text'
   | 'video_look'
   | 'media_post'
+  | 'blog_video'
   | 'selection'
   | 'agent_chat'
   | 'agent_fast'
@@ -138,7 +139,10 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // Copilot simple lookups/status turns: fast & low-cost Haiku 5.5.
   agent_fast: { model: fastModel, effort: 'low' },
   // Asynchronous conversation compaction.
-  agent_compaction: { model: fastModel, effort: 'low' }
+  agent_compaction: { model: fastModel, effort: 'low' },
+  // Watches a video's frames and reads its transcript for a blog to be
+  // written from, while the user waits: careful reading, little reasoning.
+  blog_video: { model: defaultModel, effort: 'low' }
 }
 
 /** The model and effort a stage runs at. */

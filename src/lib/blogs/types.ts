@@ -1,5 +1,6 @@
 import type { SourceRating } from '../research/source-credibility'
 import type { BlogDoc } from './doc'
+import type { BlogVideoReference } from './video'
 
 /**
  * Blogs and articles: long-form, SEO-ready pieces an identity writes for its
@@ -200,6 +201,11 @@ export type BlogBrief = {
    * out. Used only with research on. Absent on older briefs.
    */
   sourceSites?: string[]
+  /**
+   * The video the piece is written from (src/lib/blogs/video.ts): what it
+   * shows and says, read before the blog was started. Absent for most.
+   */
+  video?: BlogVideoReference
 }
 
 export type FaqItem = { question: string; answer: string }

@@ -90,7 +90,7 @@ const NO_STORAGE =
  * An uploaded video, downloaded to a temporary file for ffmpeg: the bundled
  * ffmpeg cannot open links (see inspectVideo). The caller removes it.
  */
-async function downloadToTemp(
+export async function downloadToTemp(
   value: string,
   signal?: AbortSignal
 ): Promise<{ file: string; remove: () => Promise<void> }> {
@@ -302,7 +302,7 @@ export async function uploadFromLink(
 }
 
 /** An upload of this identity's, as stored: refused when missing, of a wrong type or too big. */
-async function loadUpload(accountId: string, uploadId: string) {
+export async function loadUpload(accountId: string, uploadId: string) {
   const value = uploadValueOf(accountId, uploadId)
   if (!value)
     throw new MediaUploadError(

@@ -11,10 +11,24 @@ import {
   type BlogPlan,
   type SearchQuestion
 } from '@/lib/blogs/types'
+import { videoClock, type BlogVideoReference } from '@/lib/blogs/video'
 import { Copy, ExternalLink } from 'lucide-react'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { BlogLabels } from '../blogs-data'
+
+/** "Launch talk.mp4 · 12:04 · transcript of 1,830 words", and what it is about. */
+function videoLine(video: BlogVideoReference): string {
+  const heard = video.transcript.trim() ? video.transcript.trim().split(/\s+/).length : 0
+  const facts = [
+    video.fileName || 'A video',
+    videoClock(video.durationSeconds),
+    heard > 0 ? `transcript of ${heard.toLocaleString('en-US')} words` : 'read from its frames'
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return video.summary ? `${facts}. ${video.summary}` : facts
+}
 
 /**
  * What was asked for when the blog was started, the plan it was written
@@ -93,6 +107,9 @@ export function BriefPanel({
       : []),
     ...(brief.caseDetails
       ? ([['The real case', brief.caseDetails]] as Array<[string, string]>)
+      : []),
+    ...(brief.video
+      ? ([['From a video', videoLine(brief.video)]] as Array<[string, string]>)
       : []),
     [
       'AI cost so far',
