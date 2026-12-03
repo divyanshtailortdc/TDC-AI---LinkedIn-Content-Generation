@@ -2110,6 +2110,11 @@ export const blogsTable = pgTable(
     // when it is not shared; sharing again makes a new one, so an old link
     // stays off.
     shareToken: text('share_token'),
+    // What the public link shows after the body: the FAQ and the References
+    // (src/lib/blogs/render.ts, BlogInclude). Kept when sharing stops, so
+    // sharing again shows what it did.
+    shareFaq: boolean('share_faq').default(true).notNull(),
+    shareSources: boolean('share_sources').default(true).notNull(),
     ...commonFieldDefs.dates
   },
   table => [

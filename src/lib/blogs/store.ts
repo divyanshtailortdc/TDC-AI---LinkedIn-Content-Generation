@@ -8,6 +8,7 @@ import type { BlogDb } from './claim'
 import { DEFAULT_BLOG_DESTINATION, type BlogDestinationId } from './destinations'
 import type { BlogDoc } from './doc'
 import type { BlogEdit } from './input'
+import type { BlogInclude } from './render'
 import { findBlogRevision, lockBlog, saveBlogRevision } from './revisions'
 import { isShareToken } from './share'
 import {
@@ -437,33 +438,60 @@ export async function setBlogPublished(
   return blog ? { ok: true, blog } : { ok: false, reason: 'not_found' }
 }
 
+/** A blog's public link and what it shows after the body. */
+export type BlogShareState = {
+  shareToken: string | null
+  shareInclude: BlogInclude
+}
+
 /**
- * Turns the blog's public link on or off. On keeps the link it already has,
- * so a second tab never breaks a link the first one copied; off stops it
- * working for everyone, and turning it on again makes a new one. Its text,
- * lock version and last-changed time are untouched: sharing is not an edit.
- * Null when the blog is not the identity's.
+ * Turns the blog's public link on or off, and sets whether it shows the FAQ
+ * and the References; whatever is not given stays as it is. On keeps the
+ * link it already has, so a second tab never breaks a link the first one
+ * copied; off stops it working for everyone, and turning it on again makes
+ * a new one. Its text, lock version and last-changed time are untouched:
+ * sharing is not an edit. Null when the blog is not the identity's.
  */
 export async function setBlogShareLink(
   database: BlogDb,
-  input: { accountId: string; blogId: string; shared: boolean }
-): Promise<{ shareToken: string | null } | null> {
+  input: {
+    accountId: string
+    blogId: string
+    shared?: boolean
+    include?: Partial<BlogInclude>
+  }
+): Promise<BlogShareState | null> {
   if (!isUuid(input.blogId)) return null
-  const [row] = await database
-    .update(blogsTable)
-    .set({
+  const owned = and(
+    eq(blogsTable.id, input.blogId),
+    eq(blogsTable.accountId, input.accountId)
+  )
+  const columns = {
+    shareToken: blogsTable.shareToken,
+    shareFaq: blogsTable.shareFaq,
+    shareSources: blogsTable.shareSources
+  }
+  const changes = {
+    ...(input.shared !== undefined && {
       shareToken: input.shared
         ? sql`coalesce(${blogsTable.shareToken}, ${randomBytes(24).toString('base64url')})`
         : null
+    }),
+    ...(input.include?.faq !== undefined && { shareFaq: input.include.faq }),
+    ...(input.include?.sources !== undefined && {
+      shareSources: input.include.sources
     })
-    .where(
-      and(
-        eq(blogsTable.id, input.blogId),
-        eq(blogsTable.accountId, input.accountId)
-      )
-    )
-    .returning({ shareToken: blogsTable.shareToken })
-  return row ?? null
+  }
+  const [row] =
+    Object.keys(changes).length > 0
+      ? await database.update(blogsTable).set(changes).where(owned).returning(columns)
+      : await database.select(columns).from(blogsTable).where(owned).limit(1)
+  return row
+    ? {
+        shareToken: row.shareToken,
+        shareInclude: { faq: row.shareFaq, sources: row.shareSources }
+      }
+    : null
 }
 
 /** The blog a public link opens; null when none is shared under it. */

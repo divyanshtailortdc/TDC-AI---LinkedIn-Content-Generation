@@ -21,6 +21,7 @@ import {
 import { findBlogRevision, listBlogRevisions } from '@/lib/blogs/revisions'
 import { makeFeaturedImage, makeSupportingImage } from '@/lib/blogs/featured-image'
 import { keepKnownPictures } from '@/lib/blogs/pictures'
+import type { BlogInclude } from '@/lib/blogs/render'
 import { FEATURED_IMAGE_DEPS } from '@/lib/blogs/featured-image-deps'
 import {
   formInput,
@@ -37,6 +38,7 @@ import {
   setBlogPublished as setPublished,
   setBlogShareLink,
   setFeaturedImage,
+  type BlogShareState,
   replaceSectionImage
 } from '@/lib/blogs/store'
 import {
@@ -534,23 +536,30 @@ export async function setBlogPublished(
 }
 
 /**
- * Turns the blog's public link on (keeping the one it has) or off, and
- * returns its token: null when it is off.
+ * Turns the blog's public link on (keeping the one it has) or off, and sets
+ * whether it shows the FAQ and the References; what is not given stays.
+ * Returns the token (null when it is off) and what the link shows.
  */
 export async function setBlogSharing(
   blogId: string,
-  shared: boolean
-): Promise<{ success: true; shareToken: string | null } | Failure> {
+  change: { shared?: boolean; include?: Partial<BlogInclude> }
+): Promise<({ success: true } & BlogShareState) | Failure> {
   await requireUser()
   try {
     const accountId = await requireIdentityId()
+    const flag = (value: unknown) =>
+      typeof value === 'boolean' ? value : undefined
     const result = await setBlogShareLink(db, {
       accountId,
       blogId,
-      shared: shared === true
+      shared: flag(change?.shared),
+      include: {
+        faq: flag(change?.include?.faq),
+        sources: flag(change?.include?.sources)
+      }
     })
     if (!result) return { success: false, error: NOT_FOUND }
-    return { success: true, shareToken: result.shareToken }
+    return { success: true, ...result }
   } catch (err) {
     return fail(err, 'Could not change the share link.')
   }

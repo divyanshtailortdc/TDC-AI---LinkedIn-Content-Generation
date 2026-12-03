@@ -11,7 +11,7 @@ import { sameEntries } from '@/lib/blogs/author-sources'
 import { downloadUrl } from '@/lib/blogs/browser-export'
 import { blogWordCount, docSignature, type BlogDoc } from '@/lib/blogs/doc'
 import type { BlogEdit } from '@/lib/blogs/input'
-import { figureFiles, type BlogPageMeta } from '@/lib/blogs/render'
+import { figureFiles, includableCounts, type BlogPageMeta } from '@/lib/blogs/render'
 import { runSeoChecks } from '@/lib/blogs/seo'
 import {
   BLOG_KIND_LABELS,
@@ -75,7 +75,7 @@ import { OutlinePanel } from './outline-panel'
 import { PublishDialog, type PublishDetails } from './publish-dialog'
 import { RegenerateDialog } from './regenerate-dialog'
 import { SeoPanel } from './seo-panel'
-import { ShareDialog } from './share-dialog'
+import { ShareDialog, type ShareChange } from './share-dialog'
 import { SourcesPanel } from './sources-panel'
 import { VersionsPanel } from './versions-panel'
 
@@ -531,15 +531,20 @@ export function BlogEditor({
     return true
   }
 
-  const share = async (shared: boolean) => {
-    const result = await setBlogSharing(saved.id, shared)
+  const share = async (change: ShareChange) => {
+    const result = await setBlogSharing(saved.id, change)
     if (!result.success) {
       showToast({ type: 'error', title: 'Not changed', message: result.error })
       return false
     }
     // Sharing changes no text: the draft and lock version stay as they are.
-    setSaved(current => ({ ...current, shareToken: result.shareToken }))
-    if (!shared) showToast({ type: 'success', title: 'Stopped sharing' })
+    setSaved(current => ({
+      ...current,
+      shareToken: result.shareToken,
+      shareInclude: result.shareInclude
+    }))
+    if (change.shared === false)
+      showToast({ type: 'success', title: 'Stopped sharing' })
     return true
   }
 
@@ -1032,6 +1037,8 @@ export function BlogEditor({
       {dialog === 'share' && (
         <ShareDialog
           token={saved.shareToken}
+          include={saved.shareInclude}
+          counts={includableCounts(saved)}
           dirty={dirty}
           onShare={share}
           onCancel={() => setDialog(null)}

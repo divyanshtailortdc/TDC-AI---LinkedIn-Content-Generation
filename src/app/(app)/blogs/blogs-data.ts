@@ -14,6 +14,7 @@ import {
 import { isAICapable } from '@/lib/ai'
 import type { BlogDestinationId } from '@/lib/blogs/destinations'
 import { docImages, type BlogDoc } from '@/lib/blogs/doc'
+import type { BlogInclude } from '@/lib/blogs/render'
 import { searchResultHost } from '@/lib/blogs/seo'
 import { findIdentityBlog } from '@/lib/blogs/store'
 import {
@@ -140,6 +141,8 @@ export type BlogEditorBlog = {
   publishedTo: BlogDestinationId | null
   /** The secret in its public link; null when it is not shared. */
   shareToken: string | null
+  /** What the public link shows after the body: the FAQ and the References. */
+  shareInclude: BlogInclude
   updatedAt: string
   ideaId: string | null
   goalId: string | null
@@ -196,6 +199,7 @@ export function toEditorBlog(
     publishedAt: blog.publishedAt?.toISOString() ?? null,
     publishedTo: blog.publishedTo ?? null,
     shareToken: blog.shareToken ?? null,
+    shareInclude: { faq: blog.shareFaq, sources: blog.shareSources },
     updatedAt: blog.updatedAt.toISOString(),
     ideaId: blog.ideaId,
     goalId: blog.goalId,
