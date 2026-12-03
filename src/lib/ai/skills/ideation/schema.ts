@@ -33,7 +33,7 @@ export const PERSPECTIVE_ANGLE_GUIDE: Record<
   common_misconception:
     'Name a belief that is widespread in this field and wrong.',
   practitioner_lesson:
-    'A lesson only someone who has actually done the work would know.',
+    'The non-obvious thing doing this work teaches, argued from how the work goes, not from an experience the author has not reported.',
   decision_framework:
     'How to decide between options the reader is weighing right now.',
   tradeoff_analysis:
@@ -209,11 +209,15 @@ export type GeneratedIdeaItem = z.infer<typeof IdeaItemSchema>
  * model retyping each URL, title and quote — cheaper, and it removes the chance
  * of a mistyped link. `resolveGeneratedIdea` maps this back onto the full type.
  */
+// Its free-text fields carry no description: the prompt's "For each idea
+// provide" list defines them, by the run's style. The full schema's
+// descriptions were written for LinkedIn ("defensible claim", "contrarian
+// thesis lens", "first 200 chars") and reached the model on casual runs too.
 export const IdeaGenerationItemSchema = z.object({
-  title: IdeaItemSchema.shape.title,
-  thesis: IdeaItemSchema.shape.thesis,
+  title: z.string(),
+  thesis: z.string(),
   perspectiveAngle: IdeaItemSchema.shape.perspectiveAngle,
-  angle: IdeaItemSchema.shape.angle,
+  angle: z.string(),
   goalRefs: z
     .array(z.string())
     .describe(
@@ -230,9 +234,9 @@ export const IdeaGenerationItemSchema = z.object({
       'The label of the reader group those readers belong to, e.g. "A2", or "none" when no group listed is them.'
     ),
   format: IdeaItemSchema.shape.format,
-  whyNow: IdeaItemSchema.shape.whyNow,
-  hookConcept: IdeaItemSchema.shape.hookConcept,
-  coreArgument: IdeaItemSchema.shape.coreArgument,
+  whyNow: z.string(),
+  hookConcept: z.string(),
+  coreArgument: z.string(),
   audienceTakeaway: IdeaItemSchema.shape.audienceTakeaway,
   supportingEvidence: z
     .array(

@@ -624,6 +624,18 @@ describe('prompts', () => {
     assert.ok(carousel.includes(linkedInPrompt.LINKEDIN_CAROUSEL_BLOCK))
   })
 
+  // A new post that says "swipe" is given slides, but a rewrite or chosen
+  // media is not: there the wording fails a check and costs a second draft.
+  it('tells the LinkedIn writer not to promise slides when the media is settled', () => {
+    const plain = linkedInPrompt.buildPrompt(ctx, idea, 'image')
+    const fixed = linkedInPrompt.buildPrompt(ctx, idea, 'image', true)
+    assert.ok(fixed.startsWith(plain))
+    assert.ok(fixed.endsWith(linkedInPrompt.NO_SLIDES_LINE))
+    assert.ok(!plain.includes(linkedInPrompt.NO_SLIDES_LINE))
+    const carousel = linkedInPrompt.buildPrompt(ctx, idea, 'carousel', true)
+    assert.ok(!carousel.includes(linkedInPrompt.NO_SLIDES_LINE))
+  })
+
   it('tells other formats what goes out with their text', () => {
     const carousel = buildFormatPrompt(ctx, 'instagram.caption', [], [], {
       format: 'carousel'

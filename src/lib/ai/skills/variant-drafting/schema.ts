@@ -54,14 +54,15 @@ export const VariantOutputSchema = z.object({
   shots: z
     .array(
       z.object({
-        say: z.string().describe('The words spoken in this shot, as they will be said aloud'),
-        show: z
-          .string()
-          .describe('What is on screen: the author to camera, a close-up, a screen recording, b-roll'),
+        // Neutral on purpose: the request says what each field holds, and a
+        // text video the app records (no footage, no voiceover) holds other
+        // things than a filmed one. Footage wording here contradicted it.
+        say: z.string().describe("The shot's line, as the request describes it"),
+        show: z.string().describe('What the shot or slide shows, as the request describes it'),
         onScreenText: z
           .string()
           .optional()
-          .describe('A few words of text overlay, if any')
+          .describe('The words shown on screen, as the request describes them')
       })
     )
     .default([])

@@ -1,7 +1,12 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import { channelAudience, forFormat } from '../src/lib/ai/channel-context'
-import { resolvePreferences, type GenerationContext } from '../src/lib/ai/context-blocks'
+import {
+  audienceSegments,
+  renderAudienceSegmentsBlock,
+  resolvePreferences,
+  type GenerationContext
+} from '../src/lib/ai/context-blocks'
 import {
   buildFormatLintOptions,
   buildPostLintOptions
@@ -260,6 +265,29 @@ describe('the context each format sees', () => {
     assert.strictEqual(channelAudience(ctx, 'instagram')?.name, 'Customers who shop online')
     assert.strictEqual(channelAudience(ctx, 'x'), null)
     assert.strictEqual(channelAudience(ctx, 'linkedin'), null)
+  })
+
+  // Unmarked, the platform's followers read as one more group: an Instagram
+  // run wrote for the account's families and professionals, and the review,
+  // judging by who follows it there, dropped 5 of 9 ideas (2026-11-24).
+  it('marks a platform audience as who follows the account there', () => {
+    const ctx = withChannels(base, ['linkedin.post', 'instagram.caption'], {
+      instagram: { audience: 'Customers who shop online' }
+    })
+    const withFollowers = {
+      ...ctx,
+      audiences: [channelAudience(ctx, 'instagram')!, ...ctx.audiences]
+    }
+    const segments = audienceSegments(withFollowers)
+    assert.strictEqual(segments[0]?.label, 'Customers who shop online')
+    assert.strictEqual(segments[0]?.followersOn, 'Instagram')
+    assert.ok(segments.slice(1).every(s => s.followersOn === undefined))
+    assert.match(
+      renderAudienceSegmentsBlock(segments),
+      /^\[A1\] Customers who shop online\n {4}Who follows this account on Instagram: write Instagram ideas for them unless the goal names other people\./
+    )
+    // Without a platform audience the block is as it was.
+    assert.doesNotMatch(renderAudienceSegmentsBlock(audienceSegments(ctx)), /Who follows this account/)
   })
 })
 

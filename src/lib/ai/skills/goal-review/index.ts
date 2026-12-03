@@ -3,6 +3,7 @@ import 'server-only'
 import { PLATFORMS, type PlatformId, type StyleMix } from '@/lib/formats'
 
 import {
+  audienceSegments,
   goalLabel,
   renderGuardrailsBlock,
   type GenerationContext
@@ -91,6 +92,7 @@ export async function reviewGoalFit(
           (context.platforms ?? []).map(p => PLATFORMS[p].label).join(', ') ||
           platform ||
           undefined,
+        readerGroups: audienceSegments(ctx),
         now: context.now,
         earlier: context.earlier,
         goals: ctx.selectedGoals.map((goal, i) => ({

@@ -87,7 +87,9 @@ export const BlogPlanSchema = z.object({
         elementNote: z.string().describe('What the element shows and what the reader learns from it; empty for none')
       })
     )
-    .describe('The outline, in order; the last section closes the piece'),
+    .describe(
+      'The outline, in order; at least one heading uses the primary keyword; the last section closes the piece'
+    ),
   faq: z
     .array(z.string())
     .describe('FAQ questions the piece can answer with substance, when the FAQ is asked for; else empty'),
@@ -105,7 +107,7 @@ export const BlogPlanSchema = z.object({
     .string()
     .describe('An editorial picture for the top of the page, with no text in it'),
   imageAlt: z.string().describe('Alt text: what the picture shows, in one sentence'),
-  imageStyle: z.enum(['photo', 'illustration']),
+  imageStyle: z.enum(['photo', 'illustration']), 
   imageCaption: z
     .string()
     .describe('A caption for the top picture that adds to it (what it shows and why it fits); never the alt text again'),

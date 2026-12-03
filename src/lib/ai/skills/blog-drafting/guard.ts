@@ -1,6 +1,7 @@
 import {
   docFromDraft,
   docLinks,
+  docText,
   draftBlocksToNodes,
   withLead,
   inlineFromMarkup,
@@ -10,6 +11,7 @@ import {
   type BlogDoc
 } from '@/lib/blogs/doc'
 import { normalizeKeywords } from '@/lib/blogs/input'
+import { containsKeyword } from '@/lib/blogs/seo'
 import {
   isSearchIntent,
   type BlogPlan,
@@ -121,10 +123,6 @@ export function cleanBlogDraft(
   )
   const primaryKeyword =
     collapse(input.keyword) || collapse(draft.primaryKeyword)
-  const keywords = normalizeKeywords([
-    ...(input.briefKeywords ?? []),
-    ...(draft.secondaryKeywords ?? [])
-  ]).filter(keyword => keyword.toLowerCase() !== primaryKeyword.toLowerCase())
   const faq = input.faqWanted
     ? (draft.faq ?? [])
         // The FAQ is plain text: Markdown left in it would show as typed.
@@ -135,6 +133,19 @@ export function cleanBlogDraft(
         .filter(item => item.question && item.answer)
         .slice(0, MAX_FAQ)
     : []
+  // The user's secondary keywords stay, used or not: the SEO check reports
+  // the missing ones. The writer's own list is a claim about the text, so a
+  // phrase it never wrote is dropped rather than shown as "Not used yet"
+  // (16 of 19 blogs on 2026-11-26 ended with that warning).
+  const text = [
+    collapse(draft.title),
+    docText(doc),
+    ...faq.flatMap(item => [item.question, item.answer])
+  ].join('\n')
+  const keywords = normalizeKeywords([
+    ...(input.briefKeywords ?? []),
+    ...(draft.secondaryKeywords ?? []).filter(keyword => containsKeyword(text, keyword))
+  ]).filter(keyword => keyword.toLowerCase() !== primaryKeyword.toLowerCase())
   return {
     title: collapse(draft.title),
     slug: slugify(draft.slug ?? '') || slugify(primaryKeyword || draft.title),

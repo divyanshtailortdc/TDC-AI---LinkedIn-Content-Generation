@@ -121,7 +121,7 @@ const draft = (overrides: Partial<BlogDraft> = {}): BlogDraft => ({
       blocks: [
         {
           type: 'paragraph',
-          text: 'Start a [free trial](https://northwind.test/trial).'
+          text: 'Good checkout design keeps carts. Start a [free trial](https://northwind.test/trial).'
         }
       ]
     }
@@ -530,16 +530,22 @@ describe('cleaning a drafted blog', () => {
 
   it('keeps the keywords the user typed, before the ones the model added', () => {
     const clean = cleanBlogDraft(
-      draft({ secondaryKeywords: ['abandoned cart email'] }),
+      draft({
+        secondaryKeywords: ['abandoned cart emails', 'exit surveys'],
+        faq: [{ question: 'Do abandoned cart emails work?', answer: 'Yes, often.' }]
+      }),
       {
         ...options,
         briefKeywords: ['checkout design', 'payment options']
       }
     )
+    // The user's keywords stay even unused ("payment options"), so the SEO
+    // check can report them; the model's own stay only when the piece uses
+    // them ("exit surveys" is in no sentence).
     assert.deepStrictEqual(clean.keywords, [
       'checkout design',
       'payment options',
-      'abandoned cart email'
+      'abandoned cart emails'
     ])
   })
 

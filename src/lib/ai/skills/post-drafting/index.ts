@@ -52,6 +52,11 @@ export async function writeDraft(
     idea: Idea
     /** What goes out with the text; a carousel's caption is written as one. */
     mediaFormat?: MediaFormat | null
+    /**
+     * The media will not change after drafting (a rewrite, or media the user
+     * chose), so a post without slides must not mention them.
+     */
+    mediaFixed?: boolean
   },
   revise?: { previous: DraftGenerationResult; failedChecks: string[] },
   /** A new version of an existing post, with what the reviewer wants changed. */
@@ -74,7 +79,8 @@ export async function writeDraft(
           input.idea,
           revise.previous,
           revise.failedChecks,
-          input.mediaFormat
+          input.mediaFormat,
+          input.mediaFixed
         )
       : regenerate
         ? buildRegeneratePrompt(
@@ -82,9 +88,10 @@ export async function writeDraft(
             input.idea,
             regenerate.current,
             regenerate.instruction,
-            input.mediaFormat
+            input.mediaFormat,
+            input.mediaFixed
           )
-        : buildPrompt(input.ctx, input.idea, input.mediaFormat),
+        : buildPrompt(input.ctx, input.idea, input.mediaFormat, input.mediaFixed),
     schema: DraftGenerationSchema,
     timeoutMs: DRAFTING_TIMEOUT_MS,
     maxRetries: 1,

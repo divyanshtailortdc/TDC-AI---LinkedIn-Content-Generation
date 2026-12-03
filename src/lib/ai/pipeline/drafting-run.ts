@@ -465,11 +465,14 @@ async function prepareLinkedInPost(
   // caption is written for it.
   const planned =
     options.mediaFormat ?? options.chosenMedia ?? plannedMediaFormat(DEFAULT_FORMAT, idea)
+  // A rewrite and chosen media are never switched to a carousel below, so
+  // such a post is told up front not to promise slides.
+  const mediaFixed = !!options.regenerate || !!options.chosenMedia
 
   let draft: DraftGenerationResult
   try {
     const written = await writeDraft(
-      { ctx, idea, mediaFormat: planned },
+      { ctx, idea, mediaFormat: planned, mediaFixed },
       undefined,
       options.regenerate
     )
@@ -518,7 +521,7 @@ async function prepareLinkedInPost(
   if (blocking.length > 0) {
     try {
       const revision = await writeDraft(
-        { ctx, idea, mediaFormat },
+        { ctx, idea, mediaFormat, mediaFixed: true },
         { previous: draft, failedChecks: blocking.map(f => f.message) }
       )
       revisionUsage = revision.usage

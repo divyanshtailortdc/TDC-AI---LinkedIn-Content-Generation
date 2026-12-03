@@ -7,7 +7,7 @@ import {
   type FormatId,
   type PlatformId
 } from '@/lib/formats'
-import type { GenerationContext } from './context-blocks'
+import { channelAudienceId, type GenerationContext } from './context-blocks'
 
 /**
  * The generation context as one format sees it. The identity, goals, voice
@@ -78,7 +78,7 @@ export function channelAudience(
   const text = channelNote(ctx, platform)?.audience
   if (!text) return null
   return {
-    id: `channel-${platform}`,
+    id: channelAudienceId(platform),
     accountId: ctx.account.id,
     name: text,
     jobTitles: [],
