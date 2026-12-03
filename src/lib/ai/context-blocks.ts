@@ -13,7 +13,12 @@ import type {
   VoiceConfig
 } from '@/db/schema'
 import type { ResolvedBrandTheme } from '@/lib/brand/theme'
-import { getPlatform, type PlatformId, type PlatformSpec } from '@/lib/platforms'
+import {
+  getPlatform,
+  isPlatformId,
+  type PlatformId,
+  type PlatformSpec
+} from '@/lib/platforms'
 import { parseAccountType } from '@/lib/identity-profile'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
@@ -425,6 +430,24 @@ export interface AudienceSegment {
   label: string
   /** Details saved on its audience row, if any. */
   details: string[]
+  /**
+   * The platform whose followers this group is ("Instagram"), when it is
+   * who the identity said follows it there (channelAudience).
+   */
+  followersOn?: string
+}
+
+/**
+ * The id of the audience row a platform's own followers are offered as
+ * (channelAudience), so the reader groups can say whose followers they are.
+ */
+export const channelAudienceId = (platform: PlatformId) => `channel-${platform}`
+
+/** The platform a channel audience row is for, by its id. */
+function followedPlatform(audience: Pick<Audience, 'id'>): string | undefined {
+  if (!audience.id.startsWith('channel-')) return undefined
+  const platform = audience.id.slice('channel-'.length)
+  return isPlatformId(platform) ? PLATFORMS[platform].label : undefined
 }
 
 /** More groups than this is a paragraph split wrongly, not a list. */
@@ -451,25 +474,39 @@ export function audienceSegments(
       ...(level ? [`Sophistication: ${level}`] : []),
       ...audienceDetails(a)
     ]
+    const followersOn = followedPlatform(a)
     for (const part of a.name.split(SEGMENT_BREAK)) {
       const label = part.replace(LIST_MARKER, '').trim().replace(/[.,]+$/, '')
       if (!label || label.endsWith(':') || seen.has(label.toLowerCase())) continue
       seen.add(label.toLowerCase())
-      segments.push({ label, details })
+      segments.push({ label, details, ...(followersOn ? { followersOn } : {}) })
     }
   }
   return segments.slice(0, MAX_AUDIENCE_SEGMENTS)
 }
 
-/** The groups as ideation shows them, each with the label an idea cites. */
+/**
+ * The groups as ideation shows them, each with the label an idea cites. A
+ * platform's own followers say so: unmarked, a run for Instagram wrote for
+ * the account's other groups (families, professionals) while the review
+ * judged by who follows it there, and dropped 5 of 9 ideas (2026-11-24).
+ */
 export function renderAudienceSegmentsBlock(segments: AudienceSegment[]): string {
   if (segments.length === 0) return 'Audience: not yet defined.'
   return segments
     .map((s, i) =>
-      [`[A${i + 1}] ${s.label}`, ...s.details.map(d => `    ${d}`)].join('\n')
+      [
+        `[A${i + 1}] ${s.label}`,
+        ...(s.followersOn ? [`    ${followersNote(s.followersOn)}`] : []),
+        ...s.details.map(d => `    ${d}`)
+      ].join('\n')
     )
     .join('\n')
 }
+
+/** What a platform's followers are told apart by, in ideation and its review. */
+export const followersNote = (platform: string) =>
+  `Who follows this account on ${platform}: write ${platform} ideas for them unless the goal names other people.`
 
 /**
  * An idea's takeaway as saved, led by the reader group it was written for.

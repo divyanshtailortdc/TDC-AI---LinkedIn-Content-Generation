@@ -977,7 +977,9 @@ export function resolveGeneratedIdea(
     targetAudience:
       byLabel('A', generated.audienceRef, audiences) ??
       (generated.readers?.trim() || undefined),
-    format: generated.format,
+    // Saved to a varchar(50) with the rest of the run's ideas in one insert:
+    // a long free-text answer must not fail the run.
+    format: (generated.format || 'thought_leadership').trim().slice(0, 50) || 'thought_leadership',
     whyNow: clean(generated.whyNow),
     hookConcept: generated.hookConcept,
     coreArgument: generated.coreArgument,

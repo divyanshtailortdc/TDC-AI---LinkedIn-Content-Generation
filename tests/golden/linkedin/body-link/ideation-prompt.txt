@@ -21,7 +21,7 @@ No trend research ran this time. Do not claim that anything is trending or viral
 ANALYTICAL LENSES — give each idea a different one:
 - contrarian_take: Challenge something the audience currently accepts, with evidence.
 - common_misconception: Name a belief that is widespread in this field and wrong.
-- practitioner_lesson: A lesson only someone who has actually done the work would know.
+- practitioner_lesson: The non-obvious thing doing this work teaches, argued from how the work goes, not from an experience the author has not reported.
 - decision_framework: How to decide between options the reader is weighing right now.
 - tradeoff_analysis: Make an unavoidable tradeoff explicit instead of pretending it away.
 - trend_interpretation: What a current, evidenced development actually means for the reader.
@@ -45,7 +45,7 @@ For each idea provide:
 - readers: who exactly this idea is for, in a few plain words: the people its goal is meant to reach
 - audienceRef: the label of the reader group those readers belong to, e.g. "A2", or "none" when no group listed is them
 - format: the post format that fits best
-- whyNow: why this earns feed space today: the news, trend or conversation it rides (cite it), or structural reasoning when it rides none. Only evidence marked "(recent)" makes something current
+- whyNow: why this earns feed space today: the news, trend or conversation it rides (named by title, and listed in supportingEvidence), or structural reasoning when it rides none. Only evidence marked "(recent)" makes something current
 - hookConcept: the idea for the first 200 characters, before the fold. A concept, not final copy.
 - coreArgument: the "so what", in full
 - audienceTakeaway: what that reader does or believes differently afterwards, moving them toward its goal's message and giving them a reason to take its desired action

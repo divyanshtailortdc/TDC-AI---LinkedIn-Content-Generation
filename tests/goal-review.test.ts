@@ -242,4 +242,39 @@ describe('the goal review prompt', () => {
       /\[I1\] for goal G1\n {4}Written for: D2C founders script/
     )
   })
+
+  // Seen live (2026-11-24/25): a goal that named no readers ("Make people
+  // smile and share food moments") lost 5 of 9 ideas because the review,
+  // not shown the account's reader groups, guessed "the meme crowd" while
+  // the ideas were written for groups on the account's own list.
+  it('judges a goal that names no readers by the account’s reader groups', () => {
+    assert.match(REVIEW_INSTRUCTIONS, /When it names no one, they are the account's reader groups in <readers>/)
+    assert.match(REVIEW_INSTRUCTIONS, /marked as who follows the account there, that group/)
+    assert.match(REVIEW_INSTRUCTIONS, /<account>, <readers>, <now>/)
+    const prompt = buildReviewPrompt({
+      account: 'Snackbox',
+      readerGroups: [
+        { label: 'Young adults who come for memes', followersOn: 'Instagram' },
+        { label: 'Families deciding what to eat' }
+      ],
+      goals: [
+        {
+          label: 'G1',
+          title: 'Make people smile and share food moments',
+          objective: 'engagement',
+          keyMessage: null,
+          desiredAction: 'Share the post with a friend'
+        }
+      ],
+      ideas: []
+    })
+    assert.match(
+      prompt,
+      /<readers>\n- Young adults who come for memes\n {4}Who follows this account on Instagram: write Instagram ideas for them unless the goal names other people\.\n- Families deciding what to eat\n<\/readers>/
+    )
+    assert.match(
+      buildReviewPrompt({ account: 'Snackbox', goals: [], ideas: [] }),
+      /<readers>\nNo reader groups defined\.\n<\/readers>/
+    )
+  })
 })

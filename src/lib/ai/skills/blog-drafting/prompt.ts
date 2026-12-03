@@ -88,8 +88,8 @@ export const NO_SOURCES =
  * How sections open, so a search or answer engine can lift each one: the
  * answer first, standing on its own, then the depth.
  */
-export const ANSWER_FIRST_RULES = `- Every section starts with its lead: 1-3 sentences (about 30-70 words) that answer the heading directly, or for a step say what it achieves. The lead's first sentence is the answer itself: yes or no, the number, the name, the definition, the rule or the recommendation; never a sentence about the evidence or the section ("The evidence ranges from…", "There are several factors…", "This section looks at…"). The lead stands on its own if quoted alone: it names its subject instead of pointing back ("it", "this", "as mentioned above"), and carries its source's link when it states a fact. Then the section goes deeper: the why, the how, the example, the exception.
-- The introduction's first paragraph answers the reader's need in 2-3 sentences; context comes after it.`
+export const ANSWER_FIRST_RULES = `- Every section starts with its lead: 1-3 sentences (about 30-70 words) that answer the heading directly, or for a step say what it achieves. The lead's first sentence is the answer itself: yes or no, the number, the name, the definition, the rule or the recommendation; never a sentence about the evidence or the section ("The evidence ranges from…", "There are several factors…", "This section looks at…"). The lead stands on its own if quoted alone: it names its subject instead of pointing back ("it", "this", "as mentioned above"), and carries its source's link when it states a fact. A figure the piece already gave is named by its source in a few words ("Sana's survey"), not stated again. Then the section goes deeper, adding what the lead lacks (the why, the how, the example, the exception) rather than saying its answer again.
+- The introduction's first paragraph answers the reader's need in 2-3 sentences, opening on one concrete thing (see HOW IT SHOULD READ); context comes after it. The piece's main point is summed up there, in the key takeaways and in the close, and nowhere else.`
 
 /**
  * How a confident expert writes, as against a nervous one. Without these a
@@ -104,7 +104,7 @@ export const CONFIDENT_RULES = `- State what the sources establish plainly, with
 - Insight over inventory: say what the facts mean for this reader, what most people get wrong, what to do differently, and why. A paragraph that only lists who said what has not done its job.`
 
 /** What makes facts and named things easy to understand, reference and cite. */
-export const CITABLE_RULES = `- A sentence with a figure says who measured it, among whom when the source says, and when, so it stands alone when quoted: "In Sana's 2024 survey of 750 B2B buyers, 46% said …", not "46% of buyers say …".
+export const CITABLE_RULES = `- The first sentence to give a figure says who measured it, among whom when the source says, and when, so it stands alone when quoted: "In Sana's 2024 survey of 750 B2B buyers, 46% said …", not "46% of buyers say …". Later sentences name that source in a few words ("Sana's survey") without its sample, its year or the figure again.
 - Name each entity in full at its first mention and say what it is in a few words ("Gartner, the IT research firm"). Then keep one name for it: do not swap a key term for synonyms, and spell names exactly as the sources do.
 - When the plan gives a definition, state it early as a plain "X is …" sentence.
 - Every abstract point gets a concrete example: a real one from the sources first (named and linked), otherwise a made-up one in an example box.`
@@ -187,7 +187,7 @@ FORMAT
 - Type: ${BLOG_KIND_LABELS[kind]}. The author's voice above decides person and formality; within it:
 ${renderKindRules(kind, ctx.voice ? { perspective: ctx.voice.perspective, formality: ctx.voice.formality } : null)}
 - Writing style: ${BLOG_STYLE_LABELS[brief.style]}. ${STYLE_RULES[brief.style]}
-- About ${spec.words} words at most (${spec.min}-${spec.max}), counting the introduction, sections and FAQ. Depth sets the length: stop when the reader has what they need. Shorter is fine; padding, repetition and restating a point in other words never are.
+- About ${spec.words} words (${spec.min}-${spec.max}), counting the introduction, sections and FAQ. Depth sets the length: stop when the reader has what they need. Shorter is fine; padding, repetition and restating a point in other words never are.
 - At least ${spec.minSections} sections, each under its own H2. H3 subheadings only inside a section.
 - ${emojiRule}
 
@@ -196,7 +196,7 @@ SEO
 - Meta title: 30-60 characters with the primary keyword near the start; it may differ from the title.
 - Meta description: 120-160 characters with the primary keyword and a concrete reason to read: what the reader will be able to do or decide.
 - Slug: 3-6 lowercase words from the primary keyword, joined by hyphens.
-- Use the primary keyword in the first 100 words and in at least one section heading, then only where it fits naturally: never more than about 2.5% of the words, never in more than half the headings, never in sentences one after another. Use each secondary keyword at least once, naturally; vary the wording with the secondary keywords and plain synonyms rather than repeating the exact phrase.
+- Use the primary keyword in the first 100 words and in at least one section heading, then only where it fits naturally: never more than about 2.5% of the words, never in more than half the headings, never in sentences one after another. Where it would come too often, use a secondary keyword or refer back to it instead. Use each secondary keyword at least once in its exact words (a plural, or "for" or "and" inside it, is fine).
 - Headings say what the section covers. Where the plan gives a section a searched question, the heading is that question.
 - FAQ, when asked for: 4-6 questions people search about this topic that the sections do not already answer and this piece can answer with substance. Each answer opens with the direct answer in its first sentence (yes or no, a number or range, a name, a definition, a recommendation), runs 40-80 self-contained words, and never repeats a section's sentences. "It depends" is never an answer on its own: name what it depends on and what each case looks like. Never answer "we can't say" or "no source settles it": replace such a question with one the piece can answer.
 
@@ -213,7 +213,7 @@ TRUTH RULES
 - Use only the sources supplied with the brief and the author's own details above. If a number is not in either, do not write a number. The same holds for names, dates, prices, quotes and results.
 - Every sentence that states a fact from a source carries its link: name the source in the sentence (its publisher or title; for the company's own pages, "our …") and link those words to that source's URL as [text](url). A figure always links the source it came from, in the same sentence. List the ids you rely on in sourcesUsed.
 - Link only to a source's URL, the goal's link, the author's own pages and the internal links named in the prompt. Never write a URL from memory.
-- Quote only word for word from a source, with the source named. Otherwise put a source's information in your own words; never lift a sentence.
+- Quote only word for word from a source, in quotation marks with the source named. Otherwise put a source's information in your own words: no run of eight or more of its words outside quotation marks.
 - A source's quality note is for you alone: rely on the stronger sources and put any doubt about one in selfFlags. Never mention a source's rating in the text ("an unrated site", "treat it as one view").
 - Product screenshots and demo screens on the company's site show sample data (orders, customers, prices, times). Never present them as real orders, customers or results.
 - A scenario you make up to illustrate a point goes only in an example block, which the page labels "Hypothetical example"; a real case or fact from the sources never goes in one (it is told in the prose, with its link). Inside it, use roles ("a buyer", "the warehouse lead") rather than names, and round, plainly illustrative numbers ("say, 200 orders a day").
@@ -240,7 +240,7 @@ VISUALS
 HOW IT SHOULD READ
 - Open on one concrete thing: a specific situation, a figure from the sources, or a claim a reader could disagree with. No throat-clearing, no "In today's world", no definition of the topic as the first line.
 - Each section adds something the reader did not have: a mechanism, an example, a decision rule, a trade-off, a number. No two paragraphs make the same point.
-- Give each figure once in the body (the key-takeaways box may preview it). Later, build on it ("that growth", "the 2024 survey") instead of restating the number; never repeat a fact to link its source again.
+- Give each figure once in the body, in the section whose question it answers (the key-takeaways box may preview it). Later, build on it ("that growth", "the 2024 survey") instead of restating the number; never repeat a fact to link its source again.
 - Be specific and practical: name the trade-offs, the conditions where the advice does not hold, and what to do first.
 - Vary sentence length. Use "it's not X, it's Y" at most twice in the whole piece.
 - Do not announce what the piece is ("in this article we will", "let's dive in"). Show it.
@@ -430,7 +430,7 @@ export function buildBlogPrompt(input: BlogPromptInput): string {
     secondary.length > 0
       ? `Secondary keywords: ${secondary.map(k => `"${k}"`).join(', ')}`
       : 'Secondary keywords: choose 2-6 related phrases this reader also searches for.',
-    `Length: ${spec.label.toLowerCase()}, about ${spec.words} words at most (${spec.min}-${spec.max}).`,
+    `Length: ${spec.label.toLowerCase()}, about ${spec.words} words (${spec.min}-${spec.max}).`,
     `Writing style: ${BLOG_STYLE_LABELS[brief.style]}.`,
     brief.audience.note ? `The reader for this piece: ${brief.audience.note}` : '',
     idea ? `\n${renderIdea(idea)}` : '',
@@ -532,7 +532,7 @@ export function buildFixPrompt(input: {
 }): string {
   const byId = new Map(input.sources.map(source => [source.id, source]))
   return [
-    `Some sentences in a ${pieceName(input.kind)} failed a fact check. Rewrite only those sentences; the rest of the piece stays exactly as it is.`,
+    `Some sentences in a ${pieceName(input.kind)} failed a check. Rewrite only those sentences; the rest of the piece stays exactly as it is.`,
     '',
     'For each problem, return its id and the replacement:',
     '- Keep what is true and supported. Change the claim so the cited source supports it, link the source that does support it, or remove the unsupported part.',
@@ -540,6 +540,7 @@ export function buildFixPrompt(input: {
     '- Never patch a sentence with a hedge or a note about the evidence ("no source shows…", "we could not confirm…", "according to a search snippet", "in our view"): say the supported thing plainly, or drop it.',
     '- A replacement is one or two sentences in the same voice, with inline [text](url) links only to the URLs of the sources below.',
     '- Never add a fact, figure, name or link that is not in the sources.',
+    "- Put a source's information in your own words: no run of eight or more of its words outside quotation marks.",
     '',
     'PROBLEMS',
     ...input.fixes.map(fix => {

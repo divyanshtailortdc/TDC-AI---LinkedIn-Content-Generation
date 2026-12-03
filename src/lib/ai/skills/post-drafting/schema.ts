@@ -13,12 +13,16 @@ export const DraftGenerationSchema = z.object({
     ),
   cta: z
     .string()
-    .describe('Closing call to action (question, reflection, or soft CTA)'),
+    // Was "question, reflection, or soft CTA": a reflection is the summary
+    // describeCta rules out, and the prompt says when the ask may be empty.
+    .describe('The closing ask, as the prompt describes it'),
   firstComment: z
     .string()
     .optional()
     .describe(
-      'First comment containing external links or bonus reference materials, protecting post reach'
+      // Was "external links or bonus reference materials": an invitation to
+      // offer a resource the goal never names, which describeCta forbids.
+      'The first comment, as the prompt describes it'
     ),
   hashtags: z
     .array(z.string())
@@ -26,6 +30,7 @@ export const DraftGenerationSchema = z.object({
     .describe(
       'Clean hashtags without the # symbol, as many as the constraints specify'
     ),
+    
   alternateHooks: z
     .array(z.string())
     .min(2)

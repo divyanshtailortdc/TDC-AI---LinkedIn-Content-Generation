@@ -100,7 +100,9 @@ export const BlogDraftSchema = z.object({
     .describe('The primary keyword the piece targets: the one given, or the one you chose'),
   secondaryKeywords: z
     .array(z.string())
-    .describe('2-6 related phrases the piece also uses naturally'),
+    .describe(
+      'The secondary keywords given, copied exactly; when none were given, 2-6 phrases this reader searches. Each appears in the piece in these exact words'
+    ),
   searchIntent: z
     .enum(SEARCH_INTENTS)
     .describe("The plan's search intent, or what the person searching the primary keyword wants"),
@@ -123,7 +125,7 @@ export const BlogDraftSchema = z.object({
         lead: z
           .string()
           .describe(
-            'The answer first: 1-3 sentences (about 30-70 words) whose first sentence is the answer itself (yes/no, the number, the name, the rule), never a sentence about the evidence; stands alone if quoted; names its subject, never "this"/"it" pointing back; inline [text](url) for a fact from a source'
+            'The answer first: 1-3 sentences (about 30-70 words) whose first sentence is the answer itself (yes/no, the number, the name, the rule), never a sentence about the evidence; stands alone if quoted; names its subject, never "this"/"it" pointing back; names a figure given earlier by its source, without restating it; inline [text](url) for a fact from a source'
           ),
         blocks: z.array(BlogBlockSchema)
       })

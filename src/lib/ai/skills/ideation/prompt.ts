@@ -320,7 +320,7 @@ ${
 ${
   casual
     ? `6. Be specific to this author: what they post about, their personality, their followers. An idea anyone posting about anything could use is too generic. Every idea must be something ${still ? (brand ? "the brand's own team can design or photograph" : 'they can photograph or design themselves') : 'they can film or photograph themselves'}. Promote what they offer only when a goal asks for it, and never as a hard sell.`
-    : `6. Be specific to this account (its field, its readers' situation, its market) without promoting it. A subject any company in any industry could post about is too generic; an idea that ends in "choose our product" is an advert. A product may appear only as an example the evidence covers, never as the conclusion.`
+    : `6. Be specific to this account (its field, its readers' situation, its market). A subject any company in any industry could post about is too generic. Feature what it offers only when the idea's goal asks for it, and then as the proof, the punchline or the twist, never a hard sell: an idea that ends in "choose our product" is an advert. Otherwise a product appears only as an example the evidence covers.`
 }
 7. Qualify honestly. Prefer "often", "in most teams" over "always", "every", "proves that".
 8. Evidence labels (E1, E2...) belong only in evidenceRef, reader-group labels (A1, A2...) only in audienceRef, and goal labels (G1, G2...) only in goalRefs. In every other field, name a source by its title, never by its label: the reviewer cannot see the labels.
@@ -334,11 +334,11 @@ ${
 const WORTH_POSTING_BLOCK = `
 WHAT MAKES AN IDEA WORTH POSTING
 Ideas compete with everything else in the feed. Aim for ones these readers would stop for, react to and pass on, and that only this account could post:
-- Start from something specific: a scene, an object, a line people say, a habit, a figure from the evidence, something that happened this week. Never from a category ("customer experience", "industry trends").
+- Start from something specific: a scene, an object, a line people say, a habit, a figure from the evidence, a recent item from the evidence. Never from a category ("customer experience", "industry trends").
 - Give it a twist: an unexpected connection, a reversal, a tension, or a question the reader wants answered before they scroll on.
 - Make the reader feel something (recognition, surprise, delight, relief, conviction) or hand them something worth saving, or worth sending to one particular person.
 - Make it so much this account's own that a competitor could not post it unchanged.
-Before writing each idea, think of the obvious post on its subject, and do not write that one. Templates are out: "X tips for Y", "why X matters", "the importance of", "did you know", "here is what I learned", a list with no point of view, a greeting for a day or festival with nothing to say, a motivational quote. No two ideas in this run share a subject, a setting or a joke.
+Before writing each idea, think of the obvious post on its subject, and do not write that one. Templates are out: "X tips for Y", "why X matters", "the importance of", "did you know", "here is what I learned", a list with no point of view, a greeting for a day or festival with nothing to say, a motivational quote. No two ideas in this run share a moment, a setting, an example or a joke.
 
 REACH, WHATEVER THE GOAL
 Give every idea a reason to travel beyond the people who already follow: someone would send it to a friend or colleague, it invites a comment or a reply, its hook opens a question, it has emotional pull. Serve the goal through that, not instead of it. For an engagement or follower goal, the share and the comment are the point. For a promotion, make people curious about the offer: it can be the punchline, the proof or the twist, never a hard sell. For authority or leads, give an insight people pass on to a peer. Not every idea has to sell or mention the offer. Nothing guarantees reach; aim for the best odds.
@@ -403,7 +403,7 @@ ${list(casual ? CASUAL_ANGLE_GUIDE : PERSPECTIVE_ANGLE_GUIDE)}`
 
   const now = hasTrendSignals(corpus)
     ? `WHAT IS HAPPENING NOW
-Items marked "news", "trend signal" or "audience conversation" show what people are reading, posting and saying right now. Build on one only when it fits this account, these readers and ${target ? target.label : 'the platform'} naturally: a forced trend is worse than none. When an idea rides one, name it in whyNow and cite the item. Across the run, include at least one idea that rides something current when an item fits; the rest can be evergreen.`
+Items marked "news", "trend signal" or "audience conversation" show what people are reading, posting and saying. Only an item marked "(recent)" can be presented as current (rule 4); an undated one is a standing concern, not news. Build on one only when it fits this account, these readers and ${target ? target.label : 'the platform'} naturally: a forced trend is worse than none. When an idea rides one, name it by title in whyNow and list it in supportingEvidence. Across the run, include at least one idea that rides a recent item when one fits; the rest can be evergreen.`
     : `WHAT IS HAPPENING NOW
 No trend research ran this time. Do not claim that anything is trending or viral.`
 
@@ -430,7 +430,7 @@ ${casual ? '- thesis: what the post or video is about, in one line' : '- thesis:
 - readers: who exactly this idea is for, in a few plain words: the people its goal is meant to reach
 - audienceRef: the label of the reader group those readers belong to, e.g. "A2", or "none" when no group listed is them
 - format: the post format that fits best${formatsLine}
-- whyNow: why this earns feed space today: the news, trend or conversation it rides (cite it), or structural reasoning when it rides none. Only evidence marked "(recent)" makes something current
+- whyNow: why this earns feed space today: the news, trend or conversation it rides (named by title, and listed in supportingEvidence), or structural reasoning when it rides none. Only evidence marked "(recent)" makes something current
 ${hookLine}
 ${casual ? '- coreArgument: what happens or what it shows, beat by beat' : '- coreArgument: the "so what", in full'}
 - audienceTakeaway: what that reader does or believes differently afterwards, moving them toward its goal's message and giving them a reason to take its desired action
