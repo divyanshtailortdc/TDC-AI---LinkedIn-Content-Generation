@@ -93,13 +93,6 @@ import {
 import type { LintFinding } from '../lib/lint/run-linter'
 import type { CallUsage } from '../lib/ai/usage'
 import type { SignalKind, SourceRating } from '../lib/research/source-credibility'
-import {
-  AGENT_APPROVAL_STATUSES,
-  AGENT_MESSAGE_ROLES,
-  type AgentApprovalStatus,
-  type AgentMessageRole,
-  type AgentWorkflowSkillSlug
-} from '../lib/agent/constants'
 import { authUsersTable } from './auth-schema'
 
 export * from './auth-schema'
@@ -477,9 +470,9 @@ export const preferencesTable = pgTable('preferences', {
     .$type<Record<string, { audience?: string; tone?: string; style?: string }>>()
     .default({})
     .notNull(),
-  // The identity's own skills (src/lib/skill-library, IdentitySkill), read
-  // through cleanIdentitySkills, and the slugs of the shared skills it
-  // switched off. Kept here because every generation already loads this row.
+  // Unused since 2026-12-04, when identity skills were removed: nothing
+  // reads or writes them. They stay so no migration drops what identities
+  // saved there; drop both with a migration once that data can go.
   identitySkills: jsonb('identity_skills').$type<unknown[]>().default([]).notNull(),
   disabledSkills: jsonb('disabled_skills').$type<string[]>().default([]).notNull(),
   ...commonFieldDefs.dates
@@ -2162,13 +2155,23 @@ export const blogRevisionsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// 28. AI Agent Copilot (threads, messages, critical tool approvals)
+// 28. AI Copilot chats (threads, messages, tool approvals)
 // ---------------------------------------------------------------------------
+// Unused since 2026-12-04, when the in-app AI Copilot was removed: nothing
+// reads or writes these tables. They stay so no migration drops the chats
+// saved in them; drop all three with a migration once that data can go.
 
-/**
- * An identity-scoped chat thread with the AI Copilot. Every message and
- * tool execution inside a thread is strictly isolated to `(userId, accountId)`.
- */
+const AGENT_MESSAGE_ROLES = ['user', 'assistant', 'system'] as const
+
+const AGENT_APPROVAL_STATUSES = [
+  'pending',
+  'approved',
+  'rejected',
+  'executed',
+  'expired'
+] as const
+
+/** A chat thread with the Copilot, for one user and identity. */
 export const agentThreadsTable = pgTable(
   'agent_threads',
   {
@@ -2180,15 +2183,9 @@ export const agentThreadsTable = pgTable(
       .notNull()
       .references(() => accountsTable.id, { onDelete: 'cascade' }),
     title: text('title').default('New chat').notNull(),
-    /** Compact summary of turns up to `summaryUpToSeq` for sliding context compaction. */
     summary: text('summary'),
     summaryUpToSeq: integer('summary_up_to_seq').default(0).notNull(),
-    /** Workflow skill slugs loaded in this thread so gating persists across turns. */
-    loadedSkills: jsonb('loaded_skills')
-      .$type<AgentWorkflowSkillSlug[]>()
-      .default([])
-      .notNull(),
-    /** Atomic turn concurrency lease to prevent simultaneous streams on one thread. */
+    loadedSkills: jsonb('loaded_skills').$type<string[]>().default([]).notNull(),
     activeTurnLockUntil: commonFieldDefs.date('active_turn_lock_until'),
     archivedAt: commonFieldDefs.date('archived_at'),
     lastMessageAt: commonFieldDefs
@@ -2206,10 +2203,7 @@ export const agentThreadsTable = pgTable(
   ]
 )
 
-/**
- * One persisted turn message inside an agent thread, storing AI SDK v7 UIMessage
- * parts (text, tool calls, tool outputs, approval parts, data progress parts).
- */
+/** One message in a Copilot thread, as AI SDK UIMessage parts. */
 export const agentMessagesTable = pgTable(
   'agent_messages',
   {
@@ -2222,7 +2216,7 @@ export const agentMessagesTable = pgTable(
       .references(() => accountsTable.id, { onDelete: 'cascade' }),
     seq: integer('seq').notNull(),
     role: varchar('role', { length: 20 })
-      .$type<AgentMessageRole>()
+      .$type<(typeof AGENT_MESSAGE_ROLES)[number]>()
       .notNull(),
     parts: jsonb('parts').$type<unknown[]>().default([]).notNull(),
     model: varchar('model', { length: 100 }),
@@ -2239,10 +2233,7 @@ export const agentMessagesTable = pgTable(
   ]
 )
 
-/**
- * Server-side audit and single-use execution ledger for critical agent tool
- * approvals (approve, schedule, publish, cancel, delete).
- */
+/** The approvals the Copilot asked for before a critical tool ran. */
 export const agentApprovalsTable = pgTable(
   'agent_approvals',
   {
@@ -2265,7 +2256,7 @@ export const agentApprovalsTable = pgTable(
       .default({})
       .notNull(),
     status: varchar('status', { length: 20 })
-      .$type<AgentApprovalStatus>()
+      .$type<(typeof AGENT_APPROVAL_STATUSES)[number]>()
       .default('pending')
       .notNull(),
     error: text('error'),
@@ -2411,9 +2402,3 @@ export type AiUsageRow = typeof aiUsageTable.$inferSelect
 export type Blog = typeof blogsTable.$inferSelect
 export type NewBlog = typeof blogsTable.$inferInsert
 export type BlogRevision = typeof blogRevisionsTable.$inferSelect
-export type AgentThread = typeof agentThreadsTable.$inferSelect
-export type NewAgentThread = typeof agentThreadsTable.$inferInsert
-export type AgentMessage = typeof agentMessagesTable.$inferSelect
-export type NewAgentMessage = typeof agentMessagesTable.$inferInsert
-export type AgentApproval = typeof agentApprovalsTable.$inferSelect
-export type NewAgentApproval = typeof agentApprovalsTable.$inferInsert

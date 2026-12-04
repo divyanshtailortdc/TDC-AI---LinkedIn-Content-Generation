@@ -140,11 +140,6 @@ export const env = createEnv({
       .optional(),
     /** Comma-separated auth user ids that are always admins (Admin plugin `adminUserIds`). */
     ADMIN_USER_IDS: z.string().optional(),
-    /** Optional 32+ char HMAC secret for AI agent tool approval tokens; defaults to BETTER_AUTH_SECRET. */
-    AGENT_APPROVAL_SECRET: z
-      .string()
-      .min(32, 'AGENT_APPROVAL_SECRET must be at least 32 characters')
-      .optional(),
     // Post images, in any S3-compatible store (src/lib/media/image-store.ts).
     /** The bucket; unset keeps images in the database. */
     STORAGE_BUCKET: z.string().optional(),
@@ -203,7 +198,6 @@ export const env = createEnv({
     MAIL_IMAP_TLS_CA_FILE: process.env.MAIL_IMAP_TLS_CA_FILE,
     MAIL_WEBHOOK_SECRET: process.env.MAIL_WEBHOOK_SECRET,
     ADMIN_USER_IDS: process.env.ADMIN_USER_IDS,
-    AGENT_APPROVAL_SECRET: process.env.AGENT_APPROVAL_SECRET,
     STORAGE_BUCKET: process.env.STORAGE_BUCKET,
     STORAGE_ENDPOINT: process.env.STORAGE_ENDPOINT,
     STORAGE_REGION: process.env.STORAGE_REGION,

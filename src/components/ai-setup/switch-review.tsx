@@ -627,12 +627,6 @@ export function SwitchIdentityReview({
             detail={`Found for ${oldName}; you had not acted on them.`}
           />
         )}
-        {preview.activeSkills > 0 && (
-          <Row
-            title={`${plural(preview.activeSkills, 'skill')} of your own switched off`}
-            detail={`Written for ${oldName}, so kept on the Skills step to turn back on where they still apply. Shared skills are matched to ${newName} afresh.`}
-          />
-        )}
         {(preview.extraOfferings > 0 || preview.extraAudiences > 0) && (
           <Row
             title="Older offerings and audiences retired"
@@ -812,7 +806,6 @@ function SwitchResults({
     summary.knowledgeRemoved > 0 && `${plural(summary.knowledgeRemoved, 'knowledge document')} removed`,
     summary.ideasRejected > 0 && `${plural(summary.ideasRejected, 'open idea')} rejected`,
     summary.samplePostsRetired > 0 && `${plural(summary.samplePostsRetired, 'sample post')} switched off`,
-    summary.skillsRetired > 0 && `${plural(summary.skillsRetired, 'skill')} switched off`,
     summary.insightsCleared > 0 && 'profile insights cleared',
     summary.newslettersRemoved > 0 && `${plural(summary.newslettersRemoved, 'newsletter suggestion')} removed`,
     summary.brandThemeReset && 'brand theme reset',

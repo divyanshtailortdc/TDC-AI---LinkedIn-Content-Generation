@@ -1,4 +1,3 @@
-import { CopilotLauncher } from '@/components/agent/copilot-launcher'
 import { MobileNavProvider } from '@/components/mobile-nav'
 import { GettingStartedTour } from '@/components/onboarding/getting-started-tour'
 import { OnboardingProvider } from '@/components/onboarding/onboarding-provider'
@@ -121,19 +120,6 @@ export default async function AppLayout({
               </RefreshOnBack>
             </main>
             <ToastContainer />
-            <CopilotLauncher
-              key={identity?.id ?? 'none'}
-              activeIdentity={
-                identity
-                  ? {
-                      id: identity.id,
-                      name: identity.name,
-                      handle: identity.handle,
-                      accountType: identity.accountType
-                    }
-                  : null
-              }
-            />
             <HelpButton />
             <GettingStartedTour userId={user.id} />
           </div>

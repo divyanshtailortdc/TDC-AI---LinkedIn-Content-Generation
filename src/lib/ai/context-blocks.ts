@@ -22,7 +22,6 @@ import {
 import { parseAccountType } from '@/lib/identity-profile'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
-import type { ActiveSkill } from '@/lib/skill-library'
 import {
   goalServes,
   isCasualStyle,
@@ -221,13 +220,6 @@ export interface GenerationContext {
    * them, means nothing was learned there: prompts read as they did before.
    */
   platformInsights?: PlatformInsights
-  /**
-   * The skills that apply to this identity (src/lib/skill-library): its own,
-   * then the shared ones matched to it. Each prompt picks those for its
-   * content and platform (renderSkillsBlock); absent or empty, prompts read
-   * as they did before skills existed.
-   */
-  skills?: ActiveSkill[]
 }
 
 /**
@@ -267,9 +259,9 @@ type OptionalPreferenceColumns =
   | 'disabledSkills'
 
 export function resolvePreferences(
-  // The channel and skill columns are optional so a row read before they
-  // existed (or built by a caller that does not care about them) still
-  // resolves. Skills are not resolved here: loadGenerationContext does that.
+  // The channel columns are optional so a row read before they existed (or
+  // built by a caller that does not care about channels) still resolves; so
+  // are the unused skill columns (see preferencesTable).
   row:
     | (Omit<PreferencesRow, OptionalPreferenceColumns> &
         Partial<Pick<PreferencesRow, OptionalPreferenceColumns>>)

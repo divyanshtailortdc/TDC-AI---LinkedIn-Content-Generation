@@ -116,9 +116,6 @@ ${section('THE ARGUMENT', ctx.thesis)}${section(
     'WHAT THE ACCOUNT OFFERS — the only products or services the image may name',
     (ctx.offerings || []).map(o => `- ${o}`).join('\n')
   )}${section('WHO POSTS IT AND WHO SEES IT', ctx.accountContext)}${section(
-    "THIS ACCOUNT'S SKILLS FOR IMAGES — follow them wherever they bear on this image",
-    ctx.imageSkills
-  )}${section(
     "BRAND COLOURS SET IN THE APP — the examples' own colours come first; use these where the examples leave a choice",
     ctx.brand
   )}${section(

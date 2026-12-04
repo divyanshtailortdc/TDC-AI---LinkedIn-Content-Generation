@@ -113,26 +113,7 @@ describe('switching an identity to another company', { skip: !url }, () => {
           rubric: 'Hinglish one-liners'
         }
       } as Record<string, { audience?: string; tone?: string; style?: string }>,
-      guardrails: { banned_topics: ['Swiggy'], compliance_notes: 'FSSAI' },
-      identitySkills: [
-        {
-          id: 'skill-on',
-          name: 'Rider shout-outs',
-          instructions: 'Thank the delivery partner by first name.',
-          platforms: ['instagram'],
-          contentTypes: ['post'],
-          active: true
-        },
-        {
-          id: 'skill-off',
-          name: 'Old campaign',
-          instructions: 'Mention the monsoon offer.',
-          platforms: [],
-          contentTypes: ['post'],
-          active: false
-        }
-      ],
-      disabledSkills: ['food-and-hospitality']
+      guardrails: { banned_topics: ['Swiggy'], compliance_notes: 'FSSAI' }
     })
     const [goalA, goalB] = await db
       .insert(schema.goalsTable)
@@ -243,7 +224,6 @@ describe('switching an identity to another company', { skip: !url }, () => {
 
   it('previews what the switch would retire', async () => {
     const preview = await switchPreview(db, accountId)
-    assert.equal(preview.activeSkills, 1)
     assert.equal(preview.knowledgeDocs.length, 2)
     assert.equal(preview.openIdeas, 2)
     assert.deepEqual(preview.activeGoals.sort(), [
@@ -341,19 +321,6 @@ describe('switching an identity to another company', { skip: !url }, () => {
       banned_topics: ['Competitor pricing'],
       compliance_notes: ''
     })
-    // The identity's own skills are kept, switched off; shared skills are
-    // matched to the new company afresh.
-    assert.deepEqual(
-      (prefs!.identitySkills as Array<{ id: string; active: boolean }>).map(s => [
-        s.id,
-        s.active
-      ]),
-      [
-        ['skill-on', false],
-        ['skill-off', false]
-      ]
-    )
-    assert.deepEqual(prefs!.disabledSkills, [])
 
     const goals = await db
       .select()
@@ -433,7 +400,6 @@ describe('switching an identity to another company', { skip: !url }, () => {
     assert.equal(summary.ideasRejected, 2)
     assert.equal(summary.knowledgeRemoved, 1)
     assert.equal(summary.samplePostsRetired, 1)
-    assert.equal(summary.skillsRetired, 1)
     assert.equal(summary.insightsCleared, 1)
     assert.deepEqual(summary.insightsKept, [])
     assert.equal(summary.newslettersRemoved, 1)

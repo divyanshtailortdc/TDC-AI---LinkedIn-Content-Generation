@@ -17,7 +17,6 @@ import { renderExemplars } from '../post-drafting/prompt'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { featureGroups } from './features'
-import { renderSkillsBlock } from '@/lib/skill-library'
 import type { MediaAnalysis } from './schema'
 
 /** What the model is told about the file it is looking at. */
@@ -319,20 +318,6 @@ function renderNotes(notes: string): string {
     : "None. Write from the media and the author's details alone."
 }
 
-/**
- * The skills for posts on these platforms, once per request however many
- * platforms it writes for; a skill for only some of them says which.
- */
-export function renderMediaPostSkills(
-  ctx: GenerationContext,
-  platforms: PlatformId[]
-): string {
-  return renderSkillsBlock(ctx.skills, {
-    contentTypes: ['post'],
-    platforms: Array.from(new Set(platforms))
-  })
-}
-
 /** What the model is shown and asked, per upload. */
 export function buildPrompt(
   ctx: GenerationContext,
@@ -343,10 +328,6 @@ export function buildPrompt(
   }
 ): string {
   const { media } = input
-  const skills = renderMediaPostSkills(
-    ctx,
-    input.targets.map(t => t.platform)
-  )
   const size =
     media.width && media.height
       ? `${media.width}x${media.height}`
@@ -385,7 +366,6 @@ export function buildPrompt(
       .map(t => renderPlatformBlock(ctx, t.platform, t.formatId, media.kind))
       .join('\n\n'),
     '',
-    ...(skills ? [skills, ''] : []),
     'Fill "analysis" first, from the media alone, ending with "message": what the media is for and every feature it demonstrates, each with the frames it is in, its rank and its group. Then the posts. In each post, write "angle" before the hook.',
     media.kind === 'image'
       ? 'Give each post altText: what the image shows, plainly, for someone who cannot see it.'
@@ -404,10 +384,6 @@ export function buildFixPrompt(
   drafts: MediaPostDraft[],
   problems: string[][]
 ): string {
-  const skills = renderMediaPostSkills(
-    ctx,
-    drafts.map(d => d.platform)
-  )
   return [
     `These posts were written for the ${input.kind} described below, and each failed some checks. Rewrite each one so that every problem listed for it is fixed, keeping its point, its voice and the details that tie it to the ${input.kind}, and following every rule above. Return one post per platform, with "platform" set to the id given.`,
     '',
@@ -435,7 +411,6 @@ export function buildFixPrompt(
           })
         ].join('\n')
       )
-      .join('\n\n'),
-    ...(skills ? ['', skills] : [])
+      .join('\n\n')
   ].join('\n')
 }

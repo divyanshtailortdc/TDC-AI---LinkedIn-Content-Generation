@@ -13,7 +13,6 @@ const ROUTE_DOCS: Array<{ path: string; slug: string; exact?: boolean }> = [
   { path: '/identity/voice', slug: 'account-setup/voice' },
   { path: '/identity/knowledge', slug: 'account-setup/knowledge' },
   { path: '/identity/preferences', slug: 'account-setup/preferences' },
-  { path: '/identity/skills', slug: 'account-setup/skills' },
   { path: '/identity/runs', slug: 'account-setup/runs' },
   { path: '/identity', slug: 'account-setup/profile' },
   { path: '/goals', slug: 'account-setup/goals' },
