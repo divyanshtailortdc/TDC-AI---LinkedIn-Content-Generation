@@ -344,8 +344,7 @@ REACH, WHATEVER THE GOAL
 Give every idea a reason to travel beyond the people who already follow: someone would send it to a friend or colleague, it invites a comment or a reply, its hook opens a question, it has emotional pull. Serve the goal through that, not instead of it. For an engagement or follower goal, the share and the comment are the point. For a promotion, make people curious about the offer: it can be the punchline, the proof or the twist, never a hard sell. For authority or leads, give an insight people pass on to a peer. Not every idea has to sell or mention the offer. Nothing guarantees reach; aim for the best odds.
 `
 
-/** This run's evidence, history and the exact ideas to produce. */
-export function buildPrompt(input: {
+type PromptInput = {
   corpus: GroundingCorpus
   /** Earlier work and the reviewer's verdicts, from renderIdeationHistoryBlock. */
   history: string
@@ -362,8 +361,83 @@ export function buildPrompt(input: {
    * analytical lenses for casual platforms, both for a mix.
    */
   style?: StyleMix
-}): string {
-  const { corpus, candidateCount } = input
+}
+
+/** How many ideas to write, and the goal of each, in order. */
+function askFor(candidateCount: number, assignedGoals: string[]): string {
+  return `Produce exactly ${candidateCount} distinct post ideas.
+
+Assign goals in this distribution (one per idea, in order): ${assignedGoals.join(' | ')}`
+}
+
+/** This run's evidence, history and the exact ideas to produce. */
+export function buildPrompt(input: PromptInput): string {
+  const { head, fields } = promptSections(input)
+  return `${head}
+
+${askFor(input.candidateCount, input.assignedGoals)}
+
+${fields}`
+}
+
+/** One of the parts an ideation run is written in at once (ideation/groups). */
+export interface IdeationGroupPrompt {
+  /** 0 for the first part. */
+  index: number
+  /** How many parts the run is written in. */
+  parts: number
+  /** Ideas across every part. */
+  total: number
+  /** The lenses or formats this part may use; the other parts use the rest. */
+  angles: string[]
+}
+
+/**
+ * The prompt for one part of a run written in parts at once: the evidence,
+ * history, lenses and fields every part shares, word for word, as the first
+ * block, so the parts after the first read it from the cache; then what
+ * this part writes. The same words as buildPrompt, with the count and the
+ * goals moved after the fields and the part's own lenses added.
+ */
+export function buildGroupPrompt(
+  input: PromptInput,
+  group: IdeationGroupPrompt
+): [string, string] {
+  const { head, fields, style } = promptSections(input)
+  const kind =
+    style === 'casual'
+      ? 'formats'
+      : style === 'mixed'
+        ? 'lenses or formats'
+        : 'lenses'
+  const trend =
+    group.index > 0 && hasTrendSignals(input.corpus)
+      ? '\nAnother part writes the idea that rides a recent item; ride one here only where it fits naturally.'
+      : ''
+  return [
+    `${head}
+
+${fields}`,
+    `THIS PART
+This run's ${group.total} ideas are written in ${group.parts} parts at once, from the same evidence. You write part ${group.index + 1}; the other parts cannot see your ideas.
+
+${askFor(input.candidateCount, input.assignedGoals)}
+
+Use only these ${kind}, a different one for each idea: ${group.angles.join(', ')}. The other parts use the rest of the list.${trend}`
+  ]
+}
+
+/**
+ * The prompt's parts: what comes before the count and goals (date,
+ * evidence, what is happening now, history, lenses), and the fields each
+ * idea is written with.
+ */
+function promptSections(input: PromptInput): {
+  head: string
+  fields: string
+  style: StyleMix
+} {
+  const { corpus } = input
   const channels = input.channels ?? null
   const target = channels?.target ? PLATFORMS[channels.target] : null
   const hookLine =
@@ -407,7 +481,7 @@ Items marked "news", "trend signal" or "audience conversation" show what people 
     : `WHAT IS HAPPENING NOW
 No trend research ran this time. Do not claim that anything is trending or viral.`
 
-  return `TODAY'S DATE: ${today}
+  const head = `TODAY'S DATE: ${today}
 
 EVIDENCE AVAILABLE THIS RUN
 ${renderCorpusForPrompt(corpus, PROMPT_EVIDENCE_LIMIT)}
@@ -415,13 +489,9 @@ ${renderCorpusForPrompt(corpus, PROMPT_EVIDENCE_LIMIT)}
 ${now}
 
 ${input.history ? `${input.history}\n` : ''}
-${angles}
+${angles}`
 
-Produce exactly ${candidateCount} distinct post ideas.
-
-Assign goals in this distribution (one per idea, in order): ${input.assignedGoals.join(' | ')}
-
-For each idea provide:
+  const fields = `For each idea provide:
 - title: a specific, non-generic working title
 ${casual ? '- thesis: what the post or video is about, in one line' : '- thesis: the defensible proposition in one or two sentences'}
 - perspectiveAngle: the ${casual ? 'format from the list above' : style === 'mixed' ? 'lens or format from the lists above' : 'lens from the list above'} (each idea must use a different one)
@@ -439,4 +509,6 @@ ${casual ? (plansStillPosts(channels) ? '- mediaBrief: what the image shows, or 
 - noveltyNote: the obvious take on this subject that you did not write, and what this idea does instead
 - risks: anything that could make this land badly
 - estimatedStrength: your honest 1-100 assessment`
+
+  return { head, fields, style }
 }

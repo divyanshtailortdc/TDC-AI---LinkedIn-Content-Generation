@@ -63,9 +63,12 @@ import {
   ideationChannels,
   ideationStyle,
   runPlatforms,
+  seedFrom,
   type GeneratedIdeaItem,
   type GroundingCorpus
 } from '../skills/ideation'
+import type { Stagger } from '../cache-breakpoints'
+import { writeAndReviewIdeas } from './ideation-parts'
 import { channelAudience } from '../channel-context'
 import {
   cleanFormats,
@@ -584,7 +587,11 @@ async function researchAndIdeate(
       .map(i => i.title)
       .filter(Boolean)
   }
-  const reviewAgainstGoals = async (ideas: GeneratedIdeaItem[]) => {
+  /** The ideas that achieve their goal; the misses are returned with why. */
+  const judgeAgainstGoals = async (
+    ideas: GeneratedIdeaItem[],
+    shared: { stagger?: Stagger } | null = null
+  ) => {
     const review = await reviewGoalFit(
       ctx,
       ideas,
@@ -593,38 +600,49 @@ async function researchAndIdeate(
         ? PLATFORMS[channels.target].label
         : null,
       style,
-      reviewContext
+      reviewContext,
+      shared
     )
     ideationUsage = addUsage(ideationUsage, review.usage)
     goalReviewed += review.reviews.filter(Boolean).length
-    const { kept, missed } = applyGoalReviews(ideas, review.reviews)
+    return applyGoalReviews(ideas, review.reviews)
+  }
+  const reviewAgainstGoals = async (ideas: GeneratedIdeaItem[]) => {
+    const { kept, missed } = await judgeAgainstGoals(ideas)
     goalMisses.push(...missed)
     discarded.push(...missed)
     return kept
   }
 
-  try {
-    const ideation = await generateIdeas({
-      ctx,
-      corpus,
-      history: renderIdeationHistoryBlock(ctx, runId),
-      candidateCount,
-      assignedGoals,
-      abortSignal: signal,
-      channels
-    })
-    ideationUsage = ideation.usage
-    candidates = ideation.candidates
-    validated = ideation.valid
-    discarded.push(...ideation.discarded)
-  } catch (err: any) {
-    modelError = err?.message || 'Idea generation failed'
-    // Tokens billed before a schema rejection still count.
-    if (err instanceof SkillError) ideationUsage = err.usage
-    console.error('Idea generation failed:', err)
-  }
-  const grounded = validated.length
-  validated = await reviewAgainstGoals(validated)
+  // Written in parts at once when IDEATION_PARTS allows (./ideation-parts):
+  // one call writing every idea took most of the run's time. With one part,
+  // this is the single call and the review after it, as always.
+  const written = await writeAndReviewIdeas({
+    ctx,
+    corpus,
+    history: renderIdeationHistoryBlock(ctx, runId),
+    candidateCount,
+    assignedGoals,
+    channels,
+    style,
+    maxParts: env.IDEATION_PARTS,
+    seed: seedFrom(runId),
+    abortSignal: signal,
+    review: judgeAgainstGoals
+  })
+  // The review's spend was added as it came; ideation's is added here.
+  ideationUsage = addUsage(ideationUsage, written.usage)
+  // A run fails for the model only when every part did; one part lost
+  // leaves the others' ideas.
+  modelError = written.modelError
+  const inParts = written.parts > 1
+  const partErrors = written.partErrors
+  candidates = written.candidates
+  discarded.push(...written.discarded)
+  goalMisses.push(...written.missed)
+  discarded.push(...written.missed)
+  validated = written.kept
+  const grounded = written.grounded
   if (ideationStep) await recordStepUsage(runId, ideationStep.id, ideationUsage)
   // A call cancelled by the stop or the deadline is not a model error to
   // record on the step: the run is already settled.
@@ -770,6 +788,13 @@ async function researchAndIdeate(
         ).length
       })),
       retriedForGoals: retried,
+      // Written in parts at once (IDEATION_PARTS): how many, and why any failed.
+      ...(inParts
+        ? {
+            writtenInParts: written.parts,
+            ...(partErrors.length > 0 ? { failedParts: partErrors } : {})
+          }
+        : {}),
       uncoveredGoals,
       goalReview: {
         reviewed: goalReviewed,

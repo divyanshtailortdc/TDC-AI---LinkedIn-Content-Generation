@@ -9,7 +9,10 @@ import {
   validateIdea,
   type GroundingCorpus
 } from './guard'
+import type { Stagger } from '../../cache-breakpoints'
+import type { IdeationGroup } from './groups'
 import {
+  buildGroupPrompt,
   buildInstructions,
   buildPrompt,
   ideationStyle,
@@ -24,6 +27,7 @@ import {
 import { cleanFormats } from '@/lib/formats'
 
 export type { GroundingCorpus } from './guard'
+export { planIdeationGroups, seedFrom, type IdeationGroup } from './groups'
 export {
   ideationChannels,
   ideationStyle,
@@ -58,6 +62,14 @@ export async function generateIdeas(input: {
   abortSignal?: AbortSignal
   /** The platforms the run plans for; null for LinkedIn alone. */
   channels?: IdeationChannels | null
+  /**
+   * The part of the run this call writes, when the run is written in parts
+   * at once (./groups); candidateCount and assignedGoals are then the
+   * part's. Its shared prompt is marked for the cache.
+   */
+  group?: IdeationGroup
+  /** Holds this call until the first part has had its head start. */
+  stagger?: Stagger
 }): Promise<{
   /** Everything the model proposed, before the grounding check. */
   candidates: GeneratedIdeaItem[]
@@ -69,26 +81,35 @@ export async function generateIdeas(input: {
   modelId: string
 }> {
   const channels = input.channels ?? null
-  const { output, usage, modelId } = await runSkill({
-    stage: 'ideation',
-    instructions: buildInstructions(input.ctx, channels),
-    prompt: buildPrompt({
-      corpus: input.corpus,
-      history: input.history,
-      candidateCount: input.candidateCount,
-      assignedGoals: input.assignedGoals,
-      hookMaxChars: input.ctx.prefs.constraints.hook_max_chars,
-      channels,
-      style: ideationStyle(input.ctx, channels)
-    }),
-    // A run with one format asks for exactly what it always did.
-    schema: channels
-      ? IdeaGenerationWithFormatsBatchSchema
-      : IdeaGenerationBatchSchema,
-    timeoutMs: IDEATION_TIMEOUT_MS,
-    maxRetries: 1,
-    abortSignal: input.abortSignal
-  })
+  const promptInput = {
+    corpus: input.corpus,
+    history: input.history,
+    candidateCount: input.candidateCount,
+    assignedGoals: input.assignedGoals,
+    hookMaxChars: input.ctx.prefs.constraints.hook_max_chars,
+    channels,
+    style: ideationStyle(input.ctx, channels)
+  }
+  const group = input.group && input.group.parts > 1 ? input.group : null
+  const call = () =>
+    runSkill({
+      stage: 'ideation',
+      instructions: buildInstructions(input.ctx, channels),
+      prompt: group
+        ? buildGroupPrompt(promptInput, group)
+        : buildPrompt(promptInput),
+      cachePrompt: !!group,
+      // A run with one format asks for exactly what it always did.
+      schema: channels
+        ? IdeaGenerationWithFormatsBatchSchema
+        : IdeaGenerationBatchSchema,
+      timeoutMs: IDEATION_TIMEOUT_MS,
+      maxRetries: 1,
+      abortSignal: input.abortSignal
+    })
+  const { output, usage, modelId } = await (input.stagger
+    ? input.stagger(call)
+    : call())
 
   // Citations, reader groups and goals are resolved against exactly what the
   // prompt showed.

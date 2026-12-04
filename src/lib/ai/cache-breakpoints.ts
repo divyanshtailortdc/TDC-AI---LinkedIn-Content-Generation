@@ -32,6 +32,39 @@ export function splitForCache(text: string, marker: string): string[] {
   return at > 0 ? [text.slice(0, at), text.slice(at)] : [text]
 }
 
+/** Runs `work` now, or once the calls before it have had their head start. */
+export type Stagger = <T>(work: () => Promise<T>) => Promise<T>
+
+/**
+ * For calls made at once over one cached prefix (the groups of an ideation
+ * run): the first starts at once, the rest wait `headStartMs`, or until the
+ * first has settled if that is sooner. A cache entry becomes readable only
+ * once the request writing it is under way, so calls sent together would
+ * each pay to write the same prefix and none would read it. The wait is a
+ * few seconds against calls that take tens of seconds.
+ */
+export function staggerAfterFirst(headStartMs: number): Stagger {
+  let headStart: Promise<void> | null = null
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (!headStart) {
+      const first = work()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      headStart = Promise.race([
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, headStartMs)
+        }),
+        first.then(
+          () => undefined,
+          () => undefined
+        )
+      ]).finally(() => clearTimeout(timer))
+      return first
+    }
+    await headStart
+    return work()
+  }
+}
+
 type WithProviderOptions = {
   providerOptions?: Record<string, Record<string, unknown> | undefined>
 }

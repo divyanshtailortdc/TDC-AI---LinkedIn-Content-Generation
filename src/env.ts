@@ -21,6 +21,10 @@ export const env = createEnv({
     // How runs research the web: 'fixed' runs preset queries over snippets;
     // 'agent' lets the research agent choose searches and read pages.
     RESEARCH_MODE: z.enum(['fixed', 'agent']).default('fixed'),
+    // How many calls a run's candidate ideas are written in at once (each
+    // part at least three ideas; src/lib/ai/skills/ideation/groups.ts). 1
+    // writes them in one call, as before; 3 cuts that wait to about a third.
+    IDEATION_PARTS: z.coerce.number().int().min(1).max(4).default(1),
     AI_GATEWAY_API_KEY: z.string().optional(),
     // What one user may spend on AI over any 30 days, in US dollars, across
     // every identity they own and everything that calls a model (runs,
@@ -163,6 +167,7 @@ export const env = createEnv({
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     SERPER_API_KEY: process.env.SERPER_API_KEY,
     RESEARCH_MODE: process.env.RESEARCH_MODE,
+    IDEATION_PARTS: process.env.IDEATION_PARTS,
     AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
     AI_SPEND_LIMIT_USD: process.env.AI_SPEND_LIMIT_USD,
     AI_DAILY_SPEND_LIMIT_USD: process.env.AI_DAILY_SPEND_LIMIT_USD,
