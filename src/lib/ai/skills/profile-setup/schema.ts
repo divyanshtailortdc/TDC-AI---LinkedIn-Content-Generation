@@ -150,6 +150,18 @@ export const GoalSuggestionsSchema = z.object({
   missing
 })
 
+/** A goal saved with a new identity; matches GoalPayload. */
+export type StarterGoal = {
+  title: string
+  objectiveType: (typeof GOAL_OBJECTIVES)[number]
+  keyMessage: string
+  desiredAction?: string
+  targetUrl?: string
+  linkStrategy: (typeof LINK_PLACEMENTS)[number]
+  /** Empty for every platform they post on. */
+  platforms?: string[]
+}
+
 /** What to write about comes from goals now; content pillars are gone. */
 export const PreferencesSuggestionsSchema = z.object({
   bannedTopics: suggested(list).optional(),
@@ -456,6 +468,30 @@ export const IdentitySetupModelSchema = z.object({
     fields: z.array(entrySchema('goals')),
     missing: modelMissing
   }),
+  moreGoals: z
+    .array(
+      z.object({
+        title: z.string(),
+        objectiveType: z.enum(GOAL_OBJECTIVES),
+        keyMessage: z
+          .string()
+          .describe('One sentence: the belief a reader should hold afterwards.'),
+        desiredAction: z
+          .string()
+          .describe('One short action for readers, or an empty string.'),
+        targetUrl: z
+          .string()
+          .describe('A link the user wrote, exactly, or an empty string.'),
+        platforms: z
+          .array(z.enum(SETUP_PLATFORMS))
+          .describe(
+            'The platforms it suits when it suits only some of those they post on; empty for all.'
+          )
+      })
+    )
+    .describe(
+      'Only when <starter_goals> asks for them: goals besides the main one. Otherwise empty.'
+    ),
   preferences: z.object({
     fields: z.array(entrySchema('preferences')),
     missing: modelMissing
@@ -690,6 +726,11 @@ export type IdentitySetupAnalysis = {
    */
   profileLinks?: Partial<Record<PlatformId, string>>
   suggestions: IdentitySetupSuggestions
+  /**
+   * The goals a new identity is created with (the main goal first), written
+   * by the same call; only for an analysis made before the identity exists.
+   */
+  starterGoals?: StarterGoal[]
   warnings: string[]
   sources: SourceFetchStatus[]
   modelUsed: string

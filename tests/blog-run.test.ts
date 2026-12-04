@@ -435,18 +435,22 @@ describe('writing a blog', { skip: !url }, () => {
     const claim = await newClaim()
     const { writer } = stubWriter([DRAFT])
     const fixer = { calls: 0 }
+    const judge = { calls: 0 }
     assert.strictEqual(
       await runBlogGeneration(
         claim,
         {},
         deps({
           writeBlog: writer,
-          judgeCitations: async (input: { claims: Array<{ id: string }> }) => ({
-            verdicts: input.claims.map(c => ({ id: c.id, verdict: 'unsupported', reason: 'The study does not say that.' })),
-            issues: [],
-            usage: cost(0.01),
-            modelId: 'stub-judge'
-          }),
+          judgeCitations: async (input: { claims: Array<{ id: string }> }) => {
+            judge.calls++
+            return {
+              verdicts: input.claims.map(c => ({ id: c.id, verdict: 'unsupported', reason: 'The study does not say that.' })),
+              issues: [],
+              usage: cost(0.01),
+              modelId: 'stub-judge'
+            }
+          },
           fixBlogSentences: async () => {
             fixer.calls++
             return { replacements: [], usage: cost(0.01), modelId: 'stub-fixer' }
@@ -456,6 +460,8 @@ describe('writing a blog', { skip: !url }, () => {
       'saved'
     )
     assert.strictEqual(fixer.calls, 1)
+    // The fixer changed nothing, so the text is not checked a second time.
+    assert.strictEqual(judge.calls, 1)
     const row = await rowOf(claim.blogId)
     assert.ok(!docLinks(row.content).includes('https://example.com/study'))
     assert.ok(docText(row.content).includes('as the checkout study shows'))

@@ -43,7 +43,11 @@ import {
   spreadGoals
 } from '../idea-selection'
 import { ideaQuality, shownScore } from '../idea-diversity'
-import { dropSemanticRepeats } from '../semantic-repeats'
+import {
+  dropSemanticRepeats,
+  embedAhead,
+  ideaMeaningText
+} from '../semantic-repeats'
 import { checkNovelty } from '../../novelty'
 import { inferRegion } from '../region'
 import { recordStepUsage, refreshRunTotals } from '../run-accounting'
@@ -614,6 +618,13 @@ async function researchAndIdeate(
     return kept
   }
 
+  // Earlier ideas reworded, and two of this batch saying the same thing: the
+  // word-overlap check below misses both, so they are dropped by meaning
+  // first (../semantic-repeats). The earlier ideas' meaning is embedded while
+  // the new ones are written; the check embeds only the new ones after.
+  const earlierIdeas = ctx.history.ideas.filter(i => i.runId !== runId)
+  const ahead = embedAhead(earlierIdeas.map(ideaMeaningText), signal)
+
   // Written in parts at once when IDEATION_PARTS allows (./ideation-parts):
   // one call writing every idea took most of the run's time. With one part,
   // this is the single call and the review after it, as always.
@@ -648,13 +659,11 @@ async function researchAndIdeate(
   // record on the step: the run is already settled.
   signal.throwIfAborted()
 
-  // Earlier ideas reworded, and two of this batch saying the same thing: the
-  // word-overlap check below misses both, so they are dropped by meaning
-  // first (../semantic-repeats). The better of two alike is kept.
-  const earlierIdeas = ctx.history.ideas.filter(i => i.runId !== runId)
+  // The better of two alike is kept.
   const repeats = await dropSemanticRepeats(validated, earlierIdeas, {
     priority: ideaQuality,
-    abortSignal: signal
+    abortSignal: signal,
+    ahead
   })
   // Close to an earlier idea, though not a repeat: its originality says so.
   validated = repeats.kept.map((idea, i) =>
@@ -713,7 +722,8 @@ async function researchAndIdeate(
       const retryRepeats = await dropSemanticRepeats(
         await reviewAgainstGoals(retry.valid),
         [...earlierIdeas, ...validated],
-        { priority: ideaQuality, abortSignal: signal }
+        // The earlier ideas and the first batch are embedded already.
+        { priority: ideaQuality, abortSignal: signal, ahead }
       )
       const reviewed = retryRepeats.kept.map((idea, i) =>
         withMeasuredNovelty(idea, retryRepeats.closest[i] ?? null)

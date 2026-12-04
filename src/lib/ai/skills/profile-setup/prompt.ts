@@ -67,6 +67,7 @@ Field guide (write every value as text; lists one item per line; scales a number
 - profile: identityType, then the fields name, company, description, targetAudience, offerings, industry (all as above), linkedinUrl, websiteUrl.
 - voice: tone (one of ${VOICE_PRESETS.join(', ')}), derivedStyleRubric (4-5 sentences another writer could follow, covering how posts open, sentence and paragraph rhythm, warmth and humour, and how posts close; written as direct instructions to the writer, such as "Open with…", never as a description of their existing posts, and with no preamble about how it was made: it is pasted into every writing prompt as is), formality, directness, perspective (I, we, third person), emojiPolicy (none, bullets only, liberal), hashtagPolicy (none, "0-3, end of post" or "3-5, end of post"), bannedWords (4-8 cliches that clash with this brand).
 - goals: one goal. title, objectiveType (${objectivesFor('mixed').join(', ')}), keyMessage (the belief to move), desiredAction, targetUrl, linkStrategy (${LINK_PLACEMENTS.join(', ')}; only with a targetUrl), platforms (only when the goal suits some of the platforms in "Where they post" and not the others, such as winning clients on ${PLATFORMS.linkedin.name} alone: those platforms' ids, one per line; leave it out when the goal suits all of them).
+- moreGoals: empty unless <starter_goals> asks for them.
 - preferences: fields bannedTopics (subjects to stay away from), complianceNotes (extra writing rules). Emoji, hashtags and words to avoid belong in voice only; link placement belongs to the goal.`
 
 /** The user's Advanced analysis choices, written as plain statements. */
@@ -127,7 +128,9 @@ export function buildPrompt(
   description: string,
   sources: SetupSource[],
   guidance?: AnalysisGuidance,
-  findings?: ResearchFindings
+  findings?: ResearchFindings,
+  /** A new identity: its goals are saved with it, so more are asked for. */
+  options: { starterGoals?: boolean } = {}
 ): string {
   // The business's own site: the one the user gave, or the one research verified.
   const verifiedHost = findings?.verified.websiteUrl
@@ -147,6 +150,20 @@ export function buildPrompt(
   return `<description>
 ${description}
 </description>
-${describeGuidance(guidance)}${describeFindings(findings)}${sourceBlocks.length > 0 ? `\n${sourceBlocks.join('\n\n')}\n` : '\nNo pages were fetched.\n'}
+${describeGuidance(guidance)}${describeFindings(findings)}${sourceBlocks.length > 0 ? `\n${sourceBlocks.join('\n\n')}\n` : '\nNo pages were fetched.\n'}${options.starterGoals ? STARTER_GOALS : ''}
 Suggest settings for every section you have grounds for. Leave out anything you would have to make up.`
 }
+
+/**
+ * Asked only while an identity is being created: it starts with these goals
+ * saved, so the Goals page needs no second model call to suggest them.
+ */
+const STARTER_GOALS = `
+<starter_goals>
+This identity is being created now and its goals are saved with it. Besides the main goal in goals, give up to 2 more in moreGoals, so it starts with up to 3. Each one:
+- has a different objectiveType from the main goal and from the others; on platforms where they post casually or for fun, goals are about the people who follow them (growing the following, entertaining it, community, promoting something they make or do), not lead generation, recruiting or thought leadership;
+- is built on an offering or an audience group from the profile, with no invented facts, numbers, customers or links;
+- title: a few plain words; keyMessage: one sentence in plain words, not a slogan; desiredAction: one short, low-effort step a reader could take, or an empty string; targetUrl: one of the links the user wrote, exactly, or an empty string; platforms: as for the main goal.
+Give fewer, or none, when the input does not support distinct goals.
+</starter_goals>
+`

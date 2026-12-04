@@ -1,6 +1,7 @@
 import {
   accountsTable,
   audiencesTable,
+  goalsTable,
   offeringsTable,
   preferencesTable
 } from '@/db/schema'
@@ -90,7 +91,9 @@ export async function insertIdentity(
   channels?: Pick<
     typeof preferencesTable.$inferInsert,
     'enabledFormats' | 'channelSettings'
-  > | null
+  > | null,
+  /** The goals it starts with, from setup's analysis; all active. */
+  goals: Array<Omit<typeof goalsTable.$inferInsert, 'accountId'>> = []
 ) {
   return database.transaction(async tx => {
     const [inserted] = await tx.insert(accountsTable).values(account).returning()
@@ -98,6 +101,11 @@ export async function insertIdentity(
     await upsertPrimaryOfferingAndAudience(tx, inserted.id, profile)
     if (channels) {
       await tx.insert(preferencesTable).values({ accountId: inserted.id, ...channels })
+    }
+    if (goals.length > 0) {
+      await tx
+        .insert(goalsTable)
+        .values(goals.map(goal => ({ ...goal, accountId: inserted.id, isActive: true })))
     }
     return inserted
   })

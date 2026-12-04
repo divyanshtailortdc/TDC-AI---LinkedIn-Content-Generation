@@ -57,6 +57,43 @@ describe('identity writes are all or nothing', { skip: !url }, () => {
     assert.equal(rows.length, 0)
   })
 
+  it('creates the goals setup wrote with it, all active', async () => {
+    const goal = (title: string, objective: 'authority' | 'lead_gen') => ({
+      title,
+      objective,
+      keyMessage: `${title}: the key message.`,
+      linkStrategy: 'first_comment' as const
+    })
+    const created = await insertIdentity(
+      database,
+      account(`${handle}-g`),
+      profile,
+      null,
+      [goal('Win clients', 'lead_gen'), goal('Show know-how', 'authority')]
+    )
+    const goals = await database
+      .select()
+      .from(schema.goalsTable)
+      .where(eq(schema.goalsTable.accountId, created.id))
+    assert.deepEqual(goals.map(g => g.title).sort(), ['Show know-how', 'Win clients'])
+    assert.ok(goals.every(g => g.isActive))
+  })
+
+  it('leaves no account behind when a goal cannot be written', async () => {
+    await assert.rejects(
+      insertIdentity(database, account(`${handle}-gx`), profile, null, [
+        {
+          title: 'bad\u0000goal',
+          objective: 'authority',
+          keyMessage: 'x',
+          linkStrategy: 'first_comment'
+        }
+      ])
+    )
+    const rows = await client`select id from accounts where handle = ${`${handle}-gx`}`
+    assert.equal(rows.length, 0)
+  })
+
   it('keeps the old account details when an update fails part way', async () => {
     const [row] = await client`select id from accounts where handle = ${handle}`
     await assert.rejects(
