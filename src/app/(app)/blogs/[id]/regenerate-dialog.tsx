@@ -1,18 +1,23 @@
 'use client'
 
 import { TextArea } from '@/components/ui/field'
+import { sameEntries } from '@/lib/blogs/author-sources'
 import { BLOG_LIMITS } from '@/lib/blogs/types'
 import { useId, useState } from 'react'
+import { SourceListInput } from '../source-list-input'
 import { BlogDialog } from './blog-dialog'
 
 /**
- * Asks what a new version of the whole blog should change, whether to
- * research again, and, with unsaved changes, whether to save them first.
+ * Asks what a new version of the whole blog should change, its reference
+ * links and websites to search, whether to research again, and, with
+ * unsaved changes, whether to save them first.
  */
 export function RegenerateDialog({
   dirty,
   researchOn,
   hasImage,
+  referenceLinks: initialLinks,
+  sourceSites: initialSites,
   onCancel,
   onConfirm
 }: {
@@ -21,6 +26,9 @@ export function RegenerateDialog({
   researchOn: boolean
   /** The blog has pictures (featured or in sections): offer new ones (off: they are kept). */
   hasImage: boolean
+  /** The brief's reference links and websites, to change for this version. */
+  referenceLinks: string[]
+  sourceSites: string[]
   onCancel: () => void
   /** Resolves true once the new version has started. */
   onConfirm: (choice: {
@@ -28,6 +36,8 @@ export function RegenerateDialog({
     researchAgain: boolean
     newImage: boolean
     saveFirst: boolean
+    referenceLinks: string[]
+    sourceSites: string[]
   }) => Promise<boolean>
 }) {
   const [instruction, setInstruction] = useState('')
@@ -35,7 +45,13 @@ export function RegenerateDialog({
   const [newImage, setNewImage] = useState(false)
   const [saveFirst, setSaveFirst] = useState(true)
   const [pending, setPending] = useState(false)
+  const [links, setLinks] = useState(initialLinks)
+  const [sites, setSites] = useState(initialSites)
   const instructionId = useId()
+  const linksId = useId()
+  const sitesId = useId()
+  // New websites need new research; it is done, whatever the box says.
+  const sitesChanged = researchOn && !sameEntries(sites, initialSites)
 
   return (
     <BlogDialog
@@ -48,9 +64,11 @@ export function RegenerateDialog({
         setPending(true)
         const started = await onConfirm({
           instruction,
-          researchAgain,
+          researchAgain: researchAgain || sitesChanged,
           newImage,
-          saveFirst
+          saveFirst,
+          referenceLinks: links,
+          sourceSites: sites
         })
         setPending(false)
         if (started) onCancel()
@@ -75,11 +93,45 @@ export function RegenerateDialog({
             placeholder="e.g. Make it shorter and more practical, with a checklist at the end."
           />
         </div>
+        <div className="space-y-1.5">
+          <label htmlFor={linksId} className="text-foreground text-sm font-medium">
+            Reference links
+          </label>
+          <SourceListInput
+            id={linksId}
+            kind="link"
+            value={links}
+            onChange={setLinks}
+          />
+          <p className="text-muted text-xs">
+            Pages to read and cite. Changed links are read again; the other
+            sources stay.
+          </p>
+        </div>
+        {researchOn && (
+          <div className="space-y-1.5">
+            <label htmlFor={sitesId} className="text-foreground text-sm font-medium">
+              Websites to search
+            </label>
+            <SourceListInput
+              id={sitesId}
+              kind="site"
+              value={sites}
+              onChange={setSites}
+            />
+            {sitesChanged && (
+              <p className="text-muted text-xs">
+                The websites changed, so it researches the web again.
+              </p>
+            )}
+          </div>
+        )}
         {researchOn && (
           <label className="flex items-start gap-2.5 text-sm">
             <input
               type="checkbox"
-              checked={researchAgain}
+              checked={researchAgain || sitesChanged}
+              disabled={sitesChanged}
               onChange={event => setResearchAgain(event.target.checked)}
               className="mt-0.5 accent-[var(--brand)]"
             />
@@ -107,7 +159,7 @@ export function RegenerateDialog({
                 Make new pictures
               </span>
               <span className="text-muted block text-xs">
-                Off: the featured image and section pictures stay, moved to the matching sections (new ones cost about $0.06-0.17 each).
+                Off: the featured image and section pictures stay, moved to the matching sections (new ones cost about $0.06-0.17 each). Pictures you uploaded always stay.
               </span>
             </span>
           </label>

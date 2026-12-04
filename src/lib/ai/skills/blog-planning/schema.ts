@@ -127,6 +127,16 @@ export const BlogPlanSchema = z.object({
       })
     )
     .describe('Pictures inside sections, at most as many as the prompt allows, only where seeing it teaches the reader something; empty when none would'),
+  ownPictures: z
+    .array(
+      z.object({
+        pictureId: z.string().describe("The id of one of the author's pictures, exactly as given"),
+        sectionIndex: z.number().describe('The section it fits best: 1 the first section…'),
+        alt: z.string().describe('Alt text: what the picture shows, in one sentence, from its description only'),
+        caption: z.string().describe('A caption saying what to notice in the picture and why it matters to the section')
+      })
+    )
+    .describe("Where each of the author's own pictures goes, each in a different section; empty when the author gave none"),
   internalLinks: z
     .array(
       z.object({

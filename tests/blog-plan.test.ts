@@ -121,6 +121,7 @@ const draft = (overrides: Partial<BlogPlanDraft> = {}): BlogPlanDraft => ({
   imageCaption: '',
   imageDirection: '',
   supportingImages: [],
+  ownPictures: [],
   internalLinks: [
     {
       url: 'https://tdccommerce.com/integrations/',

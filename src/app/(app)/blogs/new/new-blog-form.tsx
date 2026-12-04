@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/page-header'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { newRequestId } from '@/lib/blogs/input'
 import { styleFaqDefault } from '@/lib/blogs/styles'
+import type { BlogVideoReference } from '@/lib/blogs/video'
 import {
   BLOG_KIND_DEFAULTS,
   BLOG_KIND_LABELS,
@@ -22,7 +23,10 @@ import { Select, TextArea, TextField } from '@/components/ui/field'
 import { cn } from '@/lib/cn'
 import {
   ArrowLeft,
+  ChevronDown,
   FileText,
+  Film,
+  ImageIcon,
   Library,
   Lightbulb,
   MessageSquareText,
@@ -35,31 +39,28 @@ import {
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useId, useState, useTransition, type ReactNode } from 'react'
-import { createBlog } from '../actions'
 import type { NewBlogOptions } from '../blogs-data'
 import { KeywordInput } from '../keyword-input'
-
-const KIND_NOTES: Record<BlogKind, string> = {
-  blog: 'Conversational and practical: written to the reader, short paragraphs, clear steps, an FAQ.',
-  article: 'Authoritative and in-depth: more sources, context and counter-arguments, section by section.'
-}
-
-const STYLE_NOTES: Record<BlogStyle, string> = {
-  how_to: 'Steps in order, with how to tell each worked and the mistakes to avoid.',
-  listicle: 'Distinct, numbered items, each with an example.',
-  explainer: 'What it is, why it matters and how it works, with a worked example.',
-  comparison: 'Options side by side in a table, judged on what matters, with a verdict.',
-  industry_analysis: 'Dated data, what drives it and what it means for your readers.',
-  thought_leadership: 'One thesis you would defend, argued with evidence.',
-  opinion: 'Your position, your reasons, and the strongest objection answered.',
-  news_analysis: 'What happened recently, why it matters and what to watch.',
-  case_study: 'A real customer story, told only from the details you give.'
-}
+import { SourceListInput } from '../source-list-input'
+import {
+  createWithPictures,
+  NO_PICTURES,
+  PicturesField,
+  type FormPicturesValue
+} from './pictures-field'
+import { VideoReference } from './video-reference'
 
 const OTHER_READER = 'other'
 const ALL_READERS = 'all'
 
-export function NewBlogForm({ options }: { options: NewBlogOptions }) {
+export function NewBlogForm({
+  options,
+  startWithVideo = false
+}: {
+  options: NewBlogOptions
+  /** Opened from "From a video": the video picker shows at once. */
+  startWithVideo?: boolean
+}) {
   const router = useRouter()
   const prefill = options.prefill
   const brief = prefill?.brief ?? {}
@@ -81,6 +82,16 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
     Boolean(prefill && 'style' in brief)
   )
   const [style, setStyle] = useState<BlogStyle>(brief.style ?? 'how_to')
+  const [styleChosen, setStyleChosen] = useState(Boolean(prefill && 'style' in brief))
+  // The video it is written from, once read; kept from an earlier blog's brief.
+  const [video, setVideo] = useState<BlogVideoReference | null>(
+    brief.video ?? null
+  )
+  const [videoBusy, setVideoBusy] = useState(false)
+  // The video picker, shown on demand: /blogs/new?video=1 opens it.
+  const [videoOpen, setVideoOpen] = useState(startWithVideo)
+  // The optional settings, folded away: the form needs only a topic.
+  const [moreOpen, setMoreOpen] = useState(false)
   const [reader, setReader] = useState<string>(
     brief.audience?.audienceId ??
       (brief.audience?.note ? OTHER_READER : ALL_READERS)
@@ -102,6 +113,13 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
   )
   const [instructions, setInstructions] = useState(brief.instructions ?? '')
   const [caseDetails, setCaseDetails] = useState(brief.caseDetails ?? '')
+  const [referenceLinks, setReferenceLinks] = useState<string[]>(
+    brief.referenceLinks ?? []
+  )
+  const [sourceSites, setSourceSites] = useState<string[]>(
+    brief.sourceSites ?? []
+  )
+  const [pictures, setPictures] = useState<FormPicturesValue>(NO_PICTURES)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -116,11 +134,20 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
     // Opinion, news and case studies start without an FAQ, unless chosen by hand.
     if (!faqChosen) setFaq(styleFaqDefault(kind, next))
   }
+  const chooseVideo = (next: BlogVideoReference | null) => {
+    setVideo(next)
+    if (!next) return
+    // The video's topic and style, where none was given or chosen by hand.
+    if (!topic.trim() && next.suggestedTopic) setTopic(next.suggestedTopic)
+    // A case study needs the case written out, so it is never picked for the user.
+    if (!styleChosen && next.suggestedStyle && next.suggestedStyle !== 'case_study')
+      chooseStyle(next.suggestedStyle)
+  }
 
   const submit = () => {
     setError(null)
     startTransition(async () => {
-      const result = await createBlog({
+      const result = await createWithPictures(pictures, {
         requestId,
         kind,
         ideaId: prefill?.ideaId ?? null,
@@ -140,7 +167,11 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
           knowledge,
           faq,
           instructions,
-          caseDetails: style === 'case_study' ? caseDetails : ''
+          caseDetails: style === 'case_study' ? caseDetails : '',
+          referenceLinks,
+          // Websites only steer web research.
+          sourceSites: research ? sourceSites : [],
+          video
         }
       })
       if (!result.success) {
@@ -153,8 +184,11 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
   }
 
   const caseMissing = style === 'case_study' && caseDetails.trim().length < 40
+  // A case study's details are required, so its options stay open until given.
+  const showMore = moreOpen || caseMissing
+  const hasTopic = topic.trim().length > 0 || Boolean(video?.suggestedTopic)
   const ready =
-    options.aiAvailable && topic.trim().length > 0 && !caseMissing && !pending
+    options.aiAvailable && hasTopic && !caseMissing && !videoBusy && !pending
 
   return (
     <div className="flex h-[calc(100vh-4rem)] flex-col">
@@ -173,7 +207,7 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
       />
       <div className="bg-background flex-1 overflow-y-auto px-4 pt-4 sm:px-6 sm:pt-6">
         <form
-          className="mx-auto max-w-3xl space-y-4 sm:space-y-5"
+          className="space-y-4 sm:space-y-5"
           onSubmit={event => {
             event.preventDefault()
             if (ready) submit()
@@ -195,11 +229,7 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
             </p>
           )}
 
-          <Section
-            icon={FileText}
-            title="What to write"
-            description="The kind of piece and what it is about."
-          >
+          <Section icon={FileText} title="What to write">
             <fieldset>
               <legend className="text-foreground mb-2 text-sm font-medium">
                 Type
@@ -212,249 +242,292 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
                     checked={kind === option}
                     onChange={() => chooseKind(option)}
                     title={BLOG_KIND_LABELS[option]}
-                    note={KIND_NOTES[option]}
                   />
                 ))}
               </div>
             </fieldset>
-            <Field label="Topic" hint={`${topic.length}/${BLOG_LIMITS.topic}`}>
+            <Field label="Topic" hint={video ? 'Optional with a video' : undefined}>
               {id => (
                 <TextArea
                   id={id}
-                  required
+                  required={!video?.suggestedTopic}
                   rows={2}
                   maxRows={8}
                   maxLength={BLOG_LIMITS.topic}
                   value={topic}
                   onChange={event => setTopic(event.target.value)}
-                  placeholder="e.g. How small online shops can cut cart abandonment"
+                  placeholder={video?.suggestedTopic || 'What should it be about?'}
                 />
               )}
             </Field>
-          </Section>
-
-          <Section
-            icon={Tag}
-            title="Keywords"
-            description="What readers search for, so the piece can be found."
-          >
-            <Field
-              label="Primary keyword"
-              hint="Optional: leave it empty and the AI picks one"
-            >
-              {id => (
-                <TextField
-                  id={id}
-                  maxLength={BLOG_LIMITS.keyword}
-                  value={primaryKeyword}
-                  onChange={event => setPrimaryKeyword(event.target.value)}
-                  placeholder="e.g. cart abandonment"
-                />
-              )}
-            </Field>
-            <Field
-              label="Secondary keywords"
-              hint={`${keywords.length}/${BLOG_LIMITS.secondaryKeywords} · press Enter to add`}
-            >
-              {id => (
-                <KeywordInput id={id} value={keywords} onChange={setKeywords} />
-              )}
-            </Field>
-          </Section>
-
-          <Section
-            icon={Shapes}
-            title="Shape"
-            description="How long it runs and how it is laid out."
-          >
-            <fieldset>
-              <legend className="text-foreground mb-2 text-sm font-medium">
-                Length
-              </legend>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                {BLOG_LENGTHS.map(option => (
-                  <ChoiceCard
-                    key={option}
-                    name="length"
-                    checked={length === option}
-                    onChange={() => {
-                      setLength(option)
-                      setLengthChosen(true)
-                    }}
-                    title={BLOG_LENGTH_SPECS[option].label}
-                    note={`About ${BLOG_LENGTH_SPECS[option].words.toLocaleString('en-US')} words`}
-                  />
-                ))}
-              </div>
-            </fieldset>
-            <Field label="Writing style">
-              {id => (
-                <>
-                  <Select
-                    id={id}
-                    value={style}
-                    aria-describedby={`${id}-note`}
-                    onChange={event => chooseStyle(event.target.value as BlogStyle)}
-                  >
-                    {BLOG_STYLES.map(option => (
-                      <option key={option} value={option}>
-                        {BLOG_STYLE_LABELS[option]}
-                      </option>
-                    ))}
-                  </Select>
-                  <p id={`${id}-note`} className="text-muted text-xs leading-relaxed">
-                    {STYLE_NOTES[style]}
-                  </p>
-                </>
-              )}
-            </Field>
-            {style === 'case_study' && (
-              <Field
-                label="The real case"
-                hint={`Required · ${caseDetails.length}/${BLOG_LIMITS.caseDetails}`}
-              >
-                {id => (
-                  <TextArea
-                    id={id}
-                    rows={5}
-                    maxLength={BLOG_LIMITS.caseDetails}
-                    value={caseDetails}
-                    aria-invalid={caseDetails.length > 0 && caseMissing}
-                    onChange={event => setCaseDetails(event.target.value)}
-                    placeholder="Who the customer is (or how to describe them if unnamed), the problem, what was done and the results with real figures. Only what is true and approved to share: nothing else about the case is written."
-                  />
-                )}
-              </Field>
-            )}
-          </Section>
-
-          <Section
-            icon={Users}
-            title="Reader and goal"
-            description="Who it speaks to, and what it should lead them to do."
-          >
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Who it is for">
-                {id => (
-                  <Select
-                    id={id}
-                    value={reader}
-                    onChange={event => setReader(event.target.value)}
-                  >
-                    <option value={ALL_READERS}>
-                      {options.audiences.length
-                        ? 'All my audiences'
-                        : 'My audience (not set up yet)'}
-                    </option>
-                    {options.audiences.map(audience => (
-                      <option
-                        key={audience.id}
-                        value={audience.id}
-                        title={audience.name}
+            <div id="video" className="scroll-mt-4">
+              {videoOpen || video ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-foreground flex items-center gap-2 text-sm font-medium">
+                      <Film aria-hidden className="text-brand h-4 w-4" />
+                      From a video
+                    </span>
+                    {!video && !videoBusy && (
+                      <button
+                        type="button"
+                        onClick={() => setVideoOpen(false)}
+                        className="text-muted hover:text-foreground text-xs"
                       >
-                        {shorten(audience.name)}
-                      </option>
-                    ))}
-                    <option value={OTHER_READER}>Someone else…</option>
-                  </Select>
-                )}
-              </Field>
-              <Field label="Goal" hint="Its call to action closes the piece">
-                {id => (
-                  <Select
-                    id={id}
-                    value={goalId}
-                    onChange={event => setGoalId(event.target.value)}
-                  >
-                    <option value="">No specific goal</option>
-                    {options.goals.map(goal => (
-                      <option key={goal.id} value={goal.id} title={goal.title}>
-                        {shorten(goal.title)}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-            </div>
-            {reader === OTHER_READER && (
-              <Field
-                label="Describe the reader"
-                hint={`${readerNote.length}/${BLOG_LIMITS.audienceNote}`}
-              >
-                {id => (
-                  <TextField
-                    id={id}
-                    maxLength={BLOG_LIMITS.audienceNote}
-                    value={readerNote}
-                    onChange={event => setReaderNote(event.target.value)}
-                    placeholder="e.g. first-time founders selling on Shopify"
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                  <VideoReference
+                    kind={kind}
+                    available={options.videoAvailable}
+                    transcriptionAvailable={options.transcriptionAvailable}
+                    value={video}
+                    onChange={chooseVideo}
+                    onBusyChange={setVideoBusy}
                   />
-                )}
-              </Field>
-            )}
-          </Section>
-
-          <Section
-            icon={Library}
-            title="Sources"
-            description="Where the facts and examples come from."
-          >
-            <div className="divide-border -my-1 divide-y">
-              <Toggle
-                label="Research the web"
-                note={
-                  options.researchAvailable
-                    ? 'Finds facts, figures and examples on the topic, and cites them with links.'
-                    : 'Web research needs a search key (SERPER_API_KEY).'
-                }
-                checked={research}
-                disabled={!options.researchAvailable}
-                onChange={setResearch}
-              />
-              <Toggle
-                label="Use my knowledge base"
-                note={
-                  options.knowledgeCount > 0
-                    ? `Draws on the closest passages of your ${options.knowledgeCount} knowledge ${options.knowledgeCount === 1 ? 'document' : 'documents'}.`
-                    : 'Your knowledge base is empty.'
-                }
-                checked={knowledge}
-                disabled={options.knowledgeCount === 0}
-                onChange={setKnowledge}
-              />
-              <Toggle
-                label="Include an FAQ"
-                note="Questions people search for, answered briefly; also marked up for search engines."
-                checked={faq}
-                onChange={value => {
-                  setFaq(value)
-                  setFaqChosen(true)
-                }}
-              />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setVideoOpen(true)}
+                  className="text-brand inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
+                >
+                  <Film aria-hidden className="h-4 w-4" />
+                  Start from a video
+                </button>
+              )}
             </div>
           </Section>
 
-          <Section
-            icon={MessageSquareText}
-            title="Anything else"
-            description="Optional notes for the writer."
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setMoreOpen(!showMore)}
+            className="text-foreground hover:bg-surface-hover border-border bg-surface flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-sm font-medium shadow-xs sm:px-5"
           >
-            <Field
-              label="Extra instructions"
-              hint={`Optional · ${instructions.length}/${BLOG_LIMITS.instructions}`}
-            >
-              {id => (
+            More options
+            <ChevronDown
+              aria-hidden
+              className={cn('text-muted h-4 w-4 transition-transform', showMore && 'rotate-180')}
+            />
+          </button>
+
+          {showMore && (
+            <>
+              <Section icon={Tag} title="Keywords">
+                <Field label="Primary keyword">
+                  {id => (
+                    <TextField
+                      id={id}
+                      maxLength={BLOG_LIMITS.keyword}
+                      value={primaryKeyword}
+                      onChange={event => setPrimaryKeyword(event.target.value)}
+                      placeholder="Picked by the AI if empty"
+                    />
+                  )}
+                </Field>
+                <Field label="Secondary keywords" hint="Press Enter to add">
+                  {id => (
+                    <KeywordInput id={id} value={keywords} onChange={setKeywords} />
+                  )}
+                </Field>
+              </Section>
+
+              <Section icon={Shapes} title="Length and style">
+                <fieldset>
+                  <legend className="text-foreground mb-2 text-sm font-medium">
+                    Length
+                  </legend>
+                  <div className="grid gap-2.5 sm:grid-cols-3">
+                    {BLOG_LENGTHS.map(option => (
+                      <ChoiceCard
+                        key={option}
+                        name="length"
+                        checked={length === option}
+                        onChange={() => {
+                          setLength(option)
+                          setLengthChosen(true)
+                        }}
+                        title={BLOG_LENGTH_SPECS[option].label}
+                        note={`~${BLOG_LENGTH_SPECS[option].words.toLocaleString('en-US')} words`}
+                      />
+                    ))}
+                  </div>
+                </fieldset>
+                <Field label="Writing style">
+                  {id => (
+                    <Select
+                      id={id}
+                      value={style}
+                      onChange={event => {
+                        chooseStyle(event.target.value as BlogStyle)
+                        setStyleChosen(true)
+                      }}
+                    >
+                      {BLOG_STYLES.map(option => (
+                        <option key={option} value={option}>
+                          {BLOG_STYLE_LABELS[option]}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+                {style === 'case_study' && (
+                  <Field label="The real case" hint="Required">
+                    {id => (
+                      <TextArea
+                        id={id}
+                        rows={4}
+                        maxLength={BLOG_LIMITS.caseDetails}
+                        value={caseDetails}
+                        aria-invalid={caseDetails.length > 0 && caseMissing}
+                        onChange={event => setCaseDetails(event.target.value)}
+                        placeholder="The customer, the problem, what was done and the results"
+                      />
+                    )}
+                  </Field>
+                )}
+              </Section>
+
+              <Section icon={Users} title="Reader and goal">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Who it is for">
+                    {id => (
+                      <Select
+                        id={id}
+                        value={reader}
+                        onChange={event => setReader(event.target.value)}
+                      >
+                        <option value={ALL_READERS}>
+                          {options.audiences.length
+                            ? 'All my audiences'
+                            : 'My audience (not set up yet)'}
+                        </option>
+                        {options.audiences.map(audience => (
+                          <option
+                            key={audience.id}
+                            value={audience.id}
+                            title={audience.name}
+                          >
+                            {shorten(audience.name)}
+                          </option>
+                        ))}
+                        <option value={OTHER_READER}>Someone else…</option>
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="Goal">
+                    {id => (
+                      <Select
+                        id={id}
+                        value={goalId}
+                        onChange={event => setGoalId(event.target.value)}
+                      >
+                        <option value="">No specific goal</option>
+                        {options.goals.map(goal => (
+                          <option key={goal.id} value={goal.id} title={goal.title}>
+                            {shorten(goal.title)}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                </div>
+                {reader === OTHER_READER && (
+                  <Field label="Describe the reader">
+                    {id => (
+                      <TextField
+                        id={id}
+                        maxLength={BLOG_LIMITS.audienceNote}
+                        value={readerNote}
+                        onChange={event => setReaderNote(event.target.value)}
+                        placeholder="e.g. first-time founders selling on Shopify"
+                      />
+                    )}
+                  </Field>
+                )}
+              </Section>
+
+              <Section icon={Library} title="Sources">
+                <Field label="Reference links">
+                  {id => (
+                    <SourceListInput
+                      id={id}
+                      kind="link"
+                      value={referenceLinks}
+                      onChange={setReferenceLinks}
+                    />
+                  )}
+                </Field>
+                <div className="divide-border border-border -mb-1 divide-y border-t">
+                  <Toggle
+                    label="Research the web"
+                    note={
+                      options.researchAvailable
+                        ? undefined
+                        : 'Needs a search key (SERPER_API_KEY).'
+                    }
+                    checked={research}
+                    disabled={!options.researchAvailable}
+                    onChange={setResearch}
+                  />
+                  {research && (
+                    <div className="pb-3">
+                      <Field label="Websites to search first">
+                        {id => (
+                          <SourceListInput
+                            id={id}
+                            kind="site"
+                            value={sourceSites}
+                            onChange={setSourceSites}
+                          />
+                        )}
+                      </Field>
+                    </div>
+                  )}
+                  <Toggle
+                    label="Use my knowledge base"
+                    note={
+                      options.knowledgeCount > 0
+                        ? undefined
+                        : 'Your knowledge base is empty.'
+                    }
+                    checked={knowledge}
+                    disabled={options.knowledgeCount === 0}
+                    onChange={setKnowledge}
+                  />
+                  <Toggle
+                    label="Include an FAQ"
+                    checked={faq}
+                    onChange={value => {
+                      setFaq(value)
+                      setFaqChosen(true)
+                    }}
+                  />
+                </div>
+              </Section>
+
+              <Section icon={ImageIcon} title="Your pictures">
+                <PicturesField
+                  value={pictures}
+                  onChange={setPictures}
+                  onError={setError}
+                />
+              </Section>
+
+              <Section icon={MessageSquareText} title="Extra instructions">
                 <TextArea
-                  id={id}
+                  aria-label="Extra instructions"
                   rows={3}
                   maxLength={BLOG_LIMITS.instructions}
                   value={instructions}
                   onChange={event => setInstructions(event.target.value)}
                   placeholder="e.g. Mention our free checkout audit. Avoid jargon."
                 />
-              )}
-            </Field>
-          </Section>
+              </Section>
+            </>
+          )}
 
           {error && (
             <p
@@ -476,11 +549,13 @@ export function NewBlogForm({ options }: { options: NewBlogOptions }) {
           <div className="sticky bottom-0 z-10 -mx-4 bg-[linear-gradient(to_top,var(--background)_70%,transparent)] pt-4 sm:-mx-2 sm:pb-6">
             <div className="border-border bg-surface/95 flex flex-col gap-3 border-t py-3 pr-16 pl-4 shadow-[0_-8px_24px_-12px_rgb(0_0_0/0.18)] backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:rounded-2xl sm:border sm:pl-5 xl:pr-5">
               <p className="text-muted text-xs leading-relaxed">
-                {caseMissing
-                  ? 'Describe the real case (at least 40 characters) to continue.'
-                  : !topic.trim()
-                    ? 'Add a topic to continue.'
-                    : 'Usually 2-3 minutes · about $0.35-0.70 with pictures'}
+                {videoBusy
+                  ? 'Reading the video…'
+                  : caseMissing
+                    ? 'Describe the real case to continue.'
+                    : !hasTopic
+                      ? 'Add a topic or a video to continue.'
+                      : 'Takes about 2-3 minutes'}
               </p>
               <Button
                 type="submit"
@@ -504,11 +579,14 @@ const shorten = (text: string, max = 90) =>
   text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 
 function Section({
+  id: anchor,
   icon: Icon,
   title,
   description,
   children
 }: {
+  /** Its anchor, for links straight to it (/blogs/new#video). */
+  id?: string
   icon: LucideIcon
   title: string
   description?: string
@@ -517,8 +595,9 @@ function Section({
   const id = useId()
   return (
     <section
+      id={anchor}
       aria-labelledby={id}
-      className="border-border bg-surface rounded-2xl border shadow-xs"
+      className="border-border bg-surface scroll-mt-4 rounded-2xl border shadow-xs"
     >
       <div className="border-border flex items-start gap-3 border-b px-4 py-3.5 sm:px-5">
         <span className="bg-brand/10 text-brand flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
@@ -572,7 +651,7 @@ function ChoiceCard({
   checked: boolean
   onChange: () => void
   title: string
-  note: string
+  note?: string
 }) {
   return (
     <label
@@ -591,7 +670,7 @@ function ChoiceCard({
         />
         <span className="text-foreground text-sm font-medium">{title}</span>
       </span>
-      <span className="text-muted pl-5 text-xs leading-relaxed">{note}</span>
+      {note && <span className="text-muted pl-5 text-xs leading-relaxed">{note}</span>}
     </label>
   )
 }
@@ -604,7 +683,7 @@ function Toggle({
   onChange
 }: {
   label: string
-  note: string
+  note?: string
   checked: boolean
   disabled?: boolean
   onChange: (value: boolean) => void
@@ -621,7 +700,7 @@ function Toggle({
         <label htmlFor={id} className="text-foreground text-sm font-medium">
           {label}
         </label>
-        <p className="text-muted mt-0.5 text-xs leading-relaxed">{note}</p>
+        {note && <p className="text-muted mt-0.5 text-xs leading-relaxed">{note}</p>}
       </div>
       <button
         id={id}

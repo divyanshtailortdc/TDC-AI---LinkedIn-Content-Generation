@@ -16,6 +16,9 @@ import {
   blogToStandaloneHtml,
   blogToText,
   figureFiles,
+  includableCounts,
+  INCLUDE_ALL,
+  type BlogInclude,
   type BlogPageMeta
 } from '@/lib/blogs/render'
 import type { BlogContent } from '@/lib/blogs/types'
@@ -31,6 +34,9 @@ import {
   Images,
   Type
 } from 'lucide-react'
+import { useState } from 'react'
+import { BlogDialog } from './blog-dialog'
+import { IncludeFields } from './include-fields'
 import { Menu } from './menu'
 
 /**
@@ -39,7 +45,7 @@ import { Menu } from './menu'
  * Markdown, HTML or the structured data on the clipboard; Markdown with
  * front matter, a complete HTML page (pictures embedded), plain text or the
  * pictures themselves as files named by the slug, or a PDF saved from the
- * browser's print window.
+ * browser's print window, with or without the FAQ and the Sources.
  */
 export function ExportMenu({
   blog,
@@ -104,6 +110,28 @@ export function ExportMenu({
     }
   }
   const options = { diagramColor: meta.diagramColor }
+
+  // What the PDF shows after the article, asked before the print window
+  // opens when the blog has either part; kept for the next PDF.
+  const counts = includableCounts(blog)
+  const askForPdf = counts.faq > 0 || counts.sources > 0
+  const [pdfDialog, setPdfDialog] = useState(false)
+  const [pdfInclude, setPdfInclude] = useState<BlogInclude>(INCLUDE_ALL)
+  const makePdf = (include: BlogInclude) =>
+    withEmbeddedImage()
+      .then(embedded => {
+        showToast({
+          type: 'info',
+          title: 'Save it as a PDF',
+          message: 'In the print window, choose “Save as PDF” as the destination.'
+        })
+        return printHtml(
+          blogToStandaloneHtml(embedded, meta, { print: true, include })
+        )
+      })
+      .catch(() =>
+        failed('Could not make the PDF', 'Try again, or export the HTML page and print it from your browser.')
+      )
 
   return (
     <>
@@ -180,21 +208,10 @@ export function ExportMenu({
               })
           },
           {
-            label: 'PDF (.pdf)',
+            label: askForPdf ? 'PDF (.pdf)…' : 'PDF (.pdf)',
             icon: <FileDown aria-hidden className="h-4 w-4" />,
             onSelect: () =>
-              withEmbeddedImage()
-                .then(embedded => {
-                  showToast({
-                    type: 'info',
-                    title: 'Save it as a PDF',
-                    message: 'In the print window, choose “Save as PDF” as the destination.'
-                  })
-                  return printHtml(blogToStandaloneHtml(embedded, meta, { print: true }))
-                })
-                .catch(() =>
-                  failed('Could not make the PDF', 'Try again, or export the HTML page and print it from your browser.')
-                )
+              askForPdf ? setPdfDialog(true) : void makePdf(INCLUDE_ALL)
           },
           {
             label: 'Plain text (.txt)',
@@ -228,6 +245,26 @@ export function ExportMenu({
           }
         ]}
       />
+      {pdfDialog && (
+        <BlogDialog
+          title="Export a PDF"
+          description="Choose what follows the article. The print window opens next."
+          confirmLabel="Make PDF"
+          onCancel={() => setPdfDialog(false)}
+          onConfirm={() => {
+            setPdfDialog(false)
+            void makePdf(pdfInclude)
+          }}
+        >
+          <IncludeFields
+            legend="Include"
+            value={pdfInclude}
+            counts={counts}
+            missing="disable"
+            onChange={setPdfInclude}
+          />
+        </BlogDialog>
+      )}
     </>
   )
 }

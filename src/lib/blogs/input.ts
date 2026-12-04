@@ -1,10 +1,12 @@
 import { z } from 'zod'
+import { normalizeReferenceLinks, normalizeSourceSites } from './author-sources'
 import {
   BLOG_DESTINATION_IDS,
   DEFAULT_BLOG_DESTINATION,
   type BlogDestinationId
 } from './destinations'
 import { sanitizeDoc, slugify, type BlogDoc } from './doc'
+import { BlogVideoReferenceSchema } from './video'
 import {
   BLOG_KINDS,
   BLOG_LENGTHS,
@@ -74,7 +76,6 @@ export const BlogBriefSchema = z
       .pipe(
         z
           .string()
-          .min(1, 'Enter a topic.')
           .max(BLOG_LIMITS.topic, 'Keep the topic under 300 characters.')
       ),
     primaryKeyword: z
@@ -128,10 +129,33 @@ export const BlogBriefSchema = z
             BLOG_LIMITS.caseDetails,
             'Keep the case details under 3,000 characters.'
           )
-      )
+      ),
+    referenceLinks: z
+      .array(z.unknown())
+      .max(50, 'Add at most 8 reference links.')
+      .default([])
+      .transform((list, ctx) => {
+        const { links, error } = normalizeReferenceLinks(list)
+        if (error) ctx.addIssue({ code: 'custom', message: error })
+        return links
+      }),
+    sourceSites: z
+      .array(z.unknown())
+      .max(50, 'Add at most 5 websites.')
+      .default([])
+      .transform((list, ctx) => {
+        const { sites, error } = normalizeSourceSites(list)
+        if (error) ctx.addIssue({ code: 'custom', message: error })
+        return sites
+      }),
+    video: BlogVideoReferenceSchema.nullish()
   })
   // A case study is written only from a real case the user describes.
   .superRefine((brief, ctx) => {
+    // With a video, an empty topic is the one the video suggests.
+    if (!brief.topic && !brief.video?.suggestedTopic) {
+      ctx.addIssue({ code: 'custom', path: ['topic'], message: 'Enter a topic.' })
+    }
     if (
       brief.style === 'case_study' &&
       brief.caseDetails.length < CASE_DETAILS_MIN
@@ -143,12 +167,14 @@ export const BlogBriefSchema = z
       })
     }
   })
-  .transform((brief): BlogBrief => ({
+  .transform(({ video, ...brief }): BlogBrief => ({
     ...brief,
+    topic: brief.topic || video?.suggestedTopic || '',
     // The primary keyword is not also a secondary one.
     secondaryKeywords: brief.secondaryKeywords.filter(
       k => k.toLowerCase() !== brief.primaryKeyword.toLowerCase()
-    )
+    ),
+    ...(video && { video })
   }))
 
 const firstError = (error: z.ZodError) =>
@@ -300,6 +326,37 @@ export function parseInstruction(
     return { ok: false, error: INSTRUCTIONS_TOO_LONG }
   }
   return { ok: true, instruction: instruction || null }
+}
+
+/**
+ * The sources a new version is to use instead of the brief's, when the
+ * Regenerate dialog changed them; null when it sent none (keep the brief's).
+ */
+export function parseAuthorSources(raw: {
+  referenceLinks?: unknown
+  sourceSites?: unknown
+}):
+  | { ok: true; referenceLinks: string[] | null; sourceSites: string[] | null }
+  | { ok: false; error: string } {
+  let referenceLinks: string[] | null = null
+  let sourceSites: string[] | null = null
+  if (raw.referenceLinks !== undefined && raw.referenceLinks !== null) {
+    if (!Array.isArray(raw.referenceLinks) || raw.referenceLinks.length > 50) {
+      return { ok: false, error: 'The reference links could not be read.' }
+    }
+    const { links, error } = normalizeReferenceLinks(raw.referenceLinks)
+    if (error) return { ok: false, error }
+    referenceLinks = links
+  }
+  if (raw.sourceSites !== undefined && raw.sourceSites !== null) {
+    if (!Array.isArray(raw.sourceSites) || raw.sourceSites.length > 50) {
+      return { ok: false, error: 'The websites could not be read.' }
+    }
+    const { sites, error } = normalizeSourceSites(raw.sourceSites)
+    if (error) return { ok: false, error }
+    sourceSites = sites
+  }
+  return { ok: true, referenceLinks, sourceSites }
 }
 
 const PublishSchema = z.object({

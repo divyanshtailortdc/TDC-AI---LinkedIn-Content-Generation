@@ -798,6 +798,42 @@ describe('writing a blog', { skip: !url }, () => {
     assert.strictEqual(newest?.replacedBy, 'regenerate')
   })
 
+  it('reads only the reference links again when only they changed', async () => {
+    const blogId = await written()
+    const before = gathered
+    const refreshed: BlogSource[][] = []
+    const again = await claimBlogGeneration(database, { accountId, blogId })
+    const linked: BlogSource = {
+      id: 'S1',
+      origin: 'web',
+      title: 'The study',
+      url: 'https://example.com/study',
+      quote: 'Cart abandonment rose to 70 percent in 2025.',
+      verifiedOn: 'page',
+      fromAuthor: 'link',
+      cited: false
+    }
+    assert.strictEqual(
+      await runBlogGeneration(
+        again!,
+        { linksChanged: true },
+        deps({
+          writeBlog: stubWriter([DRAFT]).writer,
+          refreshAuthorLinks: async (_ctx: unknown, input: { saved: BlogSource[] }) => {
+            refreshed.push(input.saved)
+            return { sources: [linked, ...input.saved], notes: [] }
+          }
+        })
+      ),
+      'saved'
+    )
+    assert.strictEqual(gathered, before)
+    assert.strictEqual(refreshed.length, 1)
+    assert.ok(refreshed[0]!.length > 0)
+    const row = await rowOf(blogId)
+    assert.strictEqual(row.sources[0]?.fromAuthor, 'link')
+  })
+
   it('regenerates after the idea it came from is deleted', async () => {
     const [idea] = await database
       .insert(schema.ideasTable)

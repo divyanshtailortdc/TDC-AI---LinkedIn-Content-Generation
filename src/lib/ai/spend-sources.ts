@@ -17,6 +17,8 @@
  *   analysis, profile insights, knowledge documents, goal suggestions;
  * - help: searching the help pages by meaning (a question asked in the docs
  *   search, see src/docs/semantic-search.ts);
+ * - agent: the identity-aware AI Agent chat assistant, its tool loop and
+ *   thread compaction;
  * - unscoped: a call made outside any of those. Something to fix: every
  *   caller should say what it spends for (see withAiSpend).
  */
@@ -28,6 +30,7 @@ export const AI_SPEND_SOURCES = [
   'inbox',
   'identity',
   'help',
+  'agent',
   'unscoped'
 ] as const
 
@@ -41,6 +44,7 @@ export const AI_SPEND_SOURCE_LABELS: Record<AiSpendSource, string> = {
   inbox: 'Inbox',
   identity: 'Identity & goals',
   help: 'Docs search',
+  agent: 'Agent assistant',
   unscoped: 'Other'
 }
 

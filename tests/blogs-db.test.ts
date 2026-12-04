@@ -24,6 +24,7 @@ import {
   restoreBlogRevision,
   saveBlogEdit,
   setBlogPublished,
+  setBlogShareLink,
   setBlogVerification,
   setFeaturedImage
 } from '../src/lib/blogs/store'
@@ -786,6 +787,63 @@ describe('blog claims, saves and versions', { skip: !url }, () => {
     assert.deepStrictEqual(row.verification, verification)
     assert.strictEqual(row.lockVersion, before.lockVersion)
     assert.strictEqual((await listBlogRevisions(database, blogId)).length, 0)
+  })
+
+  it('shares a link with or without the FAQ and Sources, kept across stop and share again', async () => {
+    const blogId = await ready('Shared')
+    const before = await current(blogId)
+    assert.strictEqual(before.shareFaq, true)
+    assert.strictEqual(before.shareSources, true)
+
+    const on = await setBlogShareLink(database, {
+      accountId: accountA,
+      blogId,
+      shared: true,
+      include: { faq: false, sources: true }
+    })
+    assert.ok(on?.shareToken)
+    assert.deepStrictEqual(on.shareInclude, { faq: false, sources: true })
+
+    // A change to what it shows keeps the link.
+    const changed = await setBlogShareLink(database, {
+      accountId: accountA,
+      blogId,
+      include: { sources: false }
+    })
+    assert.deepStrictEqual(changed, {
+      shareToken: on.shareToken,
+      shareInclude: { faq: false, sources: false }
+    })
+
+    // Nothing given: it reads the state back without changing it.
+    assert.deepStrictEqual(
+      await setBlogShareLink(database, { accountId: accountA, blogId, include: {} }),
+      changed
+    )
+
+    const off = await setBlogShareLink(database, { accountId: accountA, blogId, shared: false })
+    assert.deepStrictEqual(off, {
+      shareToken: null,
+      shareInclude: { faq: false, sources: false }
+    })
+    const again = await setBlogShareLink(database, { accountId: accountA, blogId, shared: true })
+    assert.ok(again?.shareToken && again.shareToken !== on.shareToken)
+    assert.deepStrictEqual(again.shareInclude, { faq: false, sources: false })
+
+    // Sharing is not an edit.
+    const after = await current(blogId)
+    assert.strictEqual(after.lockVersion, before.lockVersion)
+    assert.strictEqual(after.updatedAt.getTime(), before.updatedAt.getTime())
+
+    assert.strictEqual(
+      await setBlogShareLink(database, {
+        accountId: accountB,
+        blogId,
+        include: { faq: true }
+      }),
+      null
+    )
+    assert.strictEqual((await current(blogId)).shareFaq, false)
   })
 
   it("does not mark another identity's blog published", async () => {

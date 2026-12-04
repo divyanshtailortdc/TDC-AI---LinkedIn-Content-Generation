@@ -19,6 +19,7 @@ import {
   renderBlogSources,
   renderCaseDetails,
   renderIdea,
+  renderVideoReference,
   BRAND_RELEVANCE,
   SEARCH_PHRASE,
   WEB_PAGE_CTA
@@ -49,6 +50,27 @@ export type BlogPlanInput = {
   phrases?: string[]
   /** False: the piece keeps the pictures it has; plan none. Absent: plan them. */
   newPictures?: boolean
+  /**
+   * The author's own pictures for the text, each to be placed in a section:
+   * its id in the blog's list, what it shows, and the alt text and caption
+   * it gets when the plan gives it none.
+   */
+  ownPictures?: Array<{ id: string; description: string; alt: string; caption: string }>
+  /** What the author's own featured image shows, when they gave one. */
+  ownFeatured?: string
+}
+
+/** The author's pictures as the planner reads them, framed as data. */
+function renderOwnPictures(input: Pick<BlogPlanInput, 'ownPictures' | 'ownFeatured'>): string {
+  const own = input.ownPictures ?? []
+  return [
+    input.ownFeatured
+      ? `For the top of the page: ${frameEvidenceText(input.ownFeatured, 400)}`
+      : '',
+    ...own.map(p => `- id ${p.id}: ${frameEvidenceText(p.description, 400)}`)
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** The questions as the planner reads them, numbered, framed as data. */
@@ -98,7 +120,10 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
   const blueprint = STYLE_BLUEPRINTS[brief.style]
   const questions = input.questions ?? []
   const phrases = (input.phrases ?? []).filter(Boolean)
-  const pictures = input.newPictures === false ? '0' : pictureRange(kind, brief.length)
+  const own = input.ownPictures ?? []
+  const pictures =
+    input.newPictures === false ? '0' : pictureRange(kind, brief.length, own.length)
+  const ownBlock = renderOwnPictures(input)
   return [
     `Plan the ${pieceName(kind)} described below. Do not write it yet: decide what it says, how it is built, and which source backs each claim. A writer will follow this plan.`,
     '',
@@ -121,6 +146,7 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
       ? `\nThe author's instructions; follow them unless they conflict with the truth rules:\n${brief.instructions}`
       : '',
     renderCaseDetails(brief) ? `\n${renderCaseDetails(brief)}` : '',
+    renderVideoReference(brief) ? `\n${renderVideoReference(brief)}` : '',
     '',
     'HOW THIS STYLE IS USUALLY BUILT — adapt it to this topic; do not copy it',
     `Structure: ${blueprint.structure}`,
@@ -139,6 +165,11 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
     'LINKS THE CALL TO ACTION MAY USE',
     allowedLinks.length > 0 ? allowedLinks.map(url => `- ${url}`).join('\n') : 'None: leave ctaUrl empty.',
     '',
+    ownBlock
+      ? "THE AUTHOR'S OWN PICTURES — published as they are; described from the pictures and the author's notes. They are not sources: the text never relies on what they show, and gaps and cautions never mention them\n" +
+        ownBlock +
+        '\n'
+      : '',
     'DECIDE',
     '1. searchIntent: what the person searching the primary keyword wants. readerNeed: the question or job they arrive with.',
     '2. angle and originality: the specific take, and what this piece adds that the typical articles on this topic do not: a decision rule, a worked example, a comparison, data put side by side, or a contrarian point the sources back. Advice anyone could write without the sources is not an angle. Where the sources disagree or the honest answer is "it depends", say on what.',
@@ -148,7 +179,7 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
     `6. productRole, productWhere, productNote: how much the piece says about the author's own products, and where. Informational pieces mention them at most once where they truly help the reader, plus the call to action; commercial pieces may give them one section; a comparison that includes them says the author makes them and stays fair to the alternatives. Never a sales pitch: the piece earns trust by being useful without the product. Claims about the products come only from the author's details or the company's own pages among the sources. Choose none when no product of the author's helps with this topic's problem.\n${BRAND_RELEVANCE}`,
     '7. Sample data: product screenshots and demo screens on the company\'s site show sample data (orders, customers, prices, times). Never plan to present them as real events, customers or results.',
     `8. ctaKind, ctaText, ctaUrl: the next step that fits the piece's purpose: the goal in the instructions when one is set; otherwise a related resource or soft mention for informational pieces, a demo, trial or conversation for commercial ones, the action itself for transactional ones. ${WEB_PAGE_CTA} ctaUrl is one of the links above, or empty; a related, useful page beats an unrelated one with a stronger ask.`,
-    `9. imageConcept, imageAlt, imageStyle, imageCaption: an editorial picture for the top of the page that fits this topic specifically (a scene, an object, a metaphor), never a generic stock scene of people at laptops or shaking hands, with no text, screens, logos or charts in it; the alt text says what the picture shows; the caption adds why it fits; ${KIND_PROFILES[kind].pictureStyle}. imageDirection: one line for the look all the pictures share (light, palette use, medium). supportingImages: ${pictures === '0' ? 'none: return an empty list (the piece keeps its pictures).' : `up to ${pictures} pictures inside sections, each in a different section with no table, diagram or chart, only where seeing it teaches the reader something words cannot (how a physical process looks, a setting they have not seen, a before and after, the object being discussed); a picture that only sets a mood is not worth one. Never text, screens, logos, charts or people at laptops. Each with its section number, concept, alt text (what it shows) and a caption that says what to notice in it and why that matters to the section. Fewer, or none, is better than a picture that teaches nothing.`}`,
+    `9. imageConcept, imageAlt, imageStyle, imageCaption: an editorial picture for the top of the page that fits this topic specifically (a scene, an object, a metaphor), never a generic stock scene of people at laptops or shaking hands, with no text, screens, logos or charts in it; the alt text says what the picture shows; the caption adds why it fits; ${KIND_PROFILES[kind].pictureStyle}. ${input.ownFeatured ? 'The author supplies the picture for the top of the page (above): imageConcept, imageAlt and imageCaption describe that picture, and imageDirection gives made pictures a look that sits well beside it. ' : ''}imageDirection: one line for the look all the pictures share (light, palette use, medium). ownPictures: ${own.length > 0 ? "every one of the author's own pictures above, each in the section it fits best (a different section for each, one without a table, diagram or chart where possible), with alt text that says what it shows from its description alone (never adding names, places or figures) and a caption that says what to notice in it and why that matters to the section." : 'none: return an empty list.'} supportingImages: ${pictures === '0' ? `none: return an empty list (${input.newPictures === false ? 'the piece keeps its pictures' : "the author's pictures are enough"}).` : `up to ${pictures} pictures inside sections, each in a different section with no table, diagram or chart${own.length > 0 ? " and none of the author's pictures" : ''}, only where seeing it teaches the reader something words cannot (how a physical process looks, a setting they have not seen, a before and after, the object being discussed); a picture that only sets a mood is not worth one. Never text, screens, logos, charts or people at laptops. Each with its section number, concept, alt text (what it shows) and a caption that says what to notice in it and why that matters to the section. Fewer, or none, is better than a picture that teaches nothing.`}`,
     `10. internalLinks: ${candidates.length > 0 ? 'up to 5 pages from the list above, each one a page a reader of that section would want next because it continues the same subject, with natural anchor words (never "click here") and the section it belongs in (0 is the introduction). None is better than a loose fit: never investor relations, careers, legal, partner sign-up or product pages for a different reader or problem.' : 'none.'}`,
     '11. gaps: facts the piece would want that no source supports; the writer leaves them out without mentioning them. cautions: sources that disagree, and dated, regional or narrow data whose claims the writer must size carefully.',
     '12. definition: when the primary keyword names a term or concept a reader may not know, the one-sentence definition the piece gives early, from the sources; else empty.',

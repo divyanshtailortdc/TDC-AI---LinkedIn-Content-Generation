@@ -201,8 +201,24 @@ function diagramSource(
   return source?.url && isSafeHref(source.url) ? source : null
 }
 
-const answeredFaq = (blog: BlogContent) =>
+const answeredFaq = (blog: Pick<BlogContent, 'faq'>) =>
   blog.faq.filter(item => item.question.trim() && item.answer.trim())
+
+/**
+ * The parts after the body a page can leave out: the FAQ and the References
+ * list of cited sources. A shared link and a PDF show each unless the owner
+ * leaves it out; the inline links in the text and a diagram's credit stay.
+ */
+export type BlogInclude = { faq: boolean; sources: boolean }
+
+export const INCLUDE_ALL: BlogInclude = { faq: true, sources: true }
+
+/** How many FAQ answers and References the page would show, if included. */
+export function includableCounts(
+  blog: Pick<BlogContent, 'faq' | 'sources' | 'verification' | 'content'>
+): { faq: number; sources: number } {
+  return { faq: answeredFaq(blog).length, sources: referenceList(blog).length }
+}
 
 const keywordsOf = (blog: BlogContent) =>
   [blog.primaryKeyword, ...blog.keywords].map(k => k.trim()).filter(Boolean)
@@ -228,6 +244,8 @@ export type HtmlOptions = {
     datePublished?: string | null
     dateModified?: string | null
   }
+  /** The FAQ and References, each shown unless set to false. */
+  include?: Partial<BlogInclude>
 }
 
 /** What rendering one document carries along: the options, and figures so far. */
@@ -443,7 +461,8 @@ function featuredImageHtml(blog: BlogContent): string {
 
 /**
  * The article as a reader sees it: the title in its header, the featured
- * image, the body, the FAQ and the references that support it.
+ * image, the body, the FAQ and the references that support it (either of
+ * the last two left out when `include` says so).
  */
 export function blogArticleHtml(
   blog: BlogContent,
@@ -459,7 +478,7 @@ export function blogArticleHtml(
     parts.push(`<header><h1>${escapeHtml(blog.title)}</h1>${bylineHtml(opts.byline)}</header>`)
   parts.push(featuredImageHtml(blog))
   parts.push(docToHtml(blog.content, context))
-  const faq = answeredFaq(blog)
+  const faq = opts.include?.faq === false ? [] : answeredFaq(blog)
   if (faq.length > 0) {
     parts.push(
       `<section class="faq" id="faq"><h2>${FAQ_HEADING}</h2>${faq
@@ -470,7 +489,7 @@ export function blogArticleHtml(
         .join('')}</section>`
     )
   }
-  const references = referenceList(blog)
+  const references = opts.include?.sources === false ? [] : referenceList(blog)
   if (references.length > 0) {
     parts.push(
       `<section class="references" id="references"><h2>${REFERENCES_HEADING}</h2><ol>${references
@@ -999,15 +1018,16 @@ function entityLd(entity: PlanEntity, urls: string[]) {
  * (Article) with its author, publisher, dates, image and the works it cites,
  * and an FAQPage only when the FAQ is on the same page (`faqVisible`):
  * marking up questions a reader cannot see is against search engines' rules.
+ * Its citations likewise only when the References are (`sourcesVisible`).
  */
 export function blogJsonLd(
   blog: BlogContent,
   meta: BlogPageMeta = {},
-  options: { faqVisible: boolean } = { faqVisible: true }
+  options: { faqVisible: boolean; sourcesVisible?: boolean } = { faqVisible: true }
 ): object[] {
   const keywords = keywordsOf(blog)
   const faq = options.faqVisible ? answeredFaq(blog) : []
-  const references = referenceList(blog)
+  const references = options.sourcesVisible === false ? [] : referenceList(blog)
   const organization = (who: NonNullable<BlogPageMeta['author']>) => ({
     '@type': who.type,
     name: who.name,
@@ -1145,7 +1165,8 @@ p,li{orphans:3;widows:3}`
  * A complete, responsive HTML page: meta, canonical and social tags,
  * structured data and the article, images embedded as given. The canonical
  * address and og:url appear only when the published page is known, and the
- * social image only when it has a public address.
+ * social image only when it has a public address. The FAQ and References
+ * (and their structured data) are left out when `include` says so.
  */
 export function blogToStandaloneHtml(
   blog: BlogContent,
@@ -1153,8 +1174,11 @@ export function blogToStandaloneHtml(
   options: {
     /** Laid out for printing or saving as a PDF, titled by the article's own title. */
     print?: boolean
+    /** The FAQ and References, each shown unless set to false. */
+    include?: Partial<BlogInclude>
   } = {}
 ): string {
+  const include = { ...INCLUDE_ALL, ...options.include }
   const keywords = keywordsOf(blog)
   const title = (options.print ? blog.title : blog.metaTitle || blog.title).trim()
   const description = blog.metaDescription.trim()
@@ -1184,7 +1208,10 @@ export function blogToStandaloneHtml(
     ...(meta.dateModified ? [tag('property', 'article:modified_time', meta.dateModified)] : []),
     tag('name', 'twitter:card', image ? 'summary_large_image' : 'summary'),
     `<script type="application/ld+json">${scriptJson(
-      blogJsonLd(blog, meta, { faqVisible: answeredFaq(blog).length > 0 })
+      blogJsonLd(blog, meta, {
+        faqVisible: include.faq && answeredFaq(blog).length > 0,
+        sourcesVisible: include.sources
+      })
     )}</script>`,
     `<style>${PAGE_STYLE}</style>`,
     ...(options.print ? [`<style>${PRINT_STYLE}</style>`] : [])
@@ -1202,7 +1229,8 @@ ${blogArticleHtml(blog, {
     author: meta.author?.name,
     datePublished: meta.datePublished ?? null,
     dateModified: meta.dateModified ?? null
-  }
+  },
+  include
 })}
 </article></main>
 </body>

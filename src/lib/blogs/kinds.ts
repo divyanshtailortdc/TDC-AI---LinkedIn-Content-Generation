@@ -161,7 +161,20 @@ export function renderKindRules(kind: BlogKind, voice: VoiceRegister): string {
 }
 
 /** How many supporting pictures a piece of this kind and length gets, as words. */
-export function pictureRange(kind: BlogKind, length: BlogLength): string {
-  const [low, high] = KIND_PROFILES[kind].pictures[length]
+export function pictureRange(kind: BlogKind, length: BlogLength, own = 0): string {
+  const [low, high] = madePictureLimits(kind, length, own)
   return low === high ? `${low}` : `${low}-${high}`
+}
+
+/**
+ * How many section pictures to make: the kind's range for the length, less
+ * the author's own pictures, which count toward it.
+ */
+export function madePictureLimits(
+  kind: BlogKind,
+  length: BlogLength,
+  own = 0
+): [number, number] {
+  const [low, high] = KIND_PROFILES[kind].pictures[length]
+  return [Math.max(0, low - own), Math.max(0, high - own)]
 }

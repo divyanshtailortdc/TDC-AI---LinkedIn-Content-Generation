@@ -109,8 +109,14 @@ export function BlogProgress({
       })
     })
 
+  // Without web research, the research stage reads the author's links.
+  const readsLinksOnly = !brief.research && (brief.referenceLinks?.length ?? 0) > 0
+  const label = (stage: BlogGenerationStage) =>
+    stage === 'research' && readsLinksOnly
+      ? 'Reading your reference links'
+      : BLOG_STAGE_LABELS[stage]
   const skipped = (stage: BlogGenerationStage) =>
-    (stage === 'research' && (sourcesReused || !brief.research)) ||
+    (stage === 'research' && (sourcesReused || (!brief.research && !readsLinksOnly))) ||
     (stage === 'knowledge' && (sourcesReused || !brief.knowledge))
   const current = progress.stage
     ? BLOG_GENERATION_STAGES.indexOf(progress.stage)
@@ -161,7 +167,7 @@ export function BlogProgress({
                         state === 'skipped' && 'line-through'
                       )}
                     >
-                      {BLOG_STAGE_LABELS[stage]}
+                      {label(stage)}
                       {state === 'skipped'
                         ? sourcesReused
                           ? ' (reused)'

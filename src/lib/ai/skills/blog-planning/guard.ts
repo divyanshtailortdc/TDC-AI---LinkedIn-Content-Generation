@@ -10,6 +10,7 @@ import {
   type CtaKind,
   type EntityType,
   type InternalLinkPick,
+  type OwnPicturePlacement,
   type PlanElement,
   type PlanEntity,
   type PlannedImage,
@@ -76,6 +77,11 @@ export function cleanPlan(
     questions?: SearchQuestion[]
     /** Supporting pictures allowed (0 when the piece keeps its pictures). */
     maxPictures?: number
+    /**
+     * The author's own pictures, each with the alt text and caption it gets
+     * when the plan places it without words of its own.
+     */
+    ownPictures?: Array<{ id: string; alt: string; caption: string }>
   }
 ): BlogPlan {
   const known = new Set(input.sourceIds)
@@ -124,6 +130,7 @@ export function cleanPlan(
     Math.max(0, input.maxPictures ?? MAX_SUPPORTING_IMAGES)
   )
   const pictured = new Set<number>()
+  const ownPictures = placeOwnPictures(raw.ownPictures, input.ownPictures ?? [], sections, pictured)
   const supportingImages: PlannedImage[] = []
   for (const image of Array.isArray(raw.supportingImages) ? raw.supportingImages : []) {
     if (supportingImages.length >= maxPictures) break
@@ -211,8 +218,50 @@ export function cleanPlan(
     entities,
     mainEntity,
     imageDirection: text(raw.imageDirection, 200),
-    supportingImages
+    supportingImages,
+    ...(ownPictures.length > 0 && { ownPictures })
   }
+}
+
+/**
+ * Where the author's own pictures go: where the plan put them (a known
+ * picture, a real section, one picture per section), and any it left out
+ * in the first sections still free, those without a table, diagram or
+ * chart first. Every picture is placed while there are sections for it.
+ * Marks the sections taken in `pictured`.
+ */
+function placeOwnPictures(
+  raw: unknown,
+  own: Array<{ id: string; alt: string; caption: string }>,
+  sections: Array<{ element: PlanElement }>,
+  pictured: Set<number>
+): OwnPicturePlacement[] {
+  const byId = new Map(own.map(picture => [picture.id, picture]))
+  const placed: OwnPicturePlacement[] = []
+  for (const pick of Array.isArray(raw) ? raw : []) {
+    const picture = byId.get(text(pick?.pictureId, 64))
+    const index = Number(pick?.sectionIndex)
+    if (!picture || placed.some(p => p.pictureId === picture.id)) continue
+    if (!Number.isInteger(index) || index < 1 || index > sections.length || pictured.has(index)) continue
+    pictured.add(index)
+    placed.push({
+      pictureId: picture.id,
+      sectionIndex: index,
+      alt: text(pick?.alt, 250) || picture.alt,
+      caption: text(pick?.caption, 300) || picture.caption
+    })
+  }
+  const free = sections
+    .map((section, i) => ({ index: i + 1, visual: VISUAL_ELEMENTS.has(section.element) }))
+    .sort((a, b) => Number(a.visual) - Number(b.visual) || a.index - b.index)
+  for (const picture of own) {
+    if (placed.some(p => p.pictureId === picture.id)) continue
+    const spot = free.find(section => !pictured.has(section.index))
+    if (!spot) break
+    pictured.add(spot.index)
+    placed.push({ pictureId: picture.id, sectionIndex: spot.index, alt: picture.alt, caption: picture.caption })
+  }
+  return placed.sort((a, b) => a.sectionIndex - b.sectionIndex)
 }
 
 /** A plan worth writing from: an angle and at least two sections. */

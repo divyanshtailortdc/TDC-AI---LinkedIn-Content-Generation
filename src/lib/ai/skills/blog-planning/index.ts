@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { KIND_PROFILES } from '@/lib/blogs/kinds'
+import { madePictureLimits } from '@/lib/blogs/kinds'
 import type { BlogPlan } from '@/lib/blogs/types'
 import { runSkill, SkillError } from '../../run-skill'
 import type { CallUsage } from '../../usage'
@@ -44,7 +44,8 @@ export async function planBlog(
     maxPictures:
       input.newPictures === false
         ? 0
-        : KIND_PROFILES[input.kind].pictures[input.brief.length][1]
+        : madePictureLimits(input.kind, input.brief.length, input.ownPictures?.length ?? 0)[1],
+    ownPictures: input.ownPictures ?? []
   })
   if (!isUsablePlan(plan)) {
     throw new SkillError('The model returned an unusable plan.', 'failed', { usage })

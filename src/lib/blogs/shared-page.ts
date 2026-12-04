@@ -12,7 +12,8 @@ import type { BlogContent, BlogImageView } from './types'
 
 /**
  * The page a blog's public link shows: its saved text as the HTML export's
- * page, with the byline, pictures and diagrams. Pictures are signed links,
+ * page, with the byline, pictures and diagrams, and the FAQ and References
+ * unless the owner left them out. Pictures are signed links,
  * signed for each visit, since the bucket is private. Null when no blog is
  * shared under the token, or the one that is has no text yet.
  */
@@ -94,5 +95,7 @@ export async function sharedBlogPage(token: string): Promise<string | null> {
     diagramColor:
       resolveBrandTheme(theme ?? null).primaryColor ?? DEFAULT_PRIMARY
   }
-  return blogToStandaloneHtml(content, meta)
+  return blogToStandaloneHtml(content, meta, {
+    include: { faq: blog.shareFaq, sources: blog.shareSources }
+  })
 }

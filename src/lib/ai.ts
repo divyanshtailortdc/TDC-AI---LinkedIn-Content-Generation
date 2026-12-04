@@ -45,9 +45,14 @@ export type AIStage =
   | 'blog_editing'
   | 'blog_verification'
   | 'blog_search_phrases'
+  | 'blog_picture_text'
   | 'video_look'
   | 'media_post'
+  | 'blog_video'
   | 'selection'
+  | 'agent_chat'
+  | 'agent_fast'
+  | 'agent_compaction'
 
 /**
  * Effort is the first quality/cost lever. Ideation and drafting carry the
@@ -118,13 +123,26 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // so "People also ask" is read for what readers type, not for a sentence.
   // Runs beside research; a few seconds.
   blog_search_phrases: { model: fastModel, effort: 'low' },
+  // Alt text, a caption and a description for a picture the author uploaded
+  // for a blog: careful looking, little reasoning. The default model, as for
+  // media_review: Haiku was rejected for reading images (2026-11-27).
+  blog_picture_text: { model: defaultModel, effort: 'low' },
   // Looks at a few of an account's post images and their analysis to set a
   // Reel's or Short's look: once per platform, reading more than reasoning.
   video_look: { model: defaultModel, effort: 'low' },
   // Looks at an image or a video's frames the user uploaded and writes a
   // post for each platform picked, while the user waits: careful looking
   // and writing in the author's voice, kept quick.
-  media_post: { model: defaultModel, effort: 'medium' }
+  media_post: { model: defaultModel, effort: 'medium' },
+  // Copilot orchestrator: multi-step tool loop, balanced reasoning & speed.
+  agent_chat: { model: defaultModel, effort: 'medium' },
+  // Copilot simple lookups/status turns: fast & low-cost Haiku 5.5.
+  agent_fast: { model: fastModel, effort: 'low' },
+  // Asynchronous conversation compaction.
+  agent_compaction: { model: fastModel, effort: 'low' },
+  // Watches a video's frames and reads its transcript for a blog to be
+  // written from, while the user waits: careful reading, little reasoning.
+  blog_video: { model: defaultModel, effort: 'low' }
 }
 
 /** The model and effort a stage runs at. */

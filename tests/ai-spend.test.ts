@@ -134,9 +134,9 @@ const ddl = [
   ...statementsOf('0057_ai_usage_draft.sql')
 ]
 // 0054 re-adds its source constraint, which rows of a source added later
-// ('help' from 0055, 'blogs' from 0062) would break: they are set aside
+// ('help' from 0055, 'blogs' from 0062, 'agent') would break: they are set aside
 // first, inside the transaction that is rolled back.
-const LATER_SOURCES = sql`delete from ai_usage where source in ('help', 'blogs')`
+const LATER_SOURCES = sql`delete from ai_usage where source in ('help', 'blogs', 'agent')`
 
 const usage = (costUsd: number, more: Partial<CallUsage> = {}): CallUsage => ({
   ...EMPTY_USAGE,

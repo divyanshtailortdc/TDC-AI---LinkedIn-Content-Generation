@@ -133,7 +133,7 @@ export async function loadGenerationContext(
     full
       ? db.query.knowledgeDocumentsTable.findMany({
           // See ContextKnowledgeDocument.
-          columns: { content: false },
+          columns: { content: false, contentHash: false },
           where: eq(knowledgeDocumentsTable.accountId, accountId)
         })
       : [],

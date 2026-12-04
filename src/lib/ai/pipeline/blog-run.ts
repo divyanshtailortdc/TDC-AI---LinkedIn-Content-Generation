@@ -28,9 +28,11 @@ import {
   docLinks,
   docOutline,
   docSections,
+  docImages,
   docText,
   replaceSection,
-  type BlogDoc
+  type BlogDoc,
+  type BlogImageNode
 } from '@/lib/blogs/doc'
 import {
   makeFeaturedImage as makeImage,
@@ -82,6 +84,7 @@ import {
   type SearchQuestion,
   type VerificationIssueKind
 } from '@/lib/blogs/types'
+import { videoAuthorText } from '@/lib/blogs/video'
 import { blockingFindings, runBlogLinter } from '@/lib/lint/blog-linter'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { findExperienceClaims, longestSharedRun } from '@/lib/lint/writing-checks'
@@ -122,7 +125,8 @@ import {
 import { extractNumbers, mentionsFigure } from '../skills/ideation/guard'
 import { AiSpendLimitError } from '../spend'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../usage'
-import { gatherBlogSources } from './blog-evidence'
+import { gatherBlogSources, refreshAuthorLinks } from './blog-evidence'
+import { describeUploadedPicture } from './blog-pictures'
 import { gatherLinkCandidates } from './blog-links'
 import { gatherSearchQuestions, type GatheredQuestions } from './blog-questions'
 import { figureSourcesText, readSourcesOnly, thirdPartyTexts } from './blog-sources'
@@ -178,6 +182,8 @@ export type BlogRunDeps = {
     blog: Blog
   ) => Promise<{ ctx: GenerationContext; idea: Idea | null }>
   gatherSources: typeof gatherBlogSources
+  /** The saved sources with the author's reference links read again. */
+  refreshAuthorLinks: typeof refreshAuthorLinks
   gatherLinks: (
     ctx: GenerationContext,
     input: { blogId: string }
@@ -195,6 +201,8 @@ export type BlogRunDeps = {
   makeSupportingImage: (
     request: SupportingImageRequest
   ) => Promise<{ image: BlogImage | null; error?: string; usage: CallUsage }>
+  /** Words for a picture the author uploaded; null text when it could not be read. */
+  describePicture: typeof describeUploadedPicture
   now: () => number
   /** Waits; tests resolve it at once. */
   sleep: (ms: number) => Promise<void>
@@ -227,6 +235,7 @@ const DEFAULT_DEPS: BlogRunDeps = {
   db,
   loadContext: loadBlogContext,
   gatherSources: gatherBlogSources,
+  refreshAuthorLinks,
   gatherLinks: gatherLinkCandidates,
   planBlog,
   writeBlog,
@@ -237,13 +246,20 @@ const DEFAULT_DEPS: BlogRunDeps = {
   gatherQuestions: (ctx, brief) => gatherSearchQuestions(ctx, brief),
   makeSupportingImage: request =>
     makeSectionImage(request, { ...FEATURED_IMAGE_DEPS, newId: () => randomUUID() }),
+  describePicture: describeUploadedPicture,
   now: () => Date.now(),
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
 }
 
 /** The author's own words: their details and what they wrote in the brief. */
 function authorTexts(brief: BlogBrief): string[] {
-  return [brief.instructions, brief.audience.note, brief.caseDetails ?? ''].filter(Boolean)
+  return [
+    brief.instructions,
+    brief.audience.note,
+    brief.caseDetails ?? '',
+    // The video it is written from: its figures and quotes are the author's.
+    videoAuthorText(brief.video)
+  ].filter(Boolean)
 }
 
 /** What the checks know besides the text: from the plan and the research. */
@@ -749,6 +765,106 @@ function issuesOf(
   return issues
 }
 
+/** One of the author's own pictures for the text, as the plan reads it. */
+type OwnPicture = { id: string; description: string; alt: string; caption: string }
+
+/**
+ * The author's own pictures for this generation. A first generation reads
+ * every picture uploaded with the form (and an uploaded featured image) with
+ * a vision model for what it shows, its alt text and caption, using the
+ * author's note; a regeneration takes the pictures its text shows with the
+ * words they have there, and reads none again.
+ */
+async function gatherOwnPictures(
+  row: Blog,
+  regenerating: boolean,
+  brief: BlogBrief,
+  d: BlogRunDeps,
+  abortSignal: AbortSignal
+): Promise<{
+  pictures: OwnPicture[]
+  featured: { description: string; text: { alt: string; caption: string } | null } | null
+  usage: CallUsage
+}> {
+  let usage: CallUsage = EMPTY_USAGE
+  const title = row.title || brief.topic
+  const uploaded = (row.images ?? []).filter(image => image.origin === 'upload')
+  const featured = row.featuredImage?.status === 'ready' && row.featuredImage.origin === 'upload'
+    ? row.featuredImage
+    : null
+
+  if (regenerating) {
+    const shown = new Map(docImages(row.content).map(node => [node.attrs.imageId, node]))
+    return {
+      pictures: uploaded.flatMap(image => {
+        const node = shown.get(image.id)
+        if (!node) return []
+        const { alt, caption } = node.attrs
+        return [{ id: image.id, description: [alt, caption].filter(Boolean).join(' ') || image.concept, alt, caption }]
+      }),
+      featured: featured
+        ? { description: [featured.alt, featured.caption].filter(Boolean).join(' '), text: null }
+        : null,
+      usage
+    }
+  }
+
+  const describe = async (src: string, role: 'featured' | 'section', note: string) => {
+    const result = await d.describePicture({ picture: src, title, role, note, abortSignal })
+    usage = addUsage(usage, result.usage)
+    return result.text
+  }
+  const [featuredText, ...texts] = await Promise.all([
+    featured ? describe(featured.src, 'featured', featured.alt) : Promise.resolve(null),
+    ...uploaded.map(image => describe(image.src, 'section', image.concept))
+  ])
+  return {
+    pictures: uploaded.map((image, i) => {
+      const text = texts[i]
+      return {
+        id: image.id,
+        description: [text?.description, image.concept && `The author says: ${image.concept}`]
+          .filter(Boolean)
+          .join(' '),
+        alt: text?.alt || image.concept,
+        caption: text?.caption ?? ''
+      }
+    }),
+    featured: featured
+      ? {
+          description: [featuredText?.description, featured.alt && `The author says: ${featured.alt}`]
+            .filter(Boolean)
+            .join(' '),
+          text: featuredText ? { alt: featuredText.alt, caption: featuredText.caption } : null
+        }
+      : null,
+    usage
+  }
+}
+
+/**
+ * Where the author's own pictures go: where the plan put them, or without
+ * a plan one to a section from the first.
+ */
+function ownPlacements(
+  plan: BlogPlan | null,
+  pictures: OwnPicture[]
+): Array<{ sectionIndex: number; node: BlogImageNode }> {
+  const byId = new Map(pictures.map(picture => [picture.id, picture]))
+  const placements = plan
+    ? (plan.ownPictures ?? []).filter(p => byId.has(p.pictureId))
+    : pictures.map((picture, i) => ({
+        pictureId: picture.id,
+        sectionIndex: i + 1,
+        alt: picture.alt,
+        caption: picture.caption
+      }))
+  return placements.map(p => ({
+    sectionIndex: p.sectionIndex,
+    node: { type: 'image', attrs: { imageId: p.pictureId, alt: p.alt, caption: p.caption } }
+  }))
+}
+
 /**
  * Runs the generation `claim` holds: 'saved', 'failed' (recorded on the
  * blog), or 'lost' when a newer claim replaced it (nothing written).
@@ -760,6 +876,8 @@ export async function runBlogGeneration(
     researchAgain?: boolean
     /** Make a new featured image even though the blog has one. */
     newImage?: boolean
+    /** The brief's reference links changed: read them again. */
+    linksChanged?: boolean
   } = {},
   deps: Partial<BlogRunDeps> = {}
 ): Promise<'saved' | 'failed' | 'lost'> {
@@ -802,6 +920,10 @@ export async function runBlogGeneration(
     const remaining = () =>
       GENERATION_BUDGET_MS - (d.now() - claim.claimedAt.getTime())
     const notes: string[] = []
+    // The author's own pictures, described while the research runs.
+    const ownJob = gatherOwnPictures(row, regenerating, brief, d, imageAbort.signal)
+    // Awaited before planning; a failure meanwhile must not go unhandled.
+    ownJob.catch(() => {})
     const { ctx, idea } = await d.loadContext(row)
     const ownLinks = ownLinksOf(ctx)
 
@@ -837,6 +959,13 @@ export async function runBlogGeneration(
       sources = gathered.sources
       researched.sources = gathered.sources
       notes.push(...gathered.notes)
+    } else if (options.linksChanged) {
+      // Only the author's links changed: the rest of the pool is kept.
+      await setBlogStage(d.db, claim, 'research')
+      const refreshed = await d.refreshAuthorLinks(ctx, { brief, saved: sources })
+      sources = refreshed.sources
+      researched.sources = refreshed.sources
+      notes.push(...refreshed.notes)
     }
     const { candidates } = await links
     const asked = await questionsJob
@@ -848,6 +977,8 @@ export async function runBlogGeneration(
     const hasPictures =
       row.featuredImage?.status === 'ready' || (row.images ?? []).length > 0
     const newPictures = !regenerating || Boolean(options.newImage) || !hasPictures
+    const own = await ownJob
+    usage = addUsage(usage, own.usage)
 
     // The plan.
     let plan: BlogPlan | null = null
@@ -873,7 +1004,9 @@ export async function runBlogGeneration(
             allowedLinks: ownLinks,
             questions: asked.questions,
             phrases: asked.phrases,
-            newPictures
+            newPictures,
+            ...(newPictures && own.pictures.length > 0 && { ownPictures: own.pictures }),
+            ...(own.featured && { ownFeatured: own.featured.description })
           },
           { timeoutMs: planTime }
         )
@@ -894,8 +1027,11 @@ export async function runBlogGeneration(
     // The text, and the featured image beside it.
     await setBlogStage(d.db, claim, 'writing')
     // An image the blog already has stays: one kept from a failed first
-    // generation too. A regeneration makes a new one only when asked.
-    const keepImage = !options.newImage && row.featuredImage?.status === 'ready'
+    // generation too. A regeneration makes a new one only when asked, and
+    // never in place of the author's own.
+    const keepImage =
+      row.featuredImage?.status === 'ready' &&
+      (!options.newImage || row.featuredImage.origin === 'upload')
     const theme = ctx.brand ?? DEFAULT_BRAND_THEME
     const look = plan?.imageDirection || undefined
     // The featured image's result (made or failed) once it is in.
@@ -1205,6 +1341,13 @@ export async function runBlogGeneration(
         alt: plan?.featuredImage.alt || brief.topic,
         prompt: ''
       }
+    } else if (own.featured?.text && row.featuredImage?.status === 'ready') {
+      // The author's own featured image, with the words written for it.
+      featuredImage = {
+        ...row.featuredImage,
+        alt: own.featured.text.alt || row.featuredImage.alt,
+        caption: own.featured.text.caption || row.featuredImage.caption
+      }
     }
     if ((image && !featuredResult) || unfinishedPictures > 0) imageAbort.abort()
     const missedPictures = pictureFailures.length + Math.max(0, unfinishedPictures)
@@ -1217,12 +1360,13 @@ export async function runBlogGeneration(
     if (madePictures.some(made => made.image.flagged)) {
       notes.push('A section picture may still have stray marks: check the pictures and their alt text.')
     }
-    // New pictures go where the plan put them; a regeneration that keeps its
-    // pictures carries the earlier ones into the matching sections.
+    // New pictures go where the plan put them, the author's own first; a
+    // regeneration that keeps its pictures carries the earlier ones into the
+    // matching sections.
     doc = newPictures
-      ? placePictures(
-          doc,
-          madePictures
+      ? placePictures(doc, [
+          ...ownPlacements(plan, own.pictures),
+          ...madePictures
             .slice()
             .sort((a, b) => a.planned.sectionIndex - b.planned.sectionIndex)
             .map(made => ({
@@ -1236,7 +1380,7 @@ export async function runBlogGeneration(
                 }
               }
             }))
-        )
+        ])
       : carryPictures(row.content, doc)
 
     const content: BlogContent = {

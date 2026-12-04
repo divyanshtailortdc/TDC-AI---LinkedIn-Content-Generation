@@ -11,6 +11,7 @@ import {
   docToHtml,
   figureFiles,
   formatReference,
+  includableCounts,
   referenceList
 } from '../src/lib/blogs/render'
 import type { BlogContent, BlogVerification } from '../src/lib/blogs/types'
@@ -402,6 +403,44 @@ describe('standalone page', () => {
     assert.ok(html.includes('"@type":"Article"'))
     assert.ok(!html.includes('BlogPosting'))
     assert.ok(!html.includes('FAQPage'))
+  })
+
+  it('shows the FAQ and References, with their structured data, by default', () => {
+    const html = blogToStandaloneHtml(sample(), {}, { print: true })
+    assert.ok(html.includes('<section class="faq" id="faq">'))
+    assert.ok(html.includes('<section class="references" id="references">'))
+    assert.ok(html.includes('"@type":"FAQPage"'))
+    assert.ok(html.includes('"citation":'))
+    assert.deepStrictEqual(includableCounts(sample()), { faq: 1, sources: 1 })
+  })
+
+  it('leaves out the FAQ, and its FAQPage data, when asked', () => {
+    const html = blogToStandaloneHtml(sample(), {}, { include: { faq: false } })
+    assert.ok(!html.includes('class="faq"'))
+    assert.ok(!html.includes('Frequently asked questions'))
+    assert.ok(!html.includes('FAQPage'))
+    assert.ok(!html.includes('Because.'))
+    assert.ok(html.includes('<section class="references" id="references">'))
+    assert.ok(html.includes('"citation":'))
+  })
+
+  it('leaves out the References and their citations, keeping links in the text', () => {
+    const html = blogToStandaloneHtml(sample(), {}, { include: { sources: false } })
+    assert.ok(!html.includes('class="references"'))
+    assert.ok(!html.includes('"citation":'))
+    assert.ok(!html.includes('Guide title'))
+    assert.ok(html.includes('<a href="https://example.com/g"'), 'the inline link stays')
+    assert.ok(html.includes('<section class="faq" id="faq">'))
+    assert.ok(html.includes('"@type":"FAQPage"'))
+  })
+
+  it('leaves out both for the article alone', () => {
+    const include = { faq: false, sources: false }
+    const html = blogArticleHtml(sample(), { include })
+    assert.ok(!html.includes('<section'), html)
+    const page = blogToStandaloneHtml(sample(), {}, { print: true, include })
+    assert.ok(!page.includes('<section'))
+    assert.ok(page.includes('<p>Intro one.</p>'))
   })
 })
 

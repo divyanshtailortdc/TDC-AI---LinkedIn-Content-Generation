@@ -310,6 +310,7 @@ describe('planning with questions, entities and pictures', () => {
       { sectionIndex: 9, concept: 'Out of range', alt: 'x', caption: '', style: 'photo' },
       { sectionIndex: 3, concept: 'No alt text', alt: '', caption: '', style: 'photo' }
     ],
+    ownPictures: [],
     internalLinks: [],
     gaps: [],
     cautions: [],

@@ -1,4 +1,5 @@
 import type { Idea } from '@/db/schema'
+import { sourceSiteOf } from '@/lib/blogs/author-sources'
 import { sentenceRanges } from '@/lib/blogs/citations'
 import { countWords } from '@/lib/blogs/doc'
 import { sourceQuotes, type BlogSource } from '@/lib/blogs/types'
@@ -85,6 +86,13 @@ export function mergeWebSources(sources: BlogSource[]): BlogSource[] {
         source.publishedAt && { publishedAt: source.publishedAt }),
       ...((kept.verifiedOn === 'page' || source.verifiedOn === 'page') && {
         verifiedOn: 'page' as const
+      }),
+      // A page the author gave stays theirs when research found it too.
+      ...((kept.fromAuthor || source.fromAuthor) && {
+        fromAuthor:
+          kept.fromAuthor === 'link' || source.fromAuthor === 'link'
+            ? ('link' as const)
+            : ('site' as const)
       })
     })
   }
@@ -95,8 +103,9 @@ export function mergeWebSources(sources: BlogSource[]): BlogSource[] {
  * Research findings worth writing from: pages written to rank and pages about
  * another market dropped (screenFindings), each rated, one source per page
  * with all its quotes, the best first, at most MAX_WEB_SOURCES. A page the
- * agent read is titled as the page titles itself. Ids are given by
- * numberSources.
+ * agent read is titled as the page titles itself. Pages on a website the
+ * author named (`authorSites`) are never screened out and come first. Ids
+ * are given by numberSources.
  */
 export function webSourcesFrom(
   findings: BlogFinding[],
@@ -106,13 +115,19 @@ export function webSourcesFrom(
     ownHosts: string[]
     /** Titles of the pages the agent read, by URL. */
     pageTitles?: Record<string, string>
+    /** Websites the author asked research to use (hosts). */
+    authorSites?: string[]
   }
 ): BlogSource[] {
+  const sites = options.authorSites ?? []
+  const onAuthorSite = (finding: BlogFinding) => sourceSiteOf(finding.url, sites) !== null
   const { kept } = screenFindings(findings, {
     regionCode: options.regionCode,
     regionName: options.regionName
   })
-  const rated = (kept as BlogFinding[])
+  const screened = new Set<BlogFinding>(kept as BlogFinding[])
+  const rated = findings
+    .filter(finding => screened.has(finding) || onAuthorSite(finding))
     .map(finding => ({
       finding,
       rating: rateSource({
@@ -124,7 +139,7 @@ export function webSourcesFrom(
         fromNewsSearch: finding.provider === 'serper_news'
       })
     }))
-    .filter(({ rating }) => rating.tier !== 'low')
+    .filter(({ finding, rating }) => rating.tier !== 'low' || onAuthorSite(finding))
     .map(({ finding, rating }) => ({
       id: '',
       origin: 'web' as const,
@@ -137,11 +152,151 @@ export function webSourcesFrom(
       ...(finding.verifiedOn && { verifiedOn: finding.verifiedOn }),
       ...(finding.publishedAt && { publishedAt: finding.publishedAt }),
       rating,
+      ...(onAuthorSite(finding) && { fromAuthor: 'site' as const }),
       cited: false
     }))
   return mergeWebSources(rated)
-    .sort((a, b) => (b.rating?.score ?? 0) - (a.rating?.score ?? 0))
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.fromAuthor)) - Number(Boolean(a.fromAuthor)) ||
+        (b.rating?.score ?? 0) - (a.rating?.score ?? 0)
+    )
     .slice(0, MAX_WEB_SOURCES)
+}
+
+/** Passages taken from one of the author's reference links, at most. */
+export const MAX_AUTHOR_PASSAGES = 5
+/** A passage of a reference link grows to about this many characters. */
+const AUTHOR_PASSAGE_CHARS = 700
+/** Shorter passages are joined with the next line. */
+const AUTHOR_PASSAGE_MIN_CHARS = 250
+/** A line shorter than this is a heading, a caption or a button. */
+const MIN_LINE_WORDS = 6
+
+const COMMON_WORDS = new Set(
+  'a an and are as at be but by can do for from has have how in into is it its more most not of on or our than that the their them they this to was we what when which who why will with without you your'.split(
+    ' '
+  )
+)
+
+/** The words a passage is matched on: lowercase, no common words, a plural's "s" off. */
+function matchWords(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter(word => word.length > 2 && !COMMON_WORDS.has(word))
+    .map(word => (word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word))
+}
+
+/** A long paragraph cut into runs of whole sentences of at most `max` characters. */
+function sentenceChunks(text: string, max: number): string[] {
+  const chunks: string[] = []
+  let current = ''
+  for (const [from, to] of sentenceRanges(text)) {
+    const sentence = text.slice(from, to)
+    if (current && current.length + sentence.length + 1 > max) {
+      chunks.push(current)
+      current = ''
+    }
+    current = current ? `${current} ${sentence}` : sentence
+  }
+  if (current) chunks.push(current)
+  return chunks
+}
+
+/**
+ * The passages of a page the author gave that bear on the piece: the page
+ * cleaned of menus and link lists, cut into passages of whole lines (a long
+ * paragraph into whole sentences), each scored by the topic's and keywords'
+ * words it holds, with a figure counting extra (a figure is what a citation
+ * needs most). The best `max` in page order; the page's opening when none
+ * names the topic. Every word is the page's own.
+ */
+export function relevantPassages(
+  text: string,
+  terms: string[],
+  max: number = MAX_AUTHOR_PASSAGES
+): string[] {
+  const lines = cleanKnowledgePassage(text)
+    .split('\n')
+    .filter(line => countWords(line) >= MIN_LINE_WORDS)
+  const passages: string[] = []
+  let current = ''
+  for (const line of lines) {
+    if (line.length > AUTHOR_PASSAGE_CHARS) {
+      if (current) passages.push(current)
+      current = ''
+      passages.push(...sentenceChunks(line, AUTHOR_PASSAGE_CHARS))
+      continue
+    }
+    if (current && current.length + line.length + 1 > AUTHOR_PASSAGE_CHARS) {
+      passages.push(current)
+      current = ''
+    }
+    current = current ? `${current}\n${line}` : line
+    if (current.length >= AUTHOR_PASSAGE_MIN_CHARS) {
+      passages.push(current)
+      current = ''
+    }
+  }
+  if (current) passages.push(current)
+  if (passages.length === 0) return []
+
+  const wanted = new Set(terms.flatMap(matchWords))
+  const scored = passages.map((passage, index) => {
+    const words = new Set(matchWords(passage))
+    let hits = 0
+    for (const word of wanted) if (words.has(word)) hits++
+    const figure = /\d/.test(passage) ? 0.5 : 0
+    return { passage, index, score: hits > 0 ? hits + figure : 0 }
+  })
+  const matching = scored.filter(p => p.score > 0)
+  const chosen =
+    matching.length > 0
+      ? matching.sort((a, b) => b.score - a.score || a.index - b.index).slice(0, max)
+      : scored.slice(0, Math.min(3, max))
+  return chosen.sort((a, b) => a.index - b.index).map(p => p.passage)
+}
+
+/**
+ * A page the author gave as a reference, as a source: its passages that bear
+ * on the piece (relevantPassages) as its quotes, read on the page, rated
+ * like any web page but never dropped for its rating. Null when the page
+ * has no passage of text.
+ */
+export function authorLinkSource(input: {
+  url: string
+  title: string
+  text: string
+  terms: string[]
+  siteName?: string | null
+  publishedAt?: Date | null
+  ownHosts: string[]
+  regionCode?: string
+}): BlogSource | null {
+  const quotes = relevantPassages(input.text, input.terms)
+  if (quotes.length === 0) return null
+  const publishedAt =
+    input.publishedAt && !Number.isNaN(input.publishedAt.getTime())
+      ? input.publishedAt.toISOString().slice(0, 10)
+      : null
+  return {
+    id: '',
+    origin: 'web',
+    title: cleanSourceTitle(input.title) || input.url,
+    url: input.url,
+    ...(input.siteName?.trim() && { publisher: input.siteName.trim() }),
+    quote: quotes[0]!,
+    quotes,
+    verifiedOn: 'page',
+    ...(publishedAt && { publishedAt }),
+    rating: rateSource({
+      url: input.url,
+      origin: 'web',
+      ownHosts: input.ownHosts,
+      regionCode: input.regionCode
+    }),
+    fromAuthor: 'link',
+    cited: false
+  }
 }
 
 const normalizeForSearch = (text: string) =>
@@ -387,16 +542,18 @@ export function knowledgeSourcesFrom(
 }
 
 /**
- * The pool, numbered: web then idea sources S1, S2…, knowledge K1, K2…. A
- * page found twice (by research and in the idea) is kept once.
+ * The pool, numbered: the author's reference links, web then idea sources
+ * S1, S2…, knowledge K1, K2…. A page found twice (by research and in the
+ * idea, or given by the author too) is kept once.
  */
 export function numberSources(
   web: BlogSource[],
   idea: BlogSource[],
-  knowledge: BlogSource[]
+  knowledge: BlogSource[],
+  author: BlogSource[] = []
 ): BlogSource[] {
   // A page found by research and named in the idea is one source with both quotes.
-  const external = mergeWebSources([...web, ...idea])
+  const external = mergeWebSources([...author, ...web, ...idea])
   return [
     ...external.map((source, i) => ({
       ...source,

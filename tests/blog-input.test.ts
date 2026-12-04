@@ -44,7 +44,9 @@ describe('the brief', () => {
         knowledge: true,
         faq: true,
         instructions: '',
-        caseDetails: ''
+        caseDetails: '',
+        referenceLinks: [],
+        sourceSites: []
       }
     )
   })

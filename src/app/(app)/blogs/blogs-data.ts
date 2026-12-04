@@ -11,9 +11,10 @@ import {
   knowledgeDocumentsTable,
   type Blog
 } from '@/db/schema'
-import { isAICapable } from '@/lib/ai'
+import { hasAIGateway, isAICapable } from '@/lib/ai'
 import type { BlogDestinationId } from '@/lib/blogs/destinations'
 import { docImages, type BlogDoc } from '@/lib/blogs/doc'
+import type { BlogInclude } from '@/lib/blogs/render'
 import { searchResultHost } from '@/lib/blogs/seo'
 import { findIdentityBlog } from '@/lib/blogs/store'
 import {
@@ -37,7 +38,7 @@ import {
   type SearchQuestion
 } from '@/lib/blogs/types'
 import { DEFAULT_PRIMARY, resolveBrandTheme } from '@/lib/brand/theme'
-import { viewableImageUrl } from '@/lib/media/image-store'
+import { canStoreUploads, viewableImageUrl } from '@/lib/media/image-store'
 import { isUuid } from '@/lib/ids'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { isWebSearchConfigured } from '@/lib/research/web-search'
@@ -140,6 +141,8 @@ export type BlogEditorBlog = {
   publishedTo: BlogDestinationId | null
   /** The secret in its public link; null when it is not shared. */
   shareToken: string | null
+  /** What the public link shows after the body: the FAQ and the References. */
+  shareInclude: BlogInclude
   updatedAt: string
   ideaId: string | null
   goalId: string | null
@@ -196,6 +199,7 @@ export function toEditorBlog(
     publishedAt: blog.publishedAt?.toISOString() ?? null,
     publishedTo: blog.publishedTo ?? null,
     shareToken: blog.shareToken ?? null,
+    shareInclude: { faq: blog.shareFaq, sources: blog.shareSources },
     updatedAt: blog.updatedAt.toISOString(),
     ideaId: blog.ideaId,
     goalId: blog.goalId,
@@ -207,7 +211,19 @@ export function toEditorBlog(
     images: Object.fromEntries(
       (blog.images ?? []).flatMap(image => {
         const src = imageUrls[image.id]
-        return src ? [[image.id, { src, width: image.width, height: image.height }]] : []
+        return src
+          ? [
+              [
+                image.id,
+                {
+                  src,
+                  width: image.width,
+                  height: image.height,
+                  ...(image.origin && { origin: image.origin })
+                }
+              ]
+            ]
+          : []
       })
     ),
     searchQuestions: blog.searchQuestions ?? []
@@ -341,6 +357,10 @@ export type NewBlogOptions = {
   knowledgeCount: number
   researchAvailable: boolean
   aiAvailable: boolean
+  /** A video can be uploaded to write from (file storage is set up). */
+  videoAvailable: boolean
+  /** What is said in a video can be transcribed (the AI gateway is set up). */
+  transcriptionAvailable: boolean
   /** An idea (?idea=) or an earlier blog's brief (?from=) to start from. */
   prefill: {
     kind: BlogKind
@@ -419,6 +439,8 @@ export async function loadNewBlogOptions(
     knowledgeCount: Number(knowledge?.value ?? 0),
     researchAvailable: isWebSearchConfigured,
     aiAvailable: isAICapable,
+    videoAvailable: canStoreUploads(),
+    transcriptionAvailable: hasAIGateway,
     prefill: prefill && {
       ...prefill,
       brief: {
