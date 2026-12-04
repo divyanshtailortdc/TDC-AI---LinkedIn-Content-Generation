@@ -64,6 +64,7 @@ import {
 import {
   aspectRatioOf,
   UPLOAD_IMAGE_MIN_EDGE,
+  STORAGE_TOO_LARGE,
   UPLOAD_MAX_BYTES,
   uploadFormatOf,
   uploadTypeByExtension,
@@ -289,6 +290,14 @@ export async function uploadFromLink(
     buffer: Buffer.from(bytes),
     mediaType: type.mediaType,
     extension: type.extension
+  }).catch(err => {
+    // The storage's own size limit can be below the app's (see rules.ts).
+    const status = (err as { $metadata?: { httpStatusCode?: number } })
+      ?.$metadata?.httpStatusCode
+    if (status === 413 || (err as Error)?.name === 'EntityTooLarge') {
+      throw new MediaUploadError(STORAGE_TOO_LARGE)
+    }
+    throw err
   })
   return {
     uploadId: uploadIdOf(value),

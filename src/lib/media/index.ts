@@ -710,6 +710,32 @@ async function createDesignedPlan(
     }
   }
 
+  // The fonts and the logo do not depend on the brief, so they are prepared
+  // while it is written. Awaited where they were read before: a failure is
+  // handled there as it always was.
+  const canvasAssets =
+    req.mode === 'stock'
+      ? null
+      : (async () => {
+          const theme = req.brand.theme
+          const fontSet = await loadCanvasFonts(theme)
+          let logoSpec: CanvasLogo | null = null
+          if (theme.showLogo && req.brand.logo) {
+            const dimensions = await imageSize(req.brand.logo)
+            if (dimensions) {
+              const plate = await isLightLogo(req.brand.logo)
+              logoSpec = {
+                dataUrl: toDataUrl(req.brand.logo, 'image/png'),
+                width: dimensions.width,
+                height: dimensions.height,
+                plate
+              }
+            }
+          }
+          return { fontSet, logoSpec }
+        })()
+  canvasAssets?.catch(() => {})
+
   const derived = await deriveMediaBrief(
     {
       ...req.context,
@@ -772,23 +798,8 @@ async function createDesignedPlan(
   const seed = req.seed ?? randomSeed()
 
   try {
-    const fontSet = await loadCanvasFonts(theme)
+    const { fontSet, logoSpec } = await canvasAssets!
     const palette = canvasPalette(theme)
-
-    // Check brand logo
-    let logoSpec: CanvasLogo | null = null
-    if (theme.showLogo && req.brand.logo) {
-      const dimensions = await imageSize(req.brand.logo)
-      if (dimensions) {
-        const plate = await isLightLogo(req.brand.logo)
-        logoSpec = {
-          dataUrl: toDataUrl(req.brand.logo, 'image/png'),
-          width: dimensions.width,
-          height: dimensions.height,
-          plate
-        }
-      }
-    }
 
     const copySpec: CanvasCopy = {
       tagline: copy?.tagline || '',

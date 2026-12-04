@@ -57,7 +57,9 @@ import {
   type ProfileLinks
 } from '@/lib/profile-links'
 import { requireUser } from '@/lib/session'
-import { AccountIdSchema } from '@/lib/setup-payloads'
+import { hasGoalTitle } from '@/lib/goal-titles'
+import { toGoalColumns } from '@/lib/services/goals'
+import { AccountIdSchema, GoalPayloadSchema } from '@/lib/setup-payloads'
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
@@ -79,6 +81,29 @@ function profileFromFormData(formData: FormData) {
 }
 
 /** A JSON form field, or null when it is missing or not JSON. */
+/** At most as many as setup suggests; see profile-setup/starter-goals.ts. */
+const MAX_STARTER_GOALS = 3
+
+/**
+ * The goals the create page shows from the AI's analysis, each checked as
+ * the Goals page checks one. One that fails, or repeats a title, is left out
+ * rather than failing the identity.
+ */
+function starterGoalsFromFormData(formData: FormData) {
+  const raw = jsonField(formData, 'goals')
+  const kept: Array<ReturnType<typeof toGoalColumns>> = []
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (kept.length >= MAX_STARTER_GOALS) break
+    const goal = GoalPayloadSchema.safeParse(item)
+    if (!goal.success) continue
+    const columns = toGoalColumns(goal.data)
+    if (!columns.title || !columns.keyMessage) continue
+    if (hasGoalTitle(kept.map(g => g.title), columns.title)) continue
+    kept.push(columns)
+  }
+  return kept
+}
+
 function jsonField(formData: FormData, key: string): unknown {
   const raw = formData.get(key)
   if (typeof raw !== 'string' || !raw) return null
@@ -217,7 +242,10 @@ export async function createAccount(formData: FormData) {
       websiteUrl: data.websiteUrl || null
     },
     data,
-    channelsFromFormData(formData)
+    channelsFromFormData(formData),
+    // Written with it, so the identity starts with goals and no model call
+    // is spent suggesting them later.
+    starterGoalsFromFormData(formData)
   )
   // A connection made before the user had any identity belongs to none; this
   // one takes it on (at most one per platform: they were one per user).

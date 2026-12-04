@@ -185,7 +185,20 @@ async function runSkillOn<S extends z.ZodType>(opts: {
    * instructions are sent several times in a row, as drafting does per run.
    */
   cacheInstructions?: boolean
-  prompt: string
+  /**
+   * One block, or several sent in order as one message: the same words
+   * either way. Several blocks let calls that share the first ones (the
+   * groups of one ideation run) mark them as a cacheable prefix; see
+   * cachePrompt.
+   */
+  prompt: string | string[]
+  /**
+   * Marks every prompt block but the last as a cache breakpoint, so calls
+   * sharing those blocks read them (and the instructions before them) from
+   * the cache. Only worth it for calls sent close together; see
+   * staggerAfterFirst.
+   */
+  cachePrompt?: boolean
   /** Images the model should look at, sent after the prompt text. */
   images?: Array<{ data: Uint8Array; mediaType: string }>
   schema: S
@@ -216,6 +229,7 @@ async function runSkillOn<S extends z.ZodType>(opts: {
   const blocks = (
     Array.isArray(opts.instructions) ? opts.instructions : [opts.instructions]
   ).slice(0, 3)
+  const promptBlocks = Array.isArray(opts.prompt) ? opts.prompt : [opts.prompt]
 
   try {
     await assertWithinAiSpendLimit()
@@ -245,13 +259,20 @@ async function runSkillOn<S extends z.ZodType>(opts: {
         : blocks.length === 1
           ? blocks[0]!
           : blocks.map(content => ({ role: 'system' as const, content })),
-      prompt: opts.images?.length
+      prompt:
+        opts.images?.length || promptBlocks.length > 1
         ? [
             {
               role: 'user' as const,
               content: [
-                { type: 'text' as const, text: opts.prompt },
-                ...opts.images.map(image => ({
+                ...promptBlocks.map((text, i) => ({
+                  type: 'text' as const,
+                  text,
+                  ...(opts.cachePrompt && i < promptBlocks.length - 1
+                    ? { providerOptions: EPHEMERAL_CACHE }
+                    : {})
+                })),
+                ...(opts.images ?? []).map(image => ({
                   type: 'file' as const,
                   mediaType: image.mediaType,
                   data: image.data
@@ -259,7 +280,7 @@ async function runSkillOn<S extends z.ZodType>(opts: {
               ]
             }
           ]
-        : opts.prompt,
+        : promptBlocks[0]!,
       output: Output.object({ schema: opts.schema }),
       ...(opts.timeoutMs || opts.abortSignal
         ? {

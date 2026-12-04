@@ -38,7 +38,6 @@ import {
   profileLinksOf,
   type ProfileLinks
 } from '@/lib/profile-links'
-import { cleanIdentitySkills } from '@/lib/skill-library'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 
@@ -54,8 +53,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-
  *   and how each platform sounds; the headline and handle follow;
  * - retired, kept: active goals are paused (the new goal is the active one),
  *   open ideas rejected, sample posts switched off, extra offerings switched
- *   off, the identity's own skills switched off, auto-publish turned off on
- *   connected accounts;
+ *   off, auto-publish turned off on connected accounts;
  * - removed: the knowledge documents picked in the review (their embeddings
  *   go with them), profile insights, untouched newsletter suggestions, extra
  *   audiences, the schedule's goal picks, and the brand theme when picked;
@@ -125,8 +123,6 @@ export type SwitchSummary = {
   knowledgeRemoved: number
   ideasRejected: number
   samplePostsRetired: number
-  /** The identity's own skills switched off. */
-  skillsRetired: number
   insightsCleared: number
   /** Platforms whose insights were kept: their link stays the same. */
   insightsKept: PlatformId[]
@@ -210,8 +206,6 @@ export type SwitchPreview = {
   openIdeas: number
   activeGoals: string[]
   samplePosts: number
-  /** The identity's own skills that are on (src/lib/skill-library). */
-  activeSkills: number
   /** The voice or a platform holds a style learned from the old posts. */
   learnedStyle: boolean
   /** The analyzed profile on each platform; a switch keeps the ones whose link stays. */
@@ -287,10 +281,7 @@ export async function switchPreview(
       .from(voiceConfigsTable)
       .where(eq(voiceConfigsTable.accountId, accountId)),
     database
-      .select({
-        channelSettings: preferencesTable.channelSettings,
-        identitySkills: preferencesTable.identitySkills
-      })
+      .select({ channelSettings: preferencesTable.channelSettings })
       .from(preferencesTable)
       .where(eq(preferencesTable.accountId, accountId)),
     database
@@ -347,8 +338,6 @@ export async function switchPreview(
     openIdeas: Number(ideas?.n ?? 0),
     activeGoals: goals.map(g => g.title),
     samplePosts: Number(samples?.n ?? 0),
-    activeSkills: cleanIdentitySkills(prefs[0]?.identitySkills).filter(s => s.active)
-      .length,
     learnedStyle: Boolean(
       voice[0]?.rubric?.trim() ||
         voice[0]?.raw?.trim() ||
@@ -518,26 +507,13 @@ export async function switchIdentityData(
       if (note && 'rubric' in note) delete note.rubric
     }
     const [prefs] = await tx
-      .select({
-        id: preferencesTable.id,
-        identitySkills: preferencesTable.identitySkills
-      })
+      .select({ id: preferencesTable.id })
       .from(preferencesTable)
       .where(eq(preferencesTable.accountId, accountId))
-    const ownSkills = cleanIdentitySkills(prefs?.identitySkills)
     if (prefs) {
       await tx
         .update(preferencesTable)
-        .set({
-          channelSettings: channels,
-          guardrails: plan.guardrails,
-          // Skills written for the old company are switched off and kept,
-          // like its goals; shared skills are matched to the new company
-          // afresh, so the old company's off switches go.
-          identitySkills: ownSkills.map(skill => ({ ...skill, active: false })),
-          disabledSkills: [],
-          updatedAt: now
-        })
+        .set({ channelSettings: channels, guardrails: plan.guardrails, updatedAt: now })
         .where(eq(preferencesTable.id, prefs.id))
     } else {
       await tx
@@ -675,7 +651,6 @@ export async function switchIdentityData(
       knowledgeRemoved: knowledgeRemoved.length,
       ideasRejected: ideasRejected.length,
       samplePostsRetired: samplePostsRetired.length,
-      skillsRetired: ownSkills.filter(skill => skill.active).length,
       insightsCleared: clearedIds.length,
       insightsKept: keptInsights.map(row => row.platform).filter(isPlatformId),
       newslettersRemoved: newslettersRemoved.length,

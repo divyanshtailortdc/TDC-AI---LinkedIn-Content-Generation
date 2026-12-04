@@ -8,6 +8,7 @@ import {
   renderGuardrailsBlock,
   type GenerationContext
 } from '../../context-blocks'
+import { splitForCache, type Stagger } from '../../cache-breakpoints'
 import { runSkill, SkillError } from '../../run-skill'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../../usage'
 import type { GeneratedIdeaItem } from '../ideation/schema'
@@ -75,15 +76,25 @@ export async function reviewGoalFit(
     now?: string[]
     /** Titles of the account's earlier ideas and posts. */
     earlier?: string[]
-  } = {}
+  } = {},
+  /**
+   * For the reviews of a run written in parts at once: the prompt up to the
+   * ideas (the same for every part) is marked for the cache, and `stagger`
+   * holds this review until the first part's has had its head start. The
+   * model reads the same words either way.
+   */
+  shared: { stagger?: Stagger } | null = null
 ): Promise<{ reviews: Array<GoalReview | null>; usage: CallUsage }> {
   if (ideas.length === 0) return { reviews: [], usage: EMPTY_USAGE }
   const goalIds = ctx.selectedGoals.map(goal => goal.id)
+  const promptFor = (text: string) =>
+    shared ? splitForCache(text, '<ideas>') : text
   const review = (subset: GeneratedIdeaItem[]) =>
     runSkill({
       stage: 'goal_review',
       instructions: instructionsFor(platform, style),
-      prompt: buildPrompt({
+      cachePrompt: !!shared,
+      prompt: promptFor(buildPrompt({
         account: [ctx.account.name, ctx.account.headline]
           .filter(Boolean)
           .join(', '),
@@ -123,7 +134,7 @@ export async function reviewGoalFit(
             )
           )
         }))
-      }),
+      })),
       schema: GoalReviewSchema,
       timeoutMs: REVIEW_TIMEOUT_MS,
       maxRetries: 1,
@@ -133,7 +144,9 @@ export async function reviewGoalFit(
   let reviews: Array<GoalReview | null>
   let usage: CallUsage
   try {
-    const first = await review(ideas)
+    const first = await (shared?.stagger
+      ? shared.stagger(() => review(ideas))
+      : review(ideas))
     reviews = readGoalReviews(first.output, ideas.length)
     usage = first.usage
   } catch (err) {

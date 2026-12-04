@@ -4,7 +4,6 @@ import {
   CircleHelp,
   FileText,
   Gauge,
-  GraduationCap,
   Images,
   LayoutDashboard,
   Library,
@@ -61,8 +60,7 @@ export const DOC_ICONS = {
   gauge: Gauge,
   wrench: Wrench,
   help: CircleHelp,
-  sparkles: Sparkles,
-  skills: GraduationCap
+  sparkles: Sparkles
 } satisfies Record<string, LucideIcon>
 
 export type DocIconName = keyof typeof DOC_ICONS

@@ -183,9 +183,6 @@ ${section('THE ARGUMENT', input.thesis)}${section(
     'WHAT THE ACCOUNT ACTUALLY OFFERS — the only products or services the image may name',
     (input.offerings || []).map(o => `- ${o}`).join('\n')
   )}${section('WHO POSTS IT AND WHO SEES IT', input.accountContext)}${section(
-    "THIS ACCOUNT'S SKILLS FOR IMAGES — follow them wherever they bear on this image",
-    input.imageSkills
-  )}${section(
     'BRAND THEME',
     input.brand
   )}${section(

@@ -50,9 +50,6 @@ export type AIStage =
   | 'media_post'
   | 'blog_video'
   | 'selection'
-  | 'agent_chat'
-  | 'agent_fast'
-  | 'agent_compaction'
 
 /**
  * Effort is the first quality/cost lever. Ideation and drafting carry the
@@ -134,12 +131,6 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // post for each platform picked, while the user waits: careful looking
   // and writing in the author's voice, kept quick.
   media_post: { model: defaultModel, effort: 'medium' },
-  // Copilot orchestrator: multi-step tool loop, balanced reasoning & speed.
-  agent_chat: { model: defaultModel, effort: 'medium' },
-  // Copilot simple lookups/status turns: fast & low-cost Haiku 5.5.
-  agent_fast: { model: fastModel, effort: 'low' },
-  // Asynchronous conversation compaction.
-  agent_compaction: { model: fastModel, effort: 'low' },
   // Watches a video's frames and reads its transcript for a blog to be
   // written from, while the user waits: careful reading, little reasoning.
   blog_video: { model: defaultModel, effort: 'low' }

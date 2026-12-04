@@ -324,9 +324,20 @@ export async function confirmSnippetSources(
     .slice(0, options.max ?? MAX_PAGE_CONFIRMATIONS)
   const confirmed = new Set<BlogSource>()
   const pageTexts: Record<string, string> = {}
+  // Two sources on one page (a research finding and the idea's evidence)
+  // read it once.
+  const reads = new Map<string, Promise<string | null>>()
+  const read = (url: string) => {
+    let text = reads.get(url)
+    if (!text) {
+      text = fetchText(url).catch(() => null)
+      reads.set(url, text)
+    }
+    return text
+  }
   await Promise.all(
     toCheck.map(async source => {
-      const text = await fetchText(source.url!).catch(() => null)
+      const text = await read(source.url!)
       if (!text) return
       const page = normalizeForSearch(text)
       if (sourceQuotes(source).every(quote => page.includes(normalizeForSearch(quote)))) {

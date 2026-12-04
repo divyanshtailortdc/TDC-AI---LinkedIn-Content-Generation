@@ -919,6 +919,14 @@ export async function runBlogGeneration(
     }
     const remaining = () =>
       GENERATION_BUDGET_MS - (d.now() - claim.claimedAt.getTime())
+    // A newer claim (a restart or a regeneration) or a deleted blog: the
+    // save would discard everything this run writes, so it stops before
+    // paying for the next model calls, and its images stop too.
+    const stillClaimed = async (stage: Parameters<typeof setBlogStage>[2]) => {
+      if (await setBlogStage(d.db, claim, stage)) return true
+      imageAbort.abort()
+      return false
+    }
     const notes: string[] = []
     // The author's own pictures, described while the research runs.
     const ownJob = gatherOwnPictures(row, regenerating, brief, d, imageAbort.signal)
@@ -961,7 +969,7 @@ export async function runBlogGeneration(
       notes.push(...gathered.notes)
     } else if (options.linksChanged) {
       // Only the author's links changed: the rest of the pool is kept.
-      await setBlogStage(d.db, claim, 'research')
+      if (!(await stillClaimed('research'))) return 'lost'
       const refreshed = await d.refreshAuthorLinks(ctx, { brief, saved: sources })
       sources = refreshed.sources
       researched.sources = refreshed.sources
@@ -984,7 +992,7 @@ export async function runBlogGeneration(
     let plan: BlogPlan | null = null
     const planTime = Math.min(BLOG_PLANNING_TIMEOUT_MS, remaining() - PLAN_RESERVE_MS)
     if (planTime >= MIN_PLANNING_MS) {
-      await setBlogStage(d.db, claim, 'planning')
+      if (!(await stillClaimed('planning'))) return 'lost'
       try {
         const planned = await d.planBlog(
           {
@@ -1025,7 +1033,7 @@ export async function runBlogGeneration(
     }
 
     // The text, and the featured image beside it.
-    await setBlogStage(d.db, claim, 'writing')
+    if (!(await stillClaimed('writing'))) return 'lost'
     // An image the blog already has stays: one kept from a failed first
     // generation too. A regeneration makes a new one only when asked, and
     // never in place of the author's own.
@@ -1135,7 +1143,7 @@ export async function runBlogGeneration(
     }
 
     // The checks, and one round of fixes.
-    await setBlogStage(d.db, claim, 'checking')
+    if (!(await stillClaimed('checking'))) return 'lost'
     const clean = cleanBlogDraft(written.draft, {
       sources,
       ownLinks,
@@ -1243,6 +1251,7 @@ export async function runBlogGeneration(
         )
         usage = addUsage(usage, fixed.usage)
         const byId = new Map(fixes.map(fix => [fix.id, fix]))
+        const before = JSON.stringify({ doc, faq })
         const applied = applySentenceFixes(
           { doc, faq },
           fixed.replacements.flatMap(({ id, replacement }) => {
@@ -1259,8 +1268,11 @@ export async function runBlogGeneration(
           )
         )
         // What changed is checked again; what did not keeps its verdict.
+        // When no fix could be applied the text is the same, so the first
+        // check still holds and is not paid for twice.
         const previous = judged
-        const again = await judge(previous?.verdicts)
+        const changed = JSON.stringify({ doc, faq }) !== before
+        const again = changed ? await judge(previous?.verdicts) : null
         if (again) {
           for (const [key, verdict] of previous?.verdicts ?? []) {
             if (!again.verdicts.has(key) && docSentences(doc).some(s => s.text === verdict.sentence)) {

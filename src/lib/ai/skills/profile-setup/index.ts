@@ -18,11 +18,13 @@ import {
   type ResearchFindings,
   type SetupSource
 } from './prompt'
+import { buildStarterGoals } from './starter-goals'
 import {
   IdentitySetupModelSchema,
   type AnalysisGuidance,
   type IdentitySetupSuggestions,
-  type SetupChannelNote
+  type SetupChannelNote,
+  type StarterGoal
 } from './schema'
 
 /** The user is waiting on this; past it, retrying beats waiting. */
@@ -46,6 +48,11 @@ export async function suggestSetup(input: {
   research?: ResearchFindings
   /** Cancels the model call. */
   signal?: AbortSignal
+  /**
+   * A new identity: the same call also writes the goals it is created with
+   * (see starter-goals.ts), so none needs a call of its own.
+   */
+  starterGoals?: boolean
 }): Promise<{
   /** The identity type the suggestions were written for. */
   accountType: 'personal' | 'company'
@@ -54,6 +61,8 @@ export async function suggestSetup(input: {
   /** Audience, tone and emoji for each of those platforms but LinkedIn. */
   channelNotes: Partial<Record<PlatformId, SetupChannelNote>>
   suggestions: IdentitySetupSuggestions
+  /** Only when `starterGoals` was asked for; the main goal first. */
+  starterGoals?: StarterGoal[]
   warnings: string[]
   usage: CallUsage
   modelUsed: string
@@ -69,7 +78,8 @@ export async function suggestSetup(input: {
         input.description,
         input.sources,
         input.guidance,
-        input.research
+        input.research,
+        { starterGoals: input.starterGoals }
       ),
       schema: IdentitySetupModelSchema,
       timeoutMs: MODEL_TIMEOUT_MS,
@@ -123,11 +133,32 @@ export async function suggestSetup(input: {
     ? sanitized.warnings.filter(w => !w.startsWith('Goals → CTA link'))
     : sanitized.warnings
   const platforms = input.guidance?.platforms ?? []
+  const styles = readStyles(raw, platforms)
+  const suggestions = scopeGoalPlatforms(guided.suggestions, platforms)
   return {
     accountType: sanitized.accountType,
-    styles: readStyles(raw, platforms),
+    styles,
     channelNotes: readChannelNotes(raw, platforms),
-    suggestions: scopeGoalPlatforms(guided.suggestions, platforms),
+    suggestions,
+    ...(input.starterGoals
+      ? {
+          starterGoals: buildStarterGoals(raw, suggestions, {
+            providedUrls: input.providedUrls,
+            // The same text the guard grounds the main goal's figures in.
+            figureCorpus: [
+              input.description,
+              ...Object.values(input.guidance ?? {}).filter(
+                (value): value is string => typeof value === 'string'
+              ),
+              ...input.sources.flatMap(s =>
+                s.status.status === 'fetched' && s.content ? [s.content] : []
+              )
+            ].join('\n'),
+            platforms,
+            styles
+          })
+        }
+      : {}),
     // Advanced choices that could not be used are reported, not dropped quietly.
     warnings: [...warnings, ...guided.warnings],
     usage,

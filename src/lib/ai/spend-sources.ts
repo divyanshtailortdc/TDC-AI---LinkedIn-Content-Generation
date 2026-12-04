@@ -17,8 +17,9 @@
  *   analysis, profile insights, knowledge documents, goal suggestions;
  * - help: searching the help pages by meaning (a question asked in the docs
  *   search, see src/docs/semantic-search.ts);
- * - agent: the identity-aware AI Agent chat assistant, its tool loop and
- *   thread compaction;
+ * - agent: the in-app AI Copilot chat, removed on 2026-12-04. Kept for the
+ *   ledger rows it wrote before then (ai_usage_source_check allows it, and
+ *   the usage cards still label that spend);
  * - unscoped: a call made outside any of those. Something to fix: every
  *   caller should say what it spends for (see withAiSpend).
  */

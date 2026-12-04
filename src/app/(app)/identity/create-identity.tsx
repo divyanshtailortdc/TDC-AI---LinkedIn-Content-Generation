@@ -8,7 +8,8 @@ import {
 import {
   NEW_IDENTITY_KEY,
   resetDraft,
-  saveDraft
+  saveDraft,
+  updateDraftSuggestions
 } from '@/components/ai-setup/draft-store'
 import {
   IdentityFields,
@@ -23,7 +24,12 @@ import { PlatformMark } from '@/components/platform-mark'
 import { PlatformCards, type PlatformCardNote } from '@/components/platform-cards'
 import { showToast } from '@/components/toast-notification'
 import { FIELD_CLASS, TextArea } from '@/components/ui/field'
-import type { IdentitySetupAnalysis } from '@/lib/ai/skills/profile-setup/schema'
+import {
+  EMPTY_SUGGESTIONS,
+  type IdentitySetupAnalysis,
+  type StarterGoal
+} from '@/lib/ai/skills/profile-setup/schema'
+import { OBJECTIVE_LABELS } from '@/lib/goal-objectives'
 import { cn } from '@/lib/cn'
 import {
   DEFAULT_STYLES,
@@ -74,9 +80,10 @@ import { createAccount } from './actions'
  *    per platform (its style, who follows them there, how they sound there
  *    and their emoji), all editable, then save.
  *
- * Nothing is saved until the last step. The AI's other suggestions (voice,
- * goals, knowledge) wait in the setup draft and are offered once the identity
- * exists.
+ * Nothing is saved until the last step. The goals the AI wrote in the same
+ * analysis are shown on the review step and saved with the identity. Its
+ * other suggestions (voice, knowledge) wait in the setup draft and are
+ * offered once the identity exists.
  */
 
 type Step = 'where' | 'about' | 'review'
@@ -134,6 +141,8 @@ export function CreateIdentity({
   const [aiFilled, setAiFilled] = useState<Set<string>>(new Set())
   const [aiStyles, setAiStyles] = useState<Set<PlatformId>>(new Set())
   const [usedAi, setUsedAi] = useState(false)
+  // The goals the identity is created with, from the AI's analysis.
+  const [goals, setGoals] = useState<StarterGoal[]>([])
 
   // What the person entered is kept in this browser until the identity is
   // created, so leaving half way resumes here (src/lib/onboarding/create-progress).
@@ -159,6 +168,7 @@ export function CreateIdentity({
     setStyles(saved.styles)
     setNotes(saved.notes)
     setUsedAi(saved.usedAi)
+    setGoals(saved.goals)
     setStep(saved.step)
     setResumed(true)
   }, [progressKey])
@@ -169,12 +179,12 @@ export function CreateIdentity({
     try {
       window.localStorage.setItem(
         progressKey,
-        serializeCreateProgress({ step, platforms, about, values, links, accountType, styles, notes, usedAi })
+        serializeCreateProgress({ step, platforms, about, values, links, accountType, styles, notes, usedAi, goals })
       )
     } catch {
       // Storage full or blocked: the wizard still works, it just won't resume.
     }
-  }, [progressKey, step, platforms, about, values, links, accountType, styles, notes, usedAi])
+  }, [progressKey, step, platforms, about, values, links, accountType, styles, notes, usedAi, goals])
   const forgetProgress = () => {
     try {
       window.localStorage.removeItem(progressKey)
@@ -194,6 +204,7 @@ export function CreateIdentity({
     setAiFilled(new Set())
     setAiStyles(new Set())
     setUsedAi(false)
+    setGoals([])
     setStep('where')
     setResumed(false)
   }
@@ -246,6 +257,7 @@ export function CreateIdentity({
     // The AI's notes replace an earlier analysis's for the same platform.
     setNotes(prev => ({ ...prev, ...(analysis.channelNotes ?? {}) }))
     setAiStyles(new Set(platforms.filter(p => picked[p])))
+    setGoals(analysis.starterGoals ?? [])
     setUsedAi(true)
     setStep('review')
   }
@@ -395,9 +407,24 @@ export function CreateIdentity({
             }
             aiStyles={aiStyles}
             usedAi={usedAi}
+            goals={goals}
+            onRemoveGoal={index =>
+              setGoals(prev => prev.filter((_, i) => i !== index))
+            }
             onChangePlatforms={() => setStep('where')}
             onRedo={() => setStep('about')}
-            onCreated={forgetProgress}
+            onCreated={() => {
+              forgetProgress()
+              // Its goals were decided here (saved, or removed on purpose),
+              // so the review that opens next does not offer the AI's goal
+              // again.
+              if (usedAi) {
+                updateDraftSuggestions(NEW_IDENTITY_KEY, s => ({
+                  ...s,
+                  goals: EMPTY_SUGGESTIONS.goals
+                }))
+              }
+            }}
           />
         )}
       </div>
@@ -765,6 +792,8 @@ function ReviewStep({
   onEdited,
   aiStyles,
   usedAi,
+  goals,
+  onRemoveGoal,
   onChangePlatforms,
   onRedo,
   onCreated
@@ -785,6 +814,9 @@ function ReviewStep({
   onEdited: (field: string) => void
   aiStyles: ReadonlySet<PlatformId>
   usedAi: boolean
+  /** Saved with the identity, all active; edited later under Goals. */
+  goals: StarterGoal[]
+  onRemoveGoal: (index: number) => void
   onChangePlatforms: () => void
   onRedo: () => void
   /** The identity was created: what was kept for resuming can go. */
@@ -862,6 +894,7 @@ function ReviewStep({
       <input type="hidden" name="styles" value={JSON.stringify(styles)} />
       <input type="hidden" name="notes" value={JSON.stringify(notes)} />
       <input type="hidden" name="profileLinks" value={JSON.stringify(pickedLinks)} />
+      <input type="hidden" name="goals" value={JSON.stringify(goals)} />
 
       {usedAi && (
         <div className="border-accent/30 bg-accent/5 flex items-start gap-3 rounded-xl border px-4 py-3">
@@ -927,6 +960,46 @@ function ReviewStep({
           if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined }))
         }}
       />
+
+      {goals.length > 0 && (
+        <SectionCard
+          title="Your goals"
+          description="Saved with the identity, so your first ideas can start right away. Edit them or add more under Goals."
+        >
+          <ul className="space-y-2">
+            {goals.map((goal, index) => (
+              <li
+                key={`${goal.title}-${index}`}
+                className="border-border flex items-start gap-3 rounded-lg border px-3 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-foreground text-sm font-medium">{goal.title}</p>
+                  <p className="text-muted text-xs">
+                    {OBJECTIVE_LABELS[goal.objectiveType]}
+                  </p>
+                  <p className="text-foreground mt-1 text-xs leading-relaxed">
+                    {goal.keyMessage}
+                  </p>
+                  {goal.desiredAction && (
+                    <p className="text-muted mt-1 text-xs">
+                      Call to action: {goal.desiredAction}
+                      {goal.targetUrl ? ` (${goal.targetUrl})` : ''}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRemoveGoal(index)}
+                  className="text-muted hover:text-foreground shrink-0 text-xs font-medium"
+                  aria-label={`Remove the goal ${goal.title}`}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+      )}
 
       <div className="flex justify-end">
         <button type="submit" disabled={saving} className={primaryButton}>

@@ -42,7 +42,7 @@ const CreateGoalOptionsSchema = z
   .object({ active: z.boolean().optional() })
   .optional()
 
-function toGoalColumns(payload: GoalPayload) {
+export function toGoalColumns(payload: GoalPayload) {
   return {
     title: payload.title.trim(),
     objective: payload.objectiveType,

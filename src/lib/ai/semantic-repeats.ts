@@ -86,12 +86,43 @@ export function closestEarlier(
  * Without an embedding model, or when the call fails, nothing is dropped:
  * the check is a backstop and never costs a run its ideas.
  */
+/** Meaning vectors by text, embedded ahead of the check (embedAhead). */
+export type VectorsAhead = Promise<Map<string, number[]>>
+
+/**
+ * Embeds texts now, for a check made later (dropSemanticRepeats' `ahead`):
+ * ideation embeds its ideas and the earlier ones while goal review runs,
+ * rather than after it. Never rejects; what is missing is embedded then.
+ */
+export function embedAhead(
+  texts: string[],
+  abortSignal?: AbortSignal
+): VectorsAhead {
+  return (async () => {
+    const unique = [...new Set(texts)]
+    const { getEmbeddingModel } = await import('~/lib/ai')
+    const handle = getEmbeddingModel()
+    if (!handle || unique.length === 0) return new Map<string, number[]>()
+    const { embedValues } = await import('./embed')
+    const timeout = AbortSignal.timeout(EMBED_TIMEOUT_MS)
+    const vectors = await embedValues(handle, unique, {
+      abortSignal: abortSignal ? AbortSignal.any([timeout, abortSignal]) : timeout
+    })
+    return new Map(unique.map((text, i) => [text, vectors[i]!]))
+  })().catch(() => new Map<string, number[]>())
+}
+
 export async function dropSemanticRepeats<
   T extends { title: string; thesis?: string | null; goalId?: string | null }
 >(
   ideas: T[],
   earlier: Array<{ title: string; thesis?: string | null }>,
-  options: { priority?: (idea: T) => number; abortSignal?: AbortSignal } = {}
+  options: {
+    priority?: (idea: T) => number
+    abortSignal?: AbortSignal
+    /** Vectors embedded earlier (embedAhead); only the others are embedded. */
+    ahead?: VectorsAhead
+  } = {}
 ): Promise<{
   kept: T[]
   dropped: Array<{ title: string; reason: string; goalId?: string }>
@@ -111,18 +142,24 @@ export async function dropSemanticRepeats<
   try {
     const timeout = AbortSignal.timeout(EMBED_TIMEOUT_MS)
     const { embedValues } = await import('./embed')
-    const embeddings = await embedValues(
-      handle,
-      [
-        ...order.map(i => ideaMeaningText(ideas[i]!)),
-        ...earlier.map(ideaMeaningText)
-      ],
-      {
-        abortSignal: options.abortSignal
-          ? AbortSignal.any([timeout, options.abortSignal])
-          : timeout
-      }
-    )
+    const texts = [
+      ...order.map(i => ideaMeaningText(ideas[i]!)),
+      ...earlier.map(ideaMeaningText)
+    ]
+    // The same text has the same vector, so what was embedded ahead is used
+    // and only the rest is sent.
+    const known = options.ahead ? await options.ahead : new Map<string, number[]>()
+    const missing = [...new Set(texts.filter(text => !known.has(text)))]
+    const fresh = missing.length
+      ? await embedValues(handle, missing, {
+          abortSignal: options.abortSignal
+            ? AbortSignal.any([timeout, options.abortSignal])
+            : timeout
+        })
+      : []
+    const byText = new Map(known)
+    missing.forEach((text, i) => byText.set(text, fresh[i]!))
+    const embeddings = texts.map(text => byText.get(text)!)
     const repeats = findRepeats(
       embeddings.slice(0, order.length),
       embeddings.slice(order.length)

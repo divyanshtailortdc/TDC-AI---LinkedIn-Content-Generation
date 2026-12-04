@@ -53,8 +53,14 @@ export function draftingErrorOf(ideaId: string): string | null {
   return draftingErrors().get(ideaId) ?? null
 }
 
-/** Ideas drafted at once: each holds model calls and image rendering on one vCPU. */
-const CONCURRENCY = 2
+/**
+ * Ideas drafted at once. An idea spends nearly all of its minute or two
+ * waiting on the model and the image provider, so more at once finishes a
+ * batch sooner: five approved ideas are two rounds, not three. What limits
+ * it is the drawing (satori and resvg, synchronous) on the one vCPU the web
+ * pages share, which the event loop delay log shows.
+ */
+const CONCURRENCY = 3
 
 const queue = (): DraftingQueue => {
   const q = (globalThis.__draftingQueue ??= {

@@ -21,6 +21,10 @@ export const env = createEnv({
     // How runs research the web: 'fixed' runs preset queries over snippets;
     // 'agent' lets the research agent choose searches and read pages.
     RESEARCH_MODE: z.enum(['fixed', 'agent']).default('fixed'),
+    // How many calls a run's candidate ideas are written in at once (each
+    // part at least three ideas; src/lib/ai/skills/ideation/groups.ts). 1
+    // writes them in one call, as before; 3 cuts that wait to about a third.
+    IDEATION_PARTS: z.coerce.number().int().min(1).max(4).default(1),
     AI_GATEWAY_API_KEY: z.string().optional(),
     // What one user may spend on AI over any 30 days, in US dollars, across
     // every identity they own and everything that calls a model (runs,
@@ -136,11 +140,6 @@ export const env = createEnv({
       .optional(),
     /** Comma-separated auth user ids that are always admins (Admin plugin `adminUserIds`). */
     ADMIN_USER_IDS: z.string().optional(),
-    /** Optional 32+ char HMAC secret for AI agent tool approval tokens; defaults to BETTER_AUTH_SECRET. */
-    AGENT_APPROVAL_SECRET: z
-      .string()
-      .min(32, 'AGENT_APPROVAL_SECRET must be at least 32 characters')
-      .optional(),
     // Post images, in any S3-compatible store (src/lib/media/image-store.ts).
     /** The bucket; unset keeps images in the database. */
     STORAGE_BUCKET: z.string().optional(),
@@ -163,6 +162,7 @@ export const env = createEnv({
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     SERPER_API_KEY: process.env.SERPER_API_KEY,
     RESEARCH_MODE: process.env.RESEARCH_MODE,
+    IDEATION_PARTS: process.env.IDEATION_PARTS,
     AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
     AI_SPEND_LIMIT_USD: process.env.AI_SPEND_LIMIT_USD,
     AI_DAILY_SPEND_LIMIT_USD: process.env.AI_DAILY_SPEND_LIMIT_USD,
@@ -198,7 +198,6 @@ export const env = createEnv({
     MAIL_IMAP_TLS_CA_FILE: process.env.MAIL_IMAP_TLS_CA_FILE,
     MAIL_WEBHOOK_SECRET: process.env.MAIL_WEBHOOK_SECRET,
     ADMIN_USER_IDS: process.env.ADMIN_USER_IDS,
-    AGENT_APPROVAL_SECRET: process.env.AGENT_APPROVAL_SECRET,
     STORAGE_BUCKET: process.env.STORAGE_BUCKET,
     STORAGE_ENDPOINT: process.env.STORAGE_ENDPOINT,
     STORAGE_REGION: process.env.STORAGE_REGION,

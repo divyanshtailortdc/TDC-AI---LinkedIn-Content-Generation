@@ -20,7 +20,6 @@ import {
 import { ICON_NAMES } from '@/lib/media/canvas/icon-names'
 import { renderInsightsForSlides } from '@/lib/profile-insights/render'
 import { imagePromptFieldGuide } from '@/lib/media/style-prompt'
-import { renderSkillsBlock } from '@/lib/skill-library'
 import {
   describeCta,
   platformOf,
@@ -90,12 +89,6 @@ export function buildSlidesInstructions(
   const body = likeTheirPosts
     ? 'at most one short line under it, at most 15 words'
     : 'a body of one or two short sentences, at most 30 words'
-  // Slides that carry pictures are written with their image prompts, so
-  // the identity's image skills apply to them too.
-  const skills = renderSkillsBlock(ctx.skills, {
-    contentTypes: pictures ? ['carousel', 'image'] : ['carousel'],
-    platforms: [platform]
-  })
   return `You design the slides of carousel posts for one specific author: what each slide says and how it looks. The caption posted beside the carousel is written separately and given to you; the slides never repeat it. You write in the author's voice, and you never invent facts.
 
 AUTHOR
@@ -106,7 +99,7 @@ ${renderAudienceBlock(ctx)}
 
 VOICE
 ${renderVoiceBlock(ctx)}
-${profile ? `\n${profile}\n` : ''}${guardrails ? `\nGUARDRAILS\n${guardrails}\n` : ''}${skills ? `\n${skills}\n` : ''}
+${profile ? `\n${profile}\n` : ''}${guardrails ? `\nGUARDRAILS\n${guardrails}\n` : ''}
 TRUTH RULES
 ${casual ? CASUAL_TRUTH_RULES : TRUTH_RULES}
 
