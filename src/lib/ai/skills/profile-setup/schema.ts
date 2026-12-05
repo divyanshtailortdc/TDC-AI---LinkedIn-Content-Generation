@@ -18,6 +18,7 @@ import { idSchema } from '@/lib/ids'
 import { normalizeUrlForCompare } from '@/lib/urls'
 import { z } from 'zod'
 import { VoiceAnalysisSchema, WRITING_STYLES } from '../voice-analysis/schema'
+import type { GoalPayload } from '@/app/(app)/identity/goals/actions'
 
 /**
  * AI Account Setup: one natural-language description in, suggestions for the
@@ -150,17 +151,17 @@ export const GoalSuggestionsSchema = z.object({
   missing
 })
 
-/** A goal saved with a new identity; matches GoalPayload. */
-export type StarterGoal = {
-  title: string
-  objectiveType: (typeof GOAL_OBJECTIVES)[number]
-  keyMessage: string
-  desiredAction?: string
-  targetUrl?: string
-  linkStrategy: (typeof LINK_PLACEMENTS)[number]
-  /** Empty for every platform they post on. */
-  platforms?: string[]
-}
+/**
+ * A goal saved with a new identity: the same payload the Goals step saves.
+ * Its `platforms` are empty for every platform the identity posts on.
+ */
+export type StarterGoal = GoalPayload
+
+/**
+ * The most goals a new identity is created with from the AI's analysis: as
+ * many as "Suggest goals" offers at once.
+ */
+export const MAX_STARTER_GOALS = 3
 
 /** What to write about comes from goals now; content pillars are gone. */
 export const PreferencesSuggestionsSchema = z.object({

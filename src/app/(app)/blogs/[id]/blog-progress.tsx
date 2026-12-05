@@ -1,11 +1,13 @@
 'use client'
 
-import { Button } from '@/components/button'
+import { Button, buttonClassName } from '@/components/button'
 import { markDataChanged } from '@/components/refresh-on-back'
 import {
   BLOG_CANCELLED_ERROR,
   BLOG_GENERATION_STAGES,
+  BLOG_LENGTH_SPECS,
   BLOG_STAGE_LABELS,
+  BLOG_STYLE_LABELS,
   isBlogCancelled,
   type BlogBrief,
   type BlogGenerationStage,
@@ -13,9 +15,23 @@ import {
 } from '@/lib/blogs/types'
 import { cn } from '@/lib/cn'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
-import { AlertTriangle, Check, Circle, Loader2, RotateCcw, Square } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Circle,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Square
+} from 'lucide-react'
+import Link from 'next/link'
 import { useEffect, useState, useTransition } from 'react'
-import { cancelBlogGeneration, fetchBlogStatus, retryBlogGeneration } from '../actions'
+import {
+  cancelBlogGeneration,
+  fetchBlogStatus,
+  retryBlogGeneration
+} from '../actions'
 
 /** How often the page asks where a generation stands. */
 const POLL_MS = 3000
@@ -40,6 +56,7 @@ export function BlogProgress({
   onReady,
   onDismiss,
   onCancelled,
+  onRetried,
   compact = false,
   sourcesReused = false
 }: {
@@ -55,6 +72,8 @@ export function BlogProgress({
   onDismiss?: () => void
   /** Called once the user stops a running generation. */
   onCancelled?: () => void
+  /** Called once the user starts a stopped/failed generation again. */
+  onRetried?: () => void
   /** Inside the editor's column rather than alone on the page. */
   compact?: boolean
   /** A regeneration writing from the sources it found before: no research. */
@@ -62,12 +81,16 @@ export function BlogProgress({
 }) {
   const [progress, setProgress] = useState<Progress>(initial)
   const [since, setSince] = useState(startedAt)
+  const [stoppedStage, setStoppedStage] = useState<BlogGenerationStage | null>(
+    null
+  )
   const [retryError, setRetryError] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [retrying, startRetry] = useTransition()
   const [cancelling, startCancel] = useTransition()
   const running = progress.status === 'generating' && !progress.stale
-  const cancelled = progress.status === 'failed' && isBlogCancelled(progress.error)
+  const cancelled =
+    progress.status === 'failed' && isBlogCancelled(progress.error)
 
   useEffect(() => {
     if (!running) return
@@ -103,6 +126,7 @@ export function BlogProgress({
     startRetry(async () => {
       setRetryError(null)
       setCancelError(null)
+      setStoppedStage(null)
       const result = await retryBlogGeneration(blogId)
       if (!result.success) {
         setRetryError(result.error)
@@ -116,6 +140,7 @@ export function BlogProgress({
         error: null,
         stale: false
       })
+      onRetried?.()
     })
 
   const cancel = () =>
@@ -131,6 +156,7 @@ export function BlogProgress({
         return
       }
       markDataChanged()
+      setStoppedStage(progress.stage)
       setProgress({
         status: 'failed',
         stage: null,
@@ -141,13 +167,15 @@ export function BlogProgress({
     })
 
   // Without web research, the research stage reads the author's links.
-  const readsLinksOnly = !brief.research && (brief.referenceLinks?.length ?? 0) > 0
+  const readsLinksOnly =
+    !brief.research && (brief.referenceLinks?.length ?? 0) > 0
   const label = (stage: BlogGenerationStage) =>
     stage === 'research' && readsLinksOnly
       ? 'Reading your reference links'
       : BLOG_STAGE_LABELS[stage]
   const skipped = (stage: BlogGenerationStage) =>
-    (stage === 'research' && (sourcesReused || (!brief.research && !readsLinksOnly))) ||
+    (stage === 'research' &&
+      (sourcesReused || (!brief.research && !readsLinksOnly))) ||
     (stage === 'knowledge' && (sourcesReused || !brief.knowledge))
   const current = progress.stage
     ? BLOG_GENERATION_STAGES.indexOf(progress.stage)
@@ -232,29 +260,82 @@ export function BlogProgress({
           </>
         ) : (
           <>
-            <div className="flex items-start gap-3">
-              <AlertTriangle
-                aria-hidden
-                className="mt-0.5 h-5 w-5 shrink-0 text-amber-600"
-              />
-              <div>
-                <h2 className="text-foreground text-base font-semibold">
+            <div className="flex items-start gap-3.5">
+              <span
+                className={cn(
+                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
+                  cancelled || progress.stale
+                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                    : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                )}
+              >
+                {cancelled ? (
+                  <Square aria-hidden className="h-4 w-4" />
+                ) : (
+                  <AlertTriangle aria-hidden className="h-5 w-5" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-foreground text-base font-semibold">
+                    {progress.stale
+                      ? 'Generation interrupted'
+                      : cancelled
+                        ? 'Generation stopped'
+                        : 'Could not write this blog'}
+                  </h2>
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold',
+                      cancelled || progress.stale
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                    )}
+                  >
+                    {cancelled || progress.stale ? 'Stopped' : 'Failed'}
+                  </span>
+                </div>
+                <p className="text-muted mt-1 text-sm leading-relaxed">
                   {progress.stale
-                    ? 'This generation stopped before it finished.'
+                    ? 'The server stopped before it finished. Nothing was lost; you can start it again.'
                     : cancelled
-                      ? 'Generation stopped'
-                      : 'This blog could not be written.'}
-                </h2>
-                <p className="text-muted mt-1 text-sm">
-                  {progress.stale
-                    ? 'The server stopped while writing it. Nothing was lost; start it again.'
-                    : cancelled
-                      ? 'You stopped writing before it finished. Any research already completed is kept if you try again.'
+                      ? 'You stopped the run before it finished. Any research completed so far is kept if you try again.'
                       : progress.error ||
                         'Something went wrong while writing it.'}
                 </p>
               </div>
             </div>
+
+            {!compact && (
+              <div className="border-border bg-background/60 text-muted mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3.5 py-2.5 text-xs">
+                <span className="text-foreground font-medium">
+                  {BLOG_STYLE_LABELS[brief.style]}
+                </span>
+                <span aria-hidden>·</span>
+                <span>
+                  {BLOG_LENGTH_SPECS[brief.length].label} (~
+                  {BLOG_LENGTH_SPECS[brief.length].words.toLocaleString(
+                    'en-US'
+                  )}{' '}
+                  words)
+                </span>
+                {brief.primaryKeyword && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="truncate">
+                      Keyword: {brief.primaryKeyword}
+                    </span>
+                  </>
+                )}
+                {stoppedStage && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span>Stopped at: {label(stoppedStage)}</span>
+                  </>
+                )}
+              </div>
+            )}
+
             {retryError && (
               <p
                 role="alert"
@@ -263,20 +344,46 @@ export function BlogProgress({
                 {retryError}
               </p>
             )}
-            <div className="mt-5 flex justify-end gap-2">
-              {onDismiss && (
-                <Button
-                  variant="secondary"
-                  onClick={onDismiss}
-                  disabled={retrying}
+
+            <div className="border-border mt-5 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+              {!onDismiss ? (
+                <Link
+                  href="/blogs/new"
+                  className="text-muted hover:text-foreground inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
                 >
-                  Back to the current version
-                </Button>
+                  <Plus aria-hidden className="h-3.5 w-3.5" />
+                  New blog
+                </Link>
+              ) : (
+                <div />
               )}
-              <Button onClick={retry} loading={retrying}>
-                <RotateCcw aria-hidden className="h-4 w-4" />
-                Try again
-              </Button>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {onDismiss ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onDismiss}
+                    disabled={retrying}
+                  >
+                    Back to the current version
+                  </Button>
+                ) : (
+                  <Link
+                    href="/blogs"
+                    className={buttonClassName({
+                      variant: 'secondary',
+                      size: 'sm'
+                    })}
+                  >
+                    <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
+                    Back to blogs
+                  </Link>
+                )}
+                <Button size="sm" onClick={retry} loading={retrying}>
+                  <RotateCcw aria-hidden className="h-3.5 w-3.5" />
+                  Try again
+                </Button>
+              </div>
             </div>
           </>
         )}

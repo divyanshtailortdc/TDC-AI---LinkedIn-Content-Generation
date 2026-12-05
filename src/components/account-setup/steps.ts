@@ -4,13 +4,14 @@ import {
   Mic,
   Play,
   SlidersHorizontal,
+  Target,
   User,
   type LucideIcon
 } from 'lucide-react'
 
 /**
- * The account setup steps, in order: who is writing and how. Goals and the
- * schedule have pages of their own in the sidebar.
+ * The account setup steps, in order: who is writing, how, and what for. The
+ * schedule has a page of its own in the sidebar.
  */
 export type SetupStep = {
   key: string
@@ -21,6 +22,8 @@ export type SetupStep = {
   title: string
   description: string
   optional?: boolean
+  /** Its `data-tour` anchor for the getting-started tour. */
+  tour?: string
 }
 
 export const SETUP_STEPS: SetupStep[] = [
@@ -47,6 +50,16 @@ export const SETUP_STEPS: SetupStep[] = [
     icon: BookOpen,
     title: 'Knowledge',
     description: 'Sources your posts can take facts from.'
+  },
+  {
+    key: 'goals',
+    label: 'Goals',
+    path: '/goals',
+    icon: Target,
+    title: 'Goals',
+    description:
+      'What your posts should achieve. Pick goals for each run; ideas are written only for the goals you pick.',
+    tour: 'nav-goals'
   },
   {
     key: 'preferences',

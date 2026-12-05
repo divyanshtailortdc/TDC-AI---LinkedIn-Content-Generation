@@ -5,7 +5,11 @@ import type { PlatformId } from '@/lib/platforms'
 import { buildGoalPayload } from '@/lib/settings-merge'
 import { normalizeUrlForCompare } from '@/lib/urls'
 import { figureChecker } from './research'
-import type { IdentitySetupSuggestions, StarterGoal } from './schema'
+import {
+  MAX_STARTER_GOALS,
+  type IdentitySetupSuggestions,
+  type StarterGoal
+} from './schema'
 
 /**
  * The goals a new identity is created with, from the same setup call that
@@ -14,9 +18,6 @@ import type { IdentitySetupSuggestions, StarterGoal } from './schema'
  * is. Nothing here calls a model; the Goals page's "Suggest goals" stays for
  * later.
  */
-
-/** As many as "Suggest goals" offers at once. */
-export const MAX_STARTER_GOALS = 3
 
 const text = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''

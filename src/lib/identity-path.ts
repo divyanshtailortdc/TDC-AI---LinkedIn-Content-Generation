@@ -10,3 +10,6 @@ export const NEW_IDENTITY_PATH = `${IDENTITY_PATH}/new`
 
 /** Every identity the user owns, to switch, edit or delete. */
 export const IDENTITIES_PATH = '/identities'
+
+/** The identity's goals: the setup step after Knowledge. */
+export const GOALS_PATH = `${IDENTITY_PATH}/goals`
