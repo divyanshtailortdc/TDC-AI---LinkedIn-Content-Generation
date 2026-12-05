@@ -103,6 +103,8 @@ export type ResearchAgentOptions = {
   instructions?: string
   prompt?: string
   timeoutMs?: number
+  /** Stops the agent early, e.g. when the user cancels generation. */
+  abortSignal?: AbortSignal
   /** 0 sets no date filter on the searches. */
   freshnessDays?: number
   /** A deeper or shallower search than a run's (RUN_RESEARCH_LIMITS). */
@@ -241,6 +243,7 @@ export async function runResearchAgent(
     result = await agent.generate({
       prompt: options.prompt ?? buildPrompt(ctx, freshnessDays),
       timeout: options.timeoutMs ?? AGENT_TIMEOUT_MS,
+      ...(options.abortSignal && { abortSignal: options.abortSignal }),
       onStepEnd: step => {
         const usage = readCallUsage(step, handle.modelId)
         billedSoFar = addUsage(billedSoFar, usage)

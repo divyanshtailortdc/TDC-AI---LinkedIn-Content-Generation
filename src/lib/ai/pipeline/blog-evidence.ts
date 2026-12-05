@@ -190,6 +190,7 @@ export async function gatherBlogSources(
     onStage: (stage: 'research' | 'knowledge') => Promise<unknown>
     /** Absent: a blog post's research depth. */
     kind?: BlogKind
+    abortSignal?: AbortSignal
   }
 ): Promise<{ sources: BlogSource[]; usage: CallUsage; notes: string[] }> {
   const { brief } = input
@@ -254,6 +255,7 @@ export async function gatherBlogSources(
             referenceLinks
           }),
           timeoutMs: BLOG_RESEARCH_TIMEOUT_MS,
+          abortSignal: input.abortSignal,
           freshnessDays: blogFreshnessDays(brief.style),
           limits: researchLimits
         })
@@ -276,6 +278,7 @@ export async function gatherBlogSources(
       } catch (err) {
         if (err instanceof ResearchAgentError)
           usage = addUsage(usage, err.usage)
+        if (input.abortSignal?.aborted) throw err
         console.warn('Blog research failed; writing without web sources:', err)
         notes.push(RESEARCH_FAILED_NOTE)
       }

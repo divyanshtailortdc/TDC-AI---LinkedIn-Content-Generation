@@ -4,6 +4,7 @@ import {
 } from '@/lib/blogs/destinations'
 import {
   BLOG_STAGE_LABELS,
+  isBlogCancelled,
   type BlogGenerationStage,
   type BlogGenerationStatus,
   type BlogStatus
@@ -19,6 +20,7 @@ export function BlogStatusChip({
   status,
   generationStatus,
   generationStage,
+  generationError = null,
   stale,
   hasText,
   publishedTo = null
@@ -26,6 +28,7 @@ export function BlogStatusChip({
   status: BlogStatus
   generationStatus: BlogGenerationStatus
   generationStage: BlogGenerationStage | null
+  generationError?: string | null
   stale: boolean
   /** A failed regeneration leaves the text there: it is still a draft. */
   hasText: boolean
@@ -55,6 +58,18 @@ export function BlogStatusChip({
     )
   }
   if (generationStatus === 'failed' && !hasText) {
+    if (isBlogCancelled(generationError)) {
+      return (
+        <span
+          className={cn(
+            base,
+            'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+          )}
+        >
+          Stopped
+        </span>
+      )
+    }
     return (
       <span
         className={cn(base, 'bg-rose-500/15 text-rose-700 dark:text-rose-400')}

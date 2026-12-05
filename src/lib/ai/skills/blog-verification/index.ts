@@ -21,7 +21,7 @@ export const CITATION_CHECK_TIMEOUT_MS = 30_000
  */
 export async function judgeCitations(
   input: { claims: JudgeClaim[]; articleText: string; verdictsOnly?: boolean },
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; abortSignal?: AbortSignal } = {}
 ): Promise<{
   verdicts: Array<{ id: string; verdict: CitationVerdict; reason: string }>
   issues: Array<{ sentence: string; issue: VerificationIssueKind; note: string }>
@@ -34,6 +34,7 @@ export async function judgeCitations(
     prompt: buildJudgePrompt(input),
     schema: CitationJudgementSchema,
     timeoutMs: options.timeoutMs ?? CITATION_CHECK_TIMEOUT_MS,
+    abortSignal: options.abortSignal,
     maxRetries: 1
   })
   return { ...cleanJudgement(output, input), usage, modelId }

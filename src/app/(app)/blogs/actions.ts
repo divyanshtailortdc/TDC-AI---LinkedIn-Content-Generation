@@ -5,6 +5,7 @@ import { db } from '@/db'
 import { audiencesTable, goalsTable, ideasTable, type Blog } from '@/db/schema'
 import { isAICapable } from '@/lib/ai'
 import {
+  cancelBlogGeneration as cancelClaimedBlog,
   claimBlogGeneration,
   createClaimedBlog,
   type BlogClaim
@@ -61,6 +62,7 @@ import { and, eq } from 'drizzle-orm'
 import { after } from 'next/server'
 import { loadBrandTheme, loadGenerationContext } from '~/lib/ai/context'
 import {
+  abortActiveBlogGeneration,
   blogChecksFor,
   checkExtrasOf,
   blogContentOf,
@@ -275,6 +277,38 @@ export async function retryBlogGeneration(
     return { success: true }
   } catch (err) {
     return fail(err, 'The blog could not be started again.')
+  }
+}
+
+/** Stops an active generation and aborts any in-flight model or image calls. */
+export async function cancelBlogGeneration(
+  blogId: string
+): Promise<{ success: true } | Failure> {
+  await requireUser()
+  try {
+    const accountId = await requireIdentityId()
+    const blog = await findIdentityBlog(db, accountId, blogId)
+    if (!blog) return { success: false, error: NOT_FOUND }
+    if (blog.generationStatus !== 'generating') {
+      return {
+        success: false,
+        error: 'This generation is no longer running.'
+      }
+    }
+    const { cancelled, claimedAt } = await cancelClaimedBlog(db, {
+      accountId,
+      blogId: blog.id
+    })
+    if (!cancelled) {
+      return {
+        success: false,
+        error: 'This generation is no longer running.'
+      }
+    }
+    abortActiveBlogGeneration(blog.id, claimedAt)
+    return { success: true }
+  } catch (err) {
+    return fail(err, 'Could not stop the generation.')
   }
 }
 

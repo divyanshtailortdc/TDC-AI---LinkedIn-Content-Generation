@@ -17,6 +17,7 @@ import {
   BLOG_KIND_LABELS,
   BLOG_LIMITS,
   BLOG_STYLE_LABELS,
+  isBlogCancelled,
   type BlogContent,
   type FaqItem,
   type InternalLink
@@ -630,6 +631,7 @@ export function BlogEditor({
               status={saved.status}
               generationStatus={saved.generationStatus}
               generationStage={saved.generationStage}
+              generationError={saved.generationError}
               stale={saved.stale}
               hasText
               publishedTo={saved.publishedTo}
@@ -782,10 +784,11 @@ export function BlogEditor({
                     </>
                   }
                 >
-                  The last regeneration failed
-                  {saved.generationError
-                    ? `: ${saved.generationError}`
-                    : '.'}{' '}
+                  {isBlogCancelled(saved.generationError)
+                    ? 'The last regeneration was cancelled.'
+                    : `The last regeneration failed${
+                        saved.generationError ? `: ${saved.generationError}` : '.'
+                      }`}{' '}
                   The text below is the version before it.
                 </Notice>
               )}
@@ -822,6 +825,7 @@ export function BlogEditor({
                   startedAt={saved.generationStartedAt}
                   onReady={() => router.refresh()}
                   onDismiss={() => router.refresh()}
+                  onCancelled={() => router.refresh()}
                 />
               )}
 
