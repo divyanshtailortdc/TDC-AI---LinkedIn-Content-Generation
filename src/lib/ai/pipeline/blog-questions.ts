@@ -45,10 +45,10 @@ const DEFAULT_DEPS: QuestionDeps = {
 export async function gatherSearchQuestions(
   ctx: GenerationContext,
   brief: BlogBrief,
-  deps: Partial<QuestionDeps> = {}
+  deps: Partial<QuestionDeps> & { abortSignal?: AbortSignal } = {}
 ): Promise<GatheredQuestions> {
   const d = { ...DEFAULT_DEPS, ...deps }
-  if (!brief.research || !d.searchConfigured) {
+  if (!brief.research || !d.searchConfigured || deps.abortSignal?.aborted) {
     return { questions: [], phrases: [], usage: EMPTY_USAGE }
   }
   const region = inferRegion(ctx)
@@ -58,12 +58,15 @@ export async function gatherSearchQuestions(
     phrases = [brief.primaryKeyword.trim()]
   } else {
     try {
-      const made = await d.makeSearchPhrases({
-        topic: brief.topic,
-        audience: brief.audience.note,
-        secondaryKeywords: brief.secondaryKeywords,
-        region: region?.name ?? null
-      })
+      const made = await d.makeSearchPhrases(
+        {
+          topic: brief.topic,
+          audience: brief.audience.note,
+          secondaryKeywords: brief.secondaryKeywords,
+          region: region?.name ?? null
+        },
+        { abortSignal: deps.abortSignal }
+      )
       usage = made.usage
       phrases = made.phrases
     } catch (error) {
@@ -87,7 +90,8 @@ export async function gatherSearchQuestions(
       d
         .searchQuestions(query, {
           country: region?.code,
-          timeoutMs: QUESTION_SEARCH_TIMEOUT_MS
+          timeoutMs: QUESTION_SEARCH_TIMEOUT_MS,
+          abortSignal: deps.abortSignal
         })
         .catch(() => ({ questions: [], related: [] }))
     )

@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/page-header'
 import { FIELD_CLASS } from '@/components/ui/field'
 import { FilterChips } from '@/components/ui/filter-chips'
 import { TruncatedText } from '@/components/ui/tooltip'
-import { BLOG_KIND_LABELS } from '@/lib/blogs/types'
+import { BLOG_KIND_LABELS, isBlogCancelled } from '@/lib/blogs/types'
 import { cn } from '@/lib/cn'
 import { formatAbsoluteDate, formatRelativeDate } from '@/lib/format-date'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
@@ -172,7 +172,10 @@ function BlogRow({ blog }: { blog: BlogListItem }) {
   const mounted = useHasMounted()
   const writing = blog.generationStatus === 'generating' && !blog.stale
   const heading = blog.title || blog.topic
-  const failed = blog.generationStatus === 'failed' && blog.generationError
+  const failed =
+    blog.generationStatus === 'failed' &&
+    blog.generationError &&
+    !isBlogCancelled(blog.generationError)
   const KindIcon = blog.kind === 'article' ? Newspaper : FileText
   return (
     <li>
@@ -197,6 +200,7 @@ function BlogRow({ blog }: { blog: BlogListItem }) {
               status={blog.status}
               generationStatus={blog.generationStatus}
               generationStage={blog.generationStage}
+              generationError={blog.generationError}
               stale={blog.stale}
               hasText={blog.wordCount > 0}
               publishedTo={blog.publishedTo}

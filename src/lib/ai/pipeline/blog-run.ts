@@ -1,6 +1,5 @@
 import 'server-only'
 
-import { randomUUID } from 'node:crypto'
 import { db } from '@/db'
 import { blogsTable, ideasTable, type Blog, type Idea } from '@/db/schema'
 import {
@@ -8,15 +7,16 @@ import {
   checkCitations,
   citedClaims,
   docSentences,
+  figureText as figureTextOf,
   sentenceRanges,
+  statesFigure,
   unlinkSentences,
   wholeSentence,
-  type CitationProblem,
-  figureText as figureTextOf,
-  statesFigure
+  type CitationProblem
 } from '@/lib/blogs/citations'
 import {
   failBlogGeneration,
+  recordCancelledBlogWork,
   saveGeneratedBlog,
   setBlogStage,
   type BlogClaim,
@@ -25,10 +25,10 @@ import {
 } from '@/lib/blogs/claim'
 import {
   blogWordCount,
+  docImages,
   docLinks,
   docOutline,
   docSections,
-  docImages,
   docText,
   replaceSection,
   type BlogDoc,
@@ -40,7 +40,12 @@ import {
   type FeaturedImageRequest,
   type SupportingImageRequest
 } from '@/lib/blogs/featured-image'
-import { carryPictures, keepSectionPicture, placePictures } from '@/lib/blogs/pictures'
+import { FEATURED_IMAGE_DEPS } from '@/lib/blogs/featured-image-deps'
+import {
+  carryPictures,
+  keepSectionPicture,
+  placePictures
+} from '@/lib/blogs/pictures'
 import {
   closingQuestion,
   findEchoedSentences,
@@ -55,10 +60,8 @@ import {
   keywordStuffing,
   runQualityChecks
 } from '@/lib/blogs/quality'
-import { FEATURED_IMAGE_DEPS } from '@/lib/blogs/featured-image-deps'
 import { blogToText } from '@/lib/blogs/render'
 import { runSeoChecks } from '@/lib/blogs/seo'
-import { DEFAULT_BRAND_THEME } from '@/lib/brand/theme'
 import {
   applySectionRewrite,
   findIdentityBlog,
@@ -85,9 +88,13 @@ import {
   type VerificationIssueKind
 } from '@/lib/blogs/types'
 import { videoAuthorText } from '@/lib/blogs/video'
+import { DEFAULT_BRAND_THEME } from '@/lib/brand/theme'
 import { blockingFindings, runBlogLinter } from '@/lib/lint/blog-linter'
 import type { LintFinding } from '@/lib/lint/run-linter'
-import { findExperienceClaims, longestSharedRun } from '@/lib/lint/writing-checks'
+import {
+  findExperienceClaims,
+  longestSharedRun
+} from '@/lib/lint/writing-checks'
 import {
   DEFAULT_WRITING_THRESHOLDS,
   writingSettingsForVoice
@@ -95,6 +102,7 @@ import {
 import { ownHosts } from '@/lib/research/source-credibility'
 import { normalizeUrlForCompare } from '@/lib/urls'
 import { and, eq } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
 import {
   collectBannedWords,
   loadGenerationContext,
@@ -122,14 +130,18 @@ import {
   judgeCitations,
   type JudgeClaim
 } from '../skills/blog-verification'
-import { extractNumbers, mentionsFigure } from '../skills/ideation/guard'
+import { extractNumbers } from '../skills/ideation/guard'
 import { AiSpendLimitError } from '../spend'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../usage'
 import { gatherBlogSources, refreshAuthorLinks } from './blog-evidence'
-import { describeUploadedPicture } from './blog-pictures'
 import { gatherLinkCandidates } from './blog-links'
+import { describeUploadedPicture } from './blog-pictures'
 import { gatherSearchQuestions, type GatheredQuestions } from './blog-questions'
-import { figureSourcesText, readSourcesOnly, thirdPartyTexts } from './blog-sources'
+import {
+  figureSourcesText,
+  readSourcesOnly,
+  thirdPartyTexts
+} from './blog-sources'
 import { accountTextOf } from './grounding-corpus'
 
 /**
@@ -186,7 +198,7 @@ export type BlogRunDeps = {
   refreshAuthorLinks: typeof refreshAuthorLinks
   gatherLinks: (
     ctx: GenerationContext,
-    input: { blogId: string }
+    input: { blogId: string; abortSignal?: AbortSignal }
   ) => Promise<{ candidates: LinkCandidate[]; related: unknown[] }>
   planBlog: typeof planBlog
   writeBlog: typeof writeBlog
@@ -197,12 +209,18 @@ export type BlogRunDeps = {
     request: FeaturedImageRequest
   ) => Promise<{ image: FeaturedImage; usage: CallUsage }>
   /** The questions people search about the topic, beside research. */
-  gatherQuestions: (ctx: GenerationContext, brief: BlogBrief) => Promise<GatheredQuestions>
+  gatherQuestions: (
+    ctx: GenerationContext,
+    brief: BlogBrief,
+    options?: { abortSignal?: AbortSignal }
+  ) => Promise<GatheredQuestions>
   makeSupportingImage: (
     request: SupportingImageRequest
   ) => Promise<{ image: BlogImage | null; error?: string; usage: CallUsage }>
   /** Words for a picture the author uploaded; null text when it could not be read. */
   describePicture: typeof describeUploadedPicture
+  /** How often to poll the DB for remote cancellation (0 disables). */
+  pollClaimMs: number
   now: () => number
   /** Waits; tests resolve it at once. */
   sleep: (ms: number) => Promise<void>
@@ -243,12 +261,50 @@ const DEFAULT_DEPS: BlogRunDeps = {
   fixBlogSentences,
   judgeCitations,
   makeFeaturedImage: request => makeImage(request, FEATURED_IMAGE_DEPS),
-  gatherQuestions: (ctx, brief) => gatherSearchQuestions(ctx, brief),
+  gatherQuestions: (ctx, brief, options) =>
+    gatherSearchQuestions(ctx, brief, options),
   makeSupportingImage: request =>
-    makeSectionImage(request, { ...FEATURED_IMAGE_DEPS, newId: () => randomUUID() }),
+    makeSectionImage(request, {
+      ...FEATURED_IMAGE_DEPS,
+      newId: () => randomUUID()
+    }),
   describePicture: describeUploadedPicture,
+  pollClaimMs: 4_000,
   now: () => Date.now(),
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * In-process abort controllers for running blog generations, keyed by
+ * `${blogId}:${claimedAtMs}`. Allows same-process cancellation to stop
+ * in-flight LLM, research, and image calls immediately.
+ */
+const activeGenerations = new Map<string, AbortController>()
+
+const activeKey = (blogId: string, claimedAt: Date) =>
+  `${blogId}:${claimedAt.getTime()}`
+
+/** Aborts an in-process blog generation immediately when cancelled. */
+export function abortActiveBlogGeneration(
+  blogId: string,
+  claimedAt?: Date | null
+): boolean {
+  if (claimedAt) {
+    const controller = activeGenerations.get(activeKey(blogId, claimedAt))
+    if (controller) {
+      controller.abort()
+      return true
+    }
+  }
+  let aborted = false
+  const prefix = `${blogId}:`
+  for (const [key, controller] of activeGenerations) {
+    if (key.startsWith(prefix)) {
+      controller.abort()
+      aborted = true
+    }
+  }
+  return aborted
 }
 
 /** The author's own words: their details and what they wrote in the brief. */
@@ -307,7 +363,9 @@ export function blogChecksFor(
       faqWanted: brief.faq,
       researchUsed: blog.sources.some(source => source.origin === 'web'),
       searchIntent: blog.searchIntent,
-      featuredImage: blog.featuredImage ? { alt: blog.featuredImage.alt } : null,
+      featuredImage: blog.featuredImage
+        ? { alt: blog.featuredImage.alt }
+        : null,
       ...(website && { internalLinkHosts: ownHosts([website]) })
     }),
     ...runQualityChecks({
@@ -335,7 +393,9 @@ function authorPostsOf(ctx: GenerationContext): string {
 }
 
 /** The extras the checks read, from a saved blog. */
-export const checkExtrasOf = (blog: Pick<Blog, 'searchQuestions' | 'plan'>): CheckExtras => ({
+export const checkExtrasOf = (
+  blog: Pick<Blog, 'searchQuestions' | 'plan'>
+): CheckExtras => ({
   questions: blog.searchQuestions ?? [],
   definition: blog.plan?.definition ?? ''
 })
@@ -431,8 +491,20 @@ function claimsToJudge(doc: BlogDoc, sources: BlogSource[]): JudgeClaim[] {
 }
 
 type Judged = {
-  verdicts: Map<string, { sourceId: string; sentence: string; verdict: BlogVerification['citations'][number]['verdict']; reason: string }>
-  issues: Array<{ sentence: string; issue: VerificationIssueKind; note: string }>
+  verdicts: Map<
+    string,
+    {
+      sourceId: string
+      sentence: string
+      verdict: BlogVerification['citations'][number]['verdict']
+      reason: string
+    }
+  >
+  issues: Array<{
+    sentence: string
+    issue: VerificationIssueKind
+    note: string
+  }>
 }
 
 /** Sentences that state a figure in no source and not in the author's details. */
@@ -469,7 +541,9 @@ function copiedSentences(
       .filter(sentence => !sentence.inQuote)
       .map(sentence => sentence.text),
     ...content.faq.flatMap(item =>
-      sentenceRanges(item.answer).map(([from, to]) => item.answer.slice(from, to).trim())
+      sentenceRanges(item.answer).map(([from, to]) =>
+        item.answer.slice(from, to).trim()
+      )
     )
   ]
   return sentences.flatMap(sentence => {
@@ -486,7 +560,7 @@ const ISSUE_PROBLEMS: Record<string, string> = {
   sample_data_as_real:
     'It presents sample data from a product demo or screenshot as real. Remove the detail.',
   opinion_as_fact:
-    "It states a contested judgment as established fact. Give the reason that supports it, or narrow the wording to what is defensible (\"often\", \"for most distributors\"); do not just add \"in our view\".",
+    'It states a contested judgment as established fact. Give the reason that supports it, or narrow the wording to what is defensible ("often", "for most distributors"); do not just add "in our view".',
   generic_passage:
     'It could sit in any article on this topic and tells this reader nothing. Replace it with the specific point, example or figure it gestures at, or drop it.',
   repeats_earlier_point:
@@ -535,7 +609,8 @@ export function fixesFor(input: {
   quality?: QualityFindings
 }): SentenceFix[] {
   const quality = input.quality ?? NO_QUALITY
-  const quoted = (figures: string[] = []) => figures.map(f => `"${f}"`).join(', ')
+  const quoted = (figures: string[] = []) =>
+    figures.map(f => `"${f}"`).join(', ')
   const candidates: Array<Omit<SentenceFix, 'id'>> = []
   for (const verdict of input.judged?.verdicts.values() ?? []) {
     if (verdict.verdict === 'unsupported') {
@@ -574,8 +649,14 @@ export function fixesFor(input: {
     })
   }
   for (const issue of input.judged?.issues ?? []) {
-    if (issue.issue === 'sample_data_as_real' || issue.issue === 'hypothetical_as_fact') {
-      candidates.push({ sentence: issue.sentence, problem: ISSUE_PROBLEMS[issue.issue]! })
+    if (
+      issue.issue === 'sample_data_as_real' ||
+      issue.issue === 'hypothetical_as_fact'
+    ) {
+      candidates.push({
+        sentence: issue.sentence,
+        problem: ISSUE_PROBLEMS[issue.issue]!
+      })
     }
   }
   for (const verdict of input.judged?.verdicts.values() ?? []) {
@@ -601,8 +682,14 @@ export function fixesFor(input: {
     }
   }
   for (const issue of input.judged?.issues ?? []) {
-    if (issue.issue === 'fact_without_source' || issue.issue === 'opinion_as_fact') {
-      candidates.push({ sentence: issue.sentence, problem: ISSUE_PROBLEMS[issue.issue]! })
+    if (
+      issue.issue === 'fact_without_source' ||
+      issue.issue === 'opinion_as_fact'
+    ) {
+      candidates.push({
+        sentence: issue.sentence,
+        problem: ISSUE_PROBLEMS[issue.issue]!
+      })
     }
   }
   for (const found of quality.experience ?? []) {
@@ -642,7 +729,10 @@ export function fixesFor(input: {
       issue.issue === 'repeats_earlier_point' ||
       issue.issue === 'research_narration'
     ) {
-      candidates.push({ sentence: issue.sentence, problem: ISSUE_PROBLEMS[issue.issue]! })
+      candidates.push({
+        sentence: issue.sentence,
+        problem: ISSUE_PROBLEMS[issue.issue]!
+      })
     }
   }
   for (const found of quality.echoed ?? []) {
@@ -679,7 +769,8 @@ export function fixesFor(input: {
   for (const sentence of quality.stuffed) {
     candidates.push({
       sentence,
-      problem: 'The keyword is repeated in sentence after sentence. Keep the meaning, but use a secondary keyword, a plain synonym or a pronoun instead of the exact phrase here.'
+      problem:
+        'The keyword is repeated in sentence after sentence. Keep the meaning, but use a secondary keyword, a plain synonym or a pronoun instead of the exact phrase here.'
     })
   }
   const seen = new Set<string>()
@@ -719,7 +810,10 @@ export function qualityForFixes(input: {
     generic: findGenericWording(sentences, input.authorPosts),
     experience: sentences.flatMap(sentence => {
       const phrases = findExperienceClaims(sentence).filter(
-        phrase => !`${input.authorText}\n${input.authorPosts}`.toLowerCase().includes(phrase.toLowerCase())
+        phrase =>
+          !`${input.authorText}\n${input.authorPosts}`
+            .toLowerCase()
+            .includes(phrase.toLowerCase())
       )
       return phrases.length > 0 ? [{ sentence, phrases }] : []
     }),
@@ -731,7 +825,9 @@ export function qualityForFixes(input: {
     narration: findResearchNarration([
       ...sentences,
       ...input.faq.flatMap(item =>
-        sentenceRanges(item.answer).map(([from, to]) => item.answer.slice(from, to).trim())
+        sentenceRanges(item.answer).map(([from, to]) =>
+          item.answer.slice(from, to).trim()
+        )
       )
     ]),
     qualifiers: findStackedQualifiers(sentences),
@@ -752,11 +848,15 @@ function issuesOf(
   const issues: BlogVerification['issues'] = []
   for (const problem of problems) {
     const issue: VerificationIssueKind =
-      problem.rule === 'chart_value_not_in_source' ? 'figure_not_in_source' : problem.rule
+      problem.rule === 'chart_value_not_in_source'
+        ? 'figure_not_in_source'
+        : problem.rule
     issues.push({
       sentence: problem.sentence,
       issue,
-      note: problem.figures?.length ? `Figures: ${problem.figures.join(', ')}` : ''
+      note: problem.figures?.length
+        ? `Figures: ${problem.figures.join(', ')}`
+        : ''
     })
   }
   for (const issue of judged?.issues ?? []) {
@@ -766,7 +866,12 @@ function issuesOf(
 }
 
 /** One of the author's own pictures for the text, as the plan reads it. */
-type OwnPicture = { id: string; description: string; alt: string; caption: string }
+type OwnPicture = {
+  id: string
+  description: string
+  alt: string
+  caption: string
+}
 
 /**
  * The author's own pictures for this generation. A first generation reads
@@ -783,39 +888,71 @@ async function gatherOwnPictures(
   abortSignal: AbortSignal
 ): Promise<{
   pictures: OwnPicture[]
-  featured: { description: string; text: { alt: string; caption: string } | null } | null
+  featured: {
+    description: string
+    text: { alt: string; caption: string } | null
+  } | null
   usage: CallUsage
 }> {
   let usage: CallUsage = EMPTY_USAGE
   const title = row.title || brief.topic
   const uploaded = (row.images ?? []).filter(image => image.origin === 'upload')
-  const featured = row.featuredImage?.status === 'ready' && row.featuredImage.origin === 'upload'
-    ? row.featuredImage
-    : null
+  const featured =
+    row.featuredImage?.status === 'ready' &&
+    row.featuredImage.origin === 'upload'
+      ? row.featuredImage
+      : null
 
   if (regenerating) {
-    const shown = new Map(docImages(row.content).map(node => [node.attrs.imageId, node]))
+    const shown = new Map(
+      docImages(row.content).map(node => [node.attrs.imageId, node])
+    )
     return {
       pictures: uploaded.flatMap(image => {
         const node = shown.get(image.id)
         if (!node) return []
         const { alt, caption } = node.attrs
-        return [{ id: image.id, description: [alt, caption].filter(Boolean).join(' ') || image.concept, alt, caption }]
+        return [
+          {
+            id: image.id,
+            description:
+              [alt, caption].filter(Boolean).join(' ') || image.concept,
+            alt,
+            caption
+          }
+        ]
       }),
       featured: featured
-        ? { description: [featured.alt, featured.caption].filter(Boolean).join(' '), text: null }
+        ? {
+            description: [featured.alt, featured.caption]
+              .filter(Boolean)
+              .join(' '),
+            text: null
+          }
         : null,
       usage
     }
   }
 
-  const describe = async (src: string, role: 'featured' | 'section', note: string) => {
-    const result = await d.describePicture({ picture: src, title, role, note, abortSignal })
+  const describe = async (
+    src: string,
+    role: 'featured' | 'section',
+    note: string
+  ) => {
+    const result = await d.describePicture({
+      picture: src,
+      title,
+      role,
+      note,
+      abortSignal
+    })
     usage = addUsage(usage, result.usage)
     return result.text
   }
   const [featuredText, ...texts] = await Promise.all([
-    featured ? describe(featured.src, 'featured', featured.alt) : Promise.resolve(null),
+    featured
+      ? describe(featured.src, 'featured', featured.alt)
+      : Promise.resolve(null),
     ...uploaded.map(image => describe(image.src, 'section', image.concept))
   ])
   return {
@@ -823,7 +960,10 @@ async function gatherOwnPictures(
       const text = texts[i]
       return {
         id: image.id,
-        description: [text?.description, image.concept && `The author says: ${image.concept}`]
+        description: [
+          text?.description,
+          image.concept && `The author says: ${image.concept}`
+        ]
           .filter(Boolean)
           .join(' '),
         alt: text?.alt || image.concept,
@@ -832,10 +972,15 @@ async function gatherOwnPictures(
     }),
     featured: featured
       ? {
-          description: [featuredText?.description, featured.alt && `The author says: ${featured.alt}`]
+          description: [
+            featuredText?.description,
+            featured.alt && `The author says: ${featured.alt}`
+          ]
             .filter(Boolean)
             .join(' '),
-          text: featuredText ? { alt: featuredText.alt, caption: featuredText.caption } : null
+          text: featuredText
+            ? { alt: featuredText.alt, caption: featuredText.caption }
+            : null
         }
       : null,
     usage
@@ -861,7 +1006,10 @@ function ownPlacements(
       }))
   return placements.map(p => ({
     sectionIndex: p.sectionIndex,
-    node: { type: 'image', attrs: { imageId: p.pictureId, alt: p.alt, caption: p.caption } }
+    node: {
+      type: 'image',
+      attrs: { imageId: p.pictureId, alt: p.alt, caption: p.caption }
+    }
   }))
 }
 
@@ -884,14 +1032,24 @@ export async function runBlogGeneration(
   const d: BlogRunDeps = { ...DEFAULT_DEPS, ...deps }
   const instruction = options.instruction ?? null
   let usage: CallUsage = EMPTY_USAGE
+  const runAbort = new AbortController()
   const imageAbort = new AbortController()
+  runAbort.signal.addEventListener('abort', () => imageAbort.abort(), {
+    once: true
+  })
+  const runKey = activeKey(claim.blogId, claim.claimedAt)
+  activeGenerations.set(runKey, runAbort)
+  let watchTimer: ReturnType<typeof setInterval> | null = null
   // The image once it is made, so a failure later still keeps it.
   let madeImage: FeaturedImage | null = null
   // Section pictures made so far: kept with the blog even if writing fails.
   const madePictures: Array<{ planned: PlannedImage; image: BlogImage }> = []
   // Research done this time: kept with an unwritten blog if a later step
   // fails, so its retry need not research again.
-  const researched: { sources?: BlogSource[]; searchQuestions?: SearchQuestion[] } = {}
+  const researched: {
+    sources?: BlogSource[]
+    searchQuestions?: SearchQuestion[]
+  } = {}
   try {
     const [row] = await d.db
       .select()
@@ -903,6 +1061,37 @@ export async function runBlogGeneration(
       row.generationStartedAt?.getTime() !== claim.claimedAt.getTime()
     ) {
       return 'lost'
+    }
+    if (d.pollClaimMs > 0) {
+      watchTimer = setInterval(() => {
+        if (runAbort.signal.aborted) return
+        try {
+          void Promise.resolve(
+            d.db
+              .select({
+                generationStatus: blogsTable.generationStatus,
+                generationStartedAt: blogsTable.generationStartedAt
+              })
+              .from(blogsTable)
+              .where(eq(blogsTable.id, claim.blogId))
+              .limit(1)
+          )
+            .then(([current]) => {
+              if (
+                !current ||
+                current.generationStatus !== 'generating' ||
+                current.generationStartedAt?.getTime() !==
+                  claim.claimedAt.getTime()
+              ) {
+                runAbort.abort()
+              }
+            })
+            .catch(() => {})
+        } catch {
+          // Ignore sync errors from partial test doubles.
+        }
+      }, d.pollClaimMs)
+      watchTimer.unref?.()
     }
     // A blog with text is being regenerated: its text is kept as a version.
     const regenerating = row.wordCount > 0 || row.title.trim() !== ''
@@ -919,29 +1108,40 @@ export async function runBlogGeneration(
     }
     const remaining = () =>
       GENERATION_BUDGET_MS - (d.now() - claim.claimedAt.getTime())
-    // A newer claim (a restart or a regeneration) or a deleted blog: the
-    // save would discard everything this run writes, so it stops before
+    // A newer claim (a restart or a regeneration), a cancellation, or a deleted blog:
+    // the save would discard everything this run writes, so it stops before
     // paying for the next model calls, and its images stop too.
     const stillClaimed = async (stage: Parameters<typeof setBlogStage>[2]) => {
+      if (runAbort.signal.aborted) return false
       if (await setBlogStage(d.db, claim, stage)) return true
-      imageAbort.abort()
+      runAbort.abort()
       return false
     }
     const notes: string[] = []
     // The author's own pictures, described while the research runs.
-    const ownJob = gatherOwnPictures(row, regenerating, brief, d, imageAbort.signal)
+    const ownJob = gatherOwnPictures(
+      row,
+      regenerating,
+      brief,
+      d,
+      imageAbort.signal
+    )
     // Awaited before planning; a failure meanwhile must not go unhandled.
     ownJob.catch(() => {})
     const { ctx, idea } = await d.loadContext(row)
+    if (runAbort.signal.aborted) throw new Error('Generation cancelled')
     const ownLinks = ownLinksOf(ctx)
 
     // Sources, and beside them the pages of the site it could link to and
     // the questions people search (asked again only with new research).
     // Saved sources seen only in a search snippet (kept by versions before
     // snippets stopped counting) are not relied on again.
-    let sources = readSourcesOnly(row.sources).kept.map(source => ({ ...source, cited: false }))
+    let sources = readSourcesOnly(row.sources).kept.map(source => ({
+      ...source,
+      cited: false
+    }))
     const links = d
-      .gatherLinks(ctx, { blogId: row.id })
+      .gatherLinks(ctx, { blogId: row.id, abortSignal: runAbort.signal })
       .catch(() => ({ candidates: [] as LinkCandidate[], related: [] }))
     // Research is done when there is none yet or new research is asked for.
     // A first generation has none, unless an earlier attempt that failed
@@ -949,7 +1149,7 @@ export async function runBlogGeneration(
     const researching = sources.length === 0 || Boolean(options.researchAgain)
     const questionsJob: Promise<GatheredQuestions> = researching
       ? d
-          .gatherQuestions(ctx, brief)
+          .gatherQuestions(ctx, brief, { abortSignal: runAbort.signal })
           .catch(() => ({ questions: [], phrases: [], usage: EMPTY_USAGE }))
       : Promise.resolve({
           questions: row.searchQuestions ?? [],
@@ -961,6 +1161,7 @@ export async function runBlogGeneration(
         brief,
         idea,
         kind: row.kind,
+        abortSignal: runAbort.signal,
         onStage: stage => setBlogStage(d.db, claim, stage)
       })
       usage = addUsage(usage, gathered.usage)
@@ -969,8 +1170,14 @@ export async function runBlogGeneration(
       notes.push(...gathered.notes)
     } else if (options.linksChanged) {
       // Only the author's links changed: the rest of the pool is kept.
-      if (!(await stillClaimed('research'))) return 'lost'
-      const refreshed = await d.refreshAuthorLinks(ctx, { brief, saved: sources })
+      if (!(await stillClaimed('research'))) {
+        if (runAbort.signal.aborted) throw new Error('Generation cancelled')
+        return 'lost'
+      }
+      const refreshed = await d.refreshAuthorLinks(ctx, {
+        brief,
+        saved: sources
+      })
       sources = refreshed.sources
       researched.sources = refreshed.sources
       notes.push(...refreshed.notes)
@@ -979,20 +1186,29 @@ export async function runBlogGeneration(
     const asked = await questionsJob
     usage = addUsage(usage, asked.usage)
     if (researching) researched.searchQuestions = asked.questions
+    if (runAbort.signal.aborted) throw new Error('Generation cancelled')
 
     // A blog that has pictures keeps them on a regeneration unless new ones
     // are asked for; a first generation, or one with none, gets new ones.
     const hasPictures =
       row.featuredImage?.status === 'ready' || (row.images ?? []).length > 0
-    const newPictures = !regenerating || Boolean(options.newImage) || !hasPictures
+    const newPictures =
+      !regenerating || Boolean(options.newImage) || !hasPictures
     const own = await ownJob
     usage = addUsage(usage, own.usage)
+    if (runAbort.signal.aborted) throw new Error('Generation cancelled')
 
     // The plan.
     let plan: BlogPlan | null = null
-    const planTime = Math.min(BLOG_PLANNING_TIMEOUT_MS, remaining() - PLAN_RESERVE_MS)
+    const planTime = Math.min(
+      BLOG_PLANNING_TIMEOUT_MS,
+      remaining() - PLAN_RESERVE_MS
+    )
     if (planTime >= MIN_PLANNING_MS) {
-      if (!(await stillClaimed('planning'))) return 'lost'
+      if (!(await stillClaimed('planning'))) {
+        if (runAbort.signal.aborted) throw new Error('Generation cancelled')
+        return 'lost'
+      }
       try {
         const planned = await d.planBlog(
           {
@@ -1001,7 +1217,10 @@ export async function runBlogGeneration(
             brief: instruction
               ? {
                   ...brief,
-                  instructions: [brief.instructions, `For this new version: ${instruction}`]
+                  instructions: [
+                    brief.instructions,
+                    `For this new version: ${instruction}`
+                  ]
                     .filter(Boolean)
                     .join('\n')
                 }
@@ -1013,27 +1232,44 @@ export async function runBlogGeneration(
             questions: asked.questions,
             phrases: asked.phrases,
             newPictures,
-            ...(newPictures && own.pictures.length > 0 && { ownPictures: own.pictures }),
+            ...(newPictures &&
+              own.pictures.length > 0 && { ownPictures: own.pictures }),
             ...(own.featured && { ownFeatured: own.featured.description })
           },
-          { timeoutMs: planTime }
+          { timeoutMs: planTime, abortSignal: runAbort.signal }
         )
         usage = addUsage(usage, planned.usage)
         plan = planned.plan
       } catch (error) {
         if (error instanceof SkillError) {
           usage = addUsage(usage, error.usage)
-          if (['spend_limit', 'quota_exceeded', 'not_configured'].includes(error.reason)) throw error
+          if (
+            runAbort.signal.aborted ||
+            ['spend_limit', 'quota_exceeded', 'not_configured'].includes(
+              error.reason
+            )
+          ) {
+            throw error
+          }
         }
-        console.warn('Blog planning failed; the writer plans for itself:', error)
+        if (runAbort.signal.aborted) throw error
+        console.warn(
+          'Blog planning failed; the writer plans for itself:',
+          error
+        )
         notes.push('Planned while writing: the planning step did not finish.')
       }
     } else {
-      notes.push('Planned while writing: there was no time for a separate plan.')
+      notes.push(
+        'Planned while writing: there was no time for a separate plan.'
+      )
     }
 
     // The text, and the featured image beside it.
-    if (!(await stillClaimed('writing'))) return 'lost'
+    if (!(await stillClaimed('writing'))) {
+      if (runAbort.signal.aborted) throw new Error('Generation cancelled')
+      return 'lost'
+    }
     // An image the blog already has stays: one kept from a failed first
     // generation too. A regeneration makes a new one only when asked, and
     // never in place of the author's own.
@@ -1072,7 +1308,10 @@ export async function runBlogGeneration(
           .catch((error): FeaturedImage => {
             featuredResult = {
               status: 'failed',
-              error: error instanceof Error ? error.message : 'The image could not be made.',
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'The image could not be made.',
               alt: plan?.featuredImage.alt || brief.topic,
               prompt: ''
             }
@@ -1080,28 +1319,32 @@ export async function runBlogGeneration(
           })
     // The section pictures the plan asked for, made beside the text.
     const pictureFailures: string[] = []
-    const pictureJobs = (newPictures ? (plan?.supportingImages ?? []) : []).map(planned =>
-      d
-        .makeSupportingImage({
-          blogId: row.id,
-          title: plan?.workingTitle || brief.topic,
-          section: plan?.sections[planned.sectionIndex - 1]?.heading ?? '',
-          concept: planned.concept,
-          alt: planned.alt,
-          caption: planned.caption,
-          style: planned.style,
-          theme,
-          look,
-          abortSignal: imageAbort.signal
-        })
-        .then(result => {
-          usage = addUsage(usage, result.usage)
-          if (result.image) madePictures.push({ planned, image: result.image })
-          else pictureFailures.push(result.error ?? 'it could not be made')
-        })
-        .catch(error => {
-          pictureFailures.push(error instanceof Error ? error.message : 'it could not be made')
-        })
+    const pictureJobs = (newPictures ? (plan?.supportingImages ?? []) : []).map(
+      planned =>
+        d
+          .makeSupportingImage({
+            blogId: row.id,
+            title: plan?.workingTitle || brief.topic,
+            section: plan?.sections[planned.sectionIndex - 1]?.heading ?? '',
+            concept: planned.concept,
+            alt: planned.alt,
+            caption: planned.caption,
+            style: planned.style,
+            theme,
+            look,
+            abortSignal: imageAbort.signal
+          })
+          .then(result => {
+            usage = addUsage(usage, result.usage)
+            if (result.image)
+              madePictures.push({ planned, image: result.image })
+            else pictureFailures.push(result.error ?? 'it could not be made')
+          })
+          .catch(error => {
+            pictureFailures.push(
+              error instanceof Error ? error.message : 'it could not be made'
+            )
+          })
     )
 
     const input: BlogPromptInput = {
@@ -1122,28 +1365,43 @@ export async function runBlogGeneration(
         }
       : {}
     const writeTime = () =>
-      Math.max(MIN_WRITING_MS, Math.min(BLOG_WRITING_TIMEOUT_MS, remaining() - CHECK_RESERVE_MS))
+      Math.max(
+        MIN_WRITING_MS,
+        Math.min(BLOG_WRITING_TIMEOUT_MS, remaining() - CHECK_RESERVE_MS)
+      )
     let written: Awaited<ReturnType<typeof writeBlog>>
     try {
-      written = await d.writeBlog(input, { ...mode, timeoutMs: writeTime() })
+      written = await d.writeBlog(input, {
+        ...mode,
+        timeoutMs: writeTime(),
+        abortSignal: runAbort.signal
+      })
       usage = addUsage(usage, written.usage)
     } catch (error) {
       if (error instanceof SkillError) usage = addUsage(usage, error.usage)
       // A failed answer (an incomplete blog, one that missed the schema; not
-      // a limit, not the clock) is worth one more try while there is time:
+      // a limit, not the clock, not cancelled) is worth one more try while there is time:
       // the same call usually succeeds the second time, and the blog is
       // otherwise lost.
       const retry =
+        !runAbort.signal.aborted &&
         error instanceof SkillError &&
         error.reason === 'failed' &&
         remaining() - CHECK_RESERVE_MS >= 60_000
       if (!retry) throw error
-      written = await d.writeBlog(input, { ...mode, timeoutMs: writeTime() })
+      written = await d.writeBlog(input, {
+        ...mode,
+        timeoutMs: writeTime(),
+        abortSignal: runAbort.signal
+      })
       usage = addUsage(usage, written.usage)
     }
 
     // The checks, and one round of fixes.
-    if (!(await stillClaimed('checking'))) return 'lost'
+    if (!(await stillClaimed('checking'))) {
+      if (runAbort.signal.aborted) throw new Error('Generation cancelled')
+      return 'lost'
+    }
     const clean = cleanBlogDraft(written.draft, {
       sources,
       ownLinks,
@@ -1167,17 +1425,30 @@ export async function runBlogGeneration(
     // `known`: verdicts already given, by source and sentence. A sentence the
     // fixes left as it was keeps its verdict, so only new ones are sent; the
     // whole article still is, for the issues the fixes may have changed.
-    const judge = async (known?: Judged['verdicts']): Promise<Judged | null> => {
+    const judge = async (
+      known?: Judged['verdicts']
+    ): Promise<Judged | null> => {
       if (remaining() < MIN_CHECK_MS) return null
       const cited = claimsToJudge(doc, clean.sources)
       if (cited.length === 0) return { verdicts: new Map(), issues: [] }
       const claims = known
-        ? cited.filter(claim => !known.has(`${claim.sourceId}\n${claim.sentence}`))
+        ? cited.filter(
+            claim => !known.has(`${claim.sourceId}\n${claim.sentence}`)
+          )
         : cited
       try {
         const result = await d.judgeCitations(
-          { claims, articleText: blogToText({ ...contentFor(), content: doc, faq }) },
-          { timeoutMs: Math.min(CITATION_CHECK_TIMEOUT_MS, remaining() - 15_000) }
+          {
+            claims,
+            articleText: blogToText({ ...contentFor(), content: doc, faq })
+          },
+          {
+            timeoutMs: Math.min(
+              CITATION_CHECK_TIMEOUT_MS,
+              remaining() - 15_000
+            ),
+            abortSignal: runAbort.signal
+          }
         )
         usage = addUsage(usage, result.usage)
         const byId = new Map(claims.map(claim => [claim.id, claim]))
@@ -1201,7 +1472,11 @@ export async function runBlogGeneration(
         return { verdicts, issues }
       } catch (error) {
         if (error instanceof SkillError) usage = addUsage(usage, error.usage)
-        console.warn('Blog citation check failed; keeping the checks without a model:', error)
+        if (runAbort.signal.aborted) throw error
+        console.warn(
+          'Blog citation check failed; keeping the checks without a model:',
+          error
+        )
         return null
       }
     }
@@ -1230,8 +1505,8 @@ export async function runBlogGeneration(
       copied: copiedSentences(
         { doc, faq },
         thirdPartyTexts(clean.sources),
-        writingSettingsForVoice(ctx.voice, ctx.samplePosts).thresholds?.copiedRunWords ??
-          DEFAULT_WRITING_THRESHOLDS.copiedRunWords
+        writingSettingsForVoice(ctx.voice, ctx.samplePosts).thresholds
+          ?.copiedRunWords ?? DEFAULT_WRITING_THRESHOLDS.copiedRunWords
       ),
       quality: qualityForFixes({
         doc,
@@ -1247,7 +1522,13 @@ export async function runBlogGeneration(
       try {
         const fixed = await d.fixBlogSentences(
           { ctx, kind: row.kind, brief, sources: clean.sources, fixes },
-          { timeoutMs: Math.min(SENTENCE_FIX_TIMEOUT_MS, remaining() - CHECK_RESERVE_MS) }
+          {
+            timeoutMs: Math.min(
+              SENTENCE_FIX_TIMEOUT_MS,
+              remaining() - CHECK_RESERVE_MS
+            ),
+            abortSignal: runAbort.signal
+          }
         )
         usage = addUsage(usage, fixed.usage)
         const byId = new Map(fixes.map(fix => [fix.id, fix]))
@@ -1275,7 +1556,10 @@ export async function runBlogGeneration(
         const again = changed ? await judge(previous?.verdicts) : null
         if (again) {
           for (const [key, verdict] of previous?.verdicts ?? []) {
-            if (!again.verdicts.has(key) && docSentences(doc).some(s => s.text === verdict.sentence)) {
+            if (
+              !again.verdicts.has(key) &&
+              docSentences(doc).some(s => s.text === verdict.sentence)
+            ) {
               again.verdicts.set(key, verdict)
             }
           }
@@ -1284,7 +1568,11 @@ export async function runBlogGeneration(
         problems = checkCitations({ doc, sources: clean.sources, authorText })
       } catch (error) {
         if (error instanceof SkillError) usage = addUsage(usage, error.usage)
-        console.warn('Blog sentence fixes failed; keeping the text as written:', error)
+        if (runAbort.signal.aborted) throw error
+        console.warn(
+          'Blog sentence fixes failed; keeping the text as written:',
+          error
+        )
       }
     }
 
@@ -1308,7 +1596,10 @@ export async function runBlogGeneration(
       )
       doc = result.doc
       for (const verdict of unsupported) {
-        removedLinks.push({ sourceId: verdict.sourceId, sentence: verdict.sentence })
+        removedLinks.push({
+          sourceId: verdict.sourceId,
+          sentence: verdict.sentence
+        })
         flags.push(
           `Took the link to ${sourceById.get(verdict.sourceId)!.title} off "${excerpt(verdict.sentence)}": the source does not say it. Check the sentence before publishing.`
         )
@@ -1337,7 +1628,10 @@ export async function runBlogGeneration(
     // The pictures, waited for until the budget runs out; what is not in by
     // then is given up rather than the text.
     let featuredImage: FeaturedImage | null | 'keep' = 'keep'
-    const pending: Array<Promise<unknown>> = [...(image ? [image] : []), ...pictureJobs]
+    const pending: Array<Promise<unknown>> = [
+      ...(image ? [image] : []),
+      ...pictureJobs
+    ]
     if (pending.length > 0) {
       await Promise.race([
         Promise.allSettled(pending),
@@ -1362,7 +1656,8 @@ export async function runBlogGeneration(
       }
     }
     if ((image && !featuredResult) || unfinishedPictures > 0) imageAbort.abort()
-    const missedPictures = pictureFailures.length + Math.max(0, unfinishedPictures)
+    const missedPictures =
+      pictureFailures.length + Math.max(0, unfinishedPictures)
     if (missedPictures > 0) {
       notes.push(
         `${missedPictures} section picture${missedPictures === 1 ? '' : 's'} could not be made in time; the piece is complete without ${missedPictures === 1 ? 'it' : 'them'}.`
@@ -1370,7 +1665,9 @@ export async function runBlogGeneration(
     }
     const newImages = madePictures.map(made => made.image)
     if (madePictures.some(made => made.image.flagged)) {
-      notes.push('A section picture may still have stray marks: check the pictures and their alt text.')
+      notes.push(
+        'A section picture may still have stray marks: check the pictures and their alt text.'
+      )
     }
     // New pictures go where the plan put them, the author's own first; a
     // regeneration that keeps its pictures carries the earlier ones into the
@@ -1402,7 +1699,11 @@ export async function runBlogGeneration(
         cited:
           source.cited ||
           (source.url !== null &&
-            docLinks(doc).some(href => normalizeUrlForCompare(href) === normalizeUrlForCompare(source.url!)))
+            docLinks(doc).some(
+              href =>
+                normalizeUrlForCompare(href) ===
+                normalizeUrlForCompare(source.url!)
+            ))
       })),
       featuredImage: featuredImageView(
         featuredImage === 'keep' ? row.featuredImage : featuredImage
@@ -1417,14 +1718,18 @@ export async function runBlogGeneration(
       definition: plan?.definition ?? ''
     })
     const placed = new Set(docLinks(doc).map(normalizeUrlForCompare))
-    const titles = new Map(candidates.map(c => [normalizeUrlForCompare(c.url), c.title]))
-    const internalLinks: InternalLink[] = (plan?.internalLinks ?? []).map(link => ({
-      url: link.url,
-      title: titles.get(normalizeUrlForCompare(link.url)) ?? link.anchor,
-      anchor: link.anchor,
-      reason: link.reason,
-      placed: placed.has(normalizeUrlForCompare(link.url))
-    }))
+    const titles = new Map(
+      candidates.map(c => [normalizeUrlForCompare(c.url), c.title])
+    )
+    const internalLinks: InternalLink[] = (plan?.internalLinks ?? []).map(
+      link => ({
+        url: link.url,
+        title: titles.get(normalizeUrlForCompare(link.url)) ?? link.anchor,
+        anchor: link.anchor,
+        reason: link.reason,
+        placed: placed.has(normalizeUrlForCompare(link.url))
+      })
+    )
     if (blockingFindings(checks).length > 0) {
       flags.push('Some checks still fail: see the SEO panel before publishing.')
     }
@@ -1454,13 +1759,26 @@ export async function runBlogGeneration(
       searchQuestions: asked.questions,
       newImages
     }
+    if (runAbort.signal.aborted) throw new Error('Generation cancelled')
     const saved = await saveGeneratedBlog(d.db, claim, result, {
       keepRevision: regenerating,
       instruction
     })
     return saved ? 'saved' : 'lost'
   } catch (error) {
-    imageAbort.abort()
+    const aborted = runAbort.signal.aborted
+    runAbort.abort()
+    const kept = {
+      featuredImage: madeImage,
+      images: madePictures.map(made => made.image),
+      ...researched
+    }
+    if (aborted) {
+      await recordCancelledBlogWork(d.db, claim, usage, kept, new Date()).catch(
+        () => false
+      )
+      return 'lost'
+    }
     console.error(`Blog ${claim.blogId} could not be written:`, error)
     const recorded = await failBlogGeneration(
       d.db,
@@ -1468,13 +1786,12 @@ export async function runBlogGeneration(
       friendlyBlogError(error),
       usage,
       new Date(),
-      {
-        featuredImage: madeImage,
-        images: madePictures.map(made => made.image),
-        ...researched
-      }
+      kept
     ).catch(() => false)
     return recorded ? 'failed' : 'lost'
+  } finally {
+    if (watchTimer) clearInterval(watchTimer)
+    activeGenerations.delete(runKey)
   }
 }
 
@@ -1519,7 +1836,10 @@ export async function rewriteBlogSectionNow(
   }
 
   const { ctx, idea } = await d.loadContext(row)
-  const brief: BlogBrief = { ...row.brief, caseDetails: row.brief.caseDetails ?? '' }
+  const brief: BlogBrief = {
+    ...row.brief,
+    caseDetails: row.brief.caseDetails ?? ''
+  }
   const promptInput: BlogPromptInput = {
     ctx,
     kind: row.kind,
@@ -1593,7 +1913,10 @@ export async function rewriteBlogSectionNow(
   if (unsupported.length > 0) {
     content = unlinkSentences(
       content,
-      unsupported.map(v => ({ sentence: v.sentence, url: sourceById.get(v.sourceId)!.url! }))
+      unsupported.map(v => ({
+        sentence: v.sentence,
+        url: sourceById.get(v.sourceId)!.url!
+      }))
     ).doc
   }
   const present = new Set(docSentences(content).map(s => s.text))
@@ -1604,14 +1927,21 @@ export async function rewriteBlogSectionNow(
           checkedAt: new Date(d.now()).toISOString(),
           citations: [
             ...(previous?.citations ?? []).filter(
-              c => present.has(c.sentence) && !verdicts.some(v => v.sentence === c.sentence)
+              c =>
+                present.has(c.sentence) &&
+                !verdicts.some(v => v.sentence === c.sentence)
             ),
             ...verdicts.filter(v => present.has(v.sentence))
           ],
-          issues: (previous?.issues ?? []).filter(issue => present.has(issue.sentence)),
+          issues: (previous?.issues ?? []).filter(issue =>
+            present.has(issue.sentence)
+          ),
           removedLinks: [
             ...(previous?.removedLinks ?? []),
-            ...unsupported.map(v => ({ sourceId: v.sourceId, sentence: v.sentence }))
+            ...unsupported.map(v => ({
+              sourceId: v.sourceId,
+              sentence: v.sentence
+            }))
           ]
         }
       : null
@@ -1652,15 +1982,22 @@ export async function checkBlogSourcesNow(
   if (row.lockVersion !== input.lockVersion)
     return { ok: false, reason: 'conflict' }
   const { ctx } = await d.loadContext(row)
-  const brief: BlogBrief = { ...row.brief, caseDetails: row.brief.caseDetails ?? '' }
+  const brief: BlogBrief = {
+    ...row.brief,
+    caseDetails: row.brief.caseDetails ?? ''
+  }
   const content = contentOf(row)
   const cited = claimsToJudge(row.content, row.sources)
   // A sentence still linking the source it was judged against keeps that
   // verdict: only sentences written or relinked since are sent again. The
   // whole article still is, for the issues an edit may have made.
-  const keyOf = (c: { sourceId: string; sentence: string }) => `${c.sourceId}\n${c.sentence}`
+  const keyOf = (c: { sourceId: string; sentence: string }) =>
+    `${c.sourceId}\n${c.sentence}`
   const known = new Map(
-    (row.verification?.citations ?? []).map(citation => [keyOf(citation), citation])
+    (row.verification?.citations ?? []).map(citation => [
+      keyOf(citation),
+      citation
+    ])
   )
   const claims = cited.filter(claim => !known.has(keyOf(claim)))
   let usage: CallUsage = EMPTY_USAGE
@@ -1676,14 +2013,25 @@ export async function checkBlogSourcesNow(
   }
   const byId = new Map(claims.map(claim => [claim.id, claim]))
   const authorText = [accountTextOf(ctx), ...authorTexts(brief)].join('\n')
-  const problems = checkCitations({ doc: row.content, sources: row.sources, authorText })
+  const problems = checkCitations({
+    doc: row.content,
+    sources: row.sources,
+    authorText
+  })
   const verification: BlogVerification = {
     checkedAt: new Date(d.now()).toISOString(),
     citations: [
       ...judged.verdicts.flatMap(verdict => {
         const claim = byId.get(verdict.id)
         return claim
-          ? [{ sourceId: claim.sourceId, sentence: claim.sentence, verdict: verdict.verdict, reason: verdict.reason }]
+          ? [
+              {
+                sourceId: claim.sourceId,
+                sentence: claim.sentence,
+                verdict: verdict.verdict,
+                reason: verdict.reason
+              }
+            ]
           : []
       }),
       // Kept from the last check, for sentences that still cite their source.
@@ -1698,7 +2046,9 @@ export async function checkBlogSourcesNow(
         issue: (problem.rule === 'chart_value_not_in_source'
           ? 'figure_not_in_source'
           : problem.rule) as VerificationIssueKind,
-        note: problem.figures?.length ? `Figures: ${problem.figures.join(', ')}` : ''
+        note: problem.figures?.length
+          ? `Figures: ${problem.figures.join(', ')}`
+          : ''
       })),
       ...judged.issues
     ],
@@ -1709,7 +2059,12 @@ export async function checkBlogSourcesNow(
     blogId: input.blogId,
     lockVersion: input.lockVersion,
     verification,
-    checks: blogChecksFor(ctx, { ...content, verification }, brief, checkExtrasOf(row)),
+    checks: blogChecksFor(
+      ctx,
+      { ...content, verification },
+      brief,
+      checkExtrasOf(row)
+    ),
     usage
   })
 }

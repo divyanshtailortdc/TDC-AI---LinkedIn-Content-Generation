@@ -3,17 +3,19 @@
 import { Button } from '@/components/button'
 import { markDataChanged } from '@/components/refresh-on-back'
 import {
+  BLOG_CANCELLED_ERROR,
   BLOG_GENERATION_STAGES,
   BLOG_STAGE_LABELS,
+  isBlogCancelled,
   type BlogBrief,
   type BlogGenerationStage,
   type BlogGenerationStatus
 } from '@/lib/blogs/types'
 import { cn } from '@/lib/cn'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
-import { AlertTriangle, Check, Circle, Loader2, RotateCcw } from 'lucide-react'
+import { AlertTriangle, Check, Circle, Loader2, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useState, useTransition } from 'react'
-import { fetchBlogStatus, retryBlogGeneration } from '../actions'
+import { cancelBlogGeneration, fetchBlogStatus, retryBlogGeneration } from '../actions'
 
 /** How often the page asks where a generation stands. */
 const POLL_MS = 3000
@@ -37,6 +39,7 @@ export function BlogProgress({
   startedAt,
   onReady,
   onDismiss,
+  onCancelled,
   compact = false,
   sourcesReused = false
 }: {
@@ -50,6 +53,8 @@ export function BlogProgress({
    * run and go back to the text as it was.
    */
   onDismiss?: () => void
+  /** Called once the user stops a running generation. */
+  onCancelled?: () => void
   /** Inside the editor's column rather than alone on the page. */
   compact?: boolean
   /** A regeneration writing from the sources it found before: no research. */
@@ -58,8 +63,11 @@ export function BlogProgress({
   const [progress, setProgress] = useState<Progress>(initial)
   const [since, setSince] = useState(startedAt)
   const [retryError, setRetryError] = useState<string | null>(null)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const [retrying, startRetry] = useTransition()
+  const [cancelling, startCancel] = useTransition()
   const running = progress.status === 'generating' && !progress.stale
+  const cancelled = progress.status === 'failed' && isBlogCancelled(progress.error)
 
   useEffect(() => {
     if (!running) return
@@ -94,6 +102,7 @@ export function BlogProgress({
   const retry = () =>
     startRetry(async () => {
       setRetryError(null)
+      setCancelError(null)
       const result = await retryBlogGeneration(blogId)
       if (!result.success) {
         setRetryError(result.error)
@@ -107,6 +116,28 @@ export function BlogProgress({
         error: null,
         stale: false
       })
+    })
+
+  const cancel = () =>
+    startCancel(async () => {
+      setCancelError(null)
+      const result = await cancelBlogGeneration(blogId)
+      if (!result.success) {
+        setCancelError(result.error)
+        const latest = await fetchBlogStatus(blogId).catch(() => null)
+        if (latest?.success && latest.status === 'ready') {
+          onReady()
+        }
+        return
+      }
+      markDataChanged()
+      setProgress({
+        status: 'failed',
+        stage: null,
+        error: BLOG_CANCELLED_ERROR,
+        stale: false
+      })
+      onCancelled?.()
     })
 
   // Without web research, the research stage reads the author's links.
@@ -178,7 +209,26 @@ export function BlogProgress({
                 )
               })}
             </ol>
-            <Elapsed since={since} />
+            {cancelError && (
+              <p
+                role="alert"
+                className="mt-4 text-sm text-rose-700 dark:text-rose-400"
+              >
+                {cancelError}
+              </p>
+            )}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <Elapsed since={since} />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={cancel}
+                loading={cancelling}
+              >
+                <Square aria-hidden className="h-3.5 w-3.5" />
+                {cancelling ? 'Stopping…' : 'Cancel generation'}
+              </Button>
+            </div>
           </>
         ) : (
           <>
@@ -191,13 +241,17 @@ export function BlogProgress({
                 <h2 className="text-foreground text-base font-semibold">
                   {progress.stale
                     ? 'This generation stopped before it finished.'
-                    : 'This blog could not be written.'}
+                    : cancelled
+                      ? 'Generation stopped'
+                      : 'This blog could not be written.'}
                 </h2>
                 <p className="text-muted mt-1 text-sm">
                   {progress.stale
                     ? 'The server stopped while writing it. Nothing was lost; start it again.'
-                    : progress.error ||
-                      'Something went wrong while writing it.'}
+                    : cancelled
+                      ? 'You stopped writing before it finished. Any research already completed is kept if you try again.'
+                      : progress.error ||
+                        'Something went wrong while writing it.'}
                 </p>
               </div>
             </div>
@@ -244,7 +298,7 @@ function Elapsed({ since }: { since: string | null }) {
     Math.floor((now - new Date(since).getTime()) / 1000)
   )
   return (
-    <p className="text-muted mt-5 text-xs tabular-nums">
+    <p className="text-muted text-xs tabular-nums">
       {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} so far
     </p>
   )

@@ -53,6 +53,7 @@ export async function writeBlog(
     }
     /** At most this long, when less time is left than BLOG_WRITING_TIMEOUT_MS. */
     timeoutMs?: number
+    abortSignal?: AbortSignal
     modelId?: string
   } = {}
 ): Promise<{ draft: BlogDraft; usage: CallUsage; modelId: string }> {
@@ -69,6 +70,7 @@ export async function writeBlog(
     prompt,
     schema: BlogDraftSchema,
     timeoutMs: mode.timeoutMs ?? BLOG_WRITING_TIMEOUT_MS,
+    abortSignal: mode.abortSignal,
     maxRetries: 1,
     ...(mode.modelId && { modelId: mode.modelId })
   })
@@ -113,7 +115,7 @@ export async function fixBlogSentences(
   input: Pick<BlogPromptInput, 'ctx' | 'kind' | 'brief' | 'sources'> & {
     fixes: SentenceFix[]
   },
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; abortSignal?: AbortSignal } = {}
 ): Promise<{
   replacements: Array<{ id: string; replacement: string }>
   usage: CallUsage
@@ -125,6 +127,7 @@ export async function fixBlogSentences(
     prompt: buildFixPrompt(input),
     schema: SentenceFixesSchema,
     timeoutMs: options.timeoutMs ?? SENTENCE_FIX_TIMEOUT_MS,
+    abortSignal: options.abortSignal,
     maxRetries: 1
   })
   const known = new Set(input.fixes.map(fix => fix.id))

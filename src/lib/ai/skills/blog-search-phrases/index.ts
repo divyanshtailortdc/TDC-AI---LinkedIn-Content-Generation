@@ -19,7 +19,7 @@ export const SEARCH_PHRASES_TIMEOUT_MS = 10_000
  */
 export async function makeSearchPhrases(
   input: Parameters<typeof buildSearchPhrasesPrompt>[0],
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; abortSignal?: AbortSignal } = {}
 ): Promise<{ phrases: string[]; usage: CallUsage }> {
   const { output, usage } = await runSkill({
     stage: 'blog_search_phrases',
@@ -27,6 +27,7 @@ export async function makeSearchPhrases(
     prompt: buildSearchPhrasesPrompt(input),
     schema: SearchPhrasesSchema,
     timeoutMs: options.timeoutMs ?? SEARCH_PHRASES_TIMEOUT_MS,
+    abortSignal: options.abortSignal,
     maxRetries: 0
   })
   return { phrases: cleanSearchPhrases(output.phrases), usage }
