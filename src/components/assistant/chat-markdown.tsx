@@ -1,0 +1,106 @@
+import { Fragment, type ReactNode } from 'react'
+
+/**
+ * The little Markdown the knowledge chat writes: paragraphs, bulleted and
+ * numbered lists, **bold**, `code` and [links](https://…). Rendered as React
+ * elements, never as HTML, and only http(s) links become links, so text from
+ * the model (which may quote a web page) cannot inject markup or scripts.
+ */
+export function ChatMarkdown({ text }: { text: string }) {
+  return (
+    <div className="space-y-2 leading-relaxed break-words">
+      {toBlocks(text).map((block, i) =>
+        block.kind === 'p' ? (
+          <p key={i}>
+            {block.lines.map((line, j) => (
+              <Fragment key={j}>
+                {j > 0 && <br />}
+                {inline(line)}
+              </Fragment>
+            ))}
+          </p>
+        ) : block.kind === 'ul' ? (
+          <ul key={i} className="list-disc space-y-1 pl-5">
+            {block.lines.map((line, j) => (
+              <li key={j}>{inline(line)}</li>
+            ))}
+          </ul>
+        ) : (
+          <ol key={i} className="list-decimal space-y-1 pl-5">
+            {block.lines.map((line, j) => (
+              <li key={j}>{inline(line)}</li>
+            ))}
+          </ol>
+        )
+      )}
+    </div>
+  )
+}
+
+type Block = { kind: 'p' | 'ul' | 'ol'; lines: string[] }
+
+const BULLET = /^\s*[-*•]\s+/
+const NUMBERED = /^\s*\d+[.)]\s+/
+
+/** Groups lines into paragraphs and lists; a blank line or a change of kind starts a new block. */
+export function toBlocks(text: string): Block[] {
+  const blocks: Block[] = []
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/^#{1,6}\s+/, '').trimEnd()
+    if (!line.trim()) {
+      blocks.push({ kind: 'p', lines: [] })
+      continue
+    }
+    const kind = BULLET.test(line) ? 'ul' : NUMBERED.test(line) ? 'ol' : 'p'
+    const content =
+      kind === 'ul'
+        ? line.replace(BULLET, '')
+        : kind === 'ol'
+          ? line.replace(NUMBERED, '')
+          : line.trim()
+    const last = blocks.at(-1)
+    if (last && last.kind === kind && last.lines.length > 0)
+      last.lines.push(content)
+    else if (last && last.kind === 'p' && last.lines.length === 0)
+      blocks[blocks.length - 1] = { kind, lines: [content] }
+    else blocks.push({ kind, lines: [content] })
+  }
+  return blocks.filter(b => b.lines.length > 0)
+}
+
+const INLINE =
+  /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)<]+[^\s)<.,;:!?'"])/g
+
+/** Bold, code and links in one line; everything else is plain text. */
+function inline(line: string): ReactNode[] {
+  const out: ReactNode[] = []
+  let at = 0
+  for (const match of line.matchAll(INLINE)) {
+    const index = match.index ?? 0
+    if (index > at) out.push(line.slice(at, index))
+    const [whole, bold, code, label, href, bare] = match
+    const key = `${index}`
+    if (bold) out.push(<strong key={key}>{bold}</strong>)
+    else if (code)
+      out.push(
+        <code key={key} className="bg-surface-hover rounded px-1 text-[0.9em]">
+          {code}
+        </code>
+      )
+    else
+      out.push(
+        <a
+          key={key}
+          href={href ?? bare}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="text-brand-strong underline underline-offset-2 hover:no-underline"
+        >
+          {label ?? bare}
+        </a>
+      )
+    at = index + whole.length
+  }
+  if (at < line.length) out.push(line.slice(at))
+  return out
+}

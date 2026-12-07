@@ -804,6 +804,7 @@ function SwitchResults({
   })
   const retired = [
     summary.knowledgeRemoved > 0 && `${plural(summary.knowledgeRemoved, 'knowledge document')} removed`,
+    summary.websitesRemoved > 0 && `${plural(summary.websitesRemoved, 'website')} of ${oldName} removed from the knowledge base`,
     summary.ideasRejected > 0 && `${plural(summary.ideasRejected, 'open idea')} rejected`,
     summary.samplePostsRetired > 0 && `${plural(summary.samplePostsRetired, 'sample post')} switched off`,
     summary.insightsCleared > 0 && 'profile insights cleared',

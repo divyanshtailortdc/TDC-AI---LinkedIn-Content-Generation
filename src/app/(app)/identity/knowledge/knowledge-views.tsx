@@ -1,30 +1,38 @@
 import { cn } from '@/lib/cn'
-import { KNOWLEDGE_PATH, NEWSLETTER_KNOWLEDGE_PATH } from '@/lib/knowledge-path'
-import { FileText, Newspaper } from 'lucide-react'
+import {
+  KNOWLEDGE_PATH,
+  NEWSLETTER_KNOWLEDGE_PATH,
+  WEBSITE_KNOWLEDGE_PATH
+} from '@/lib/knowledge-path'
+import { FileText, Globe, Newspaper } from 'lucide-react'
 import Link from 'next/link'
 
-export type KnowledgeView = 'documents' | 'newsletters'
+export type KnowledgeView = 'documents' | 'websites' | 'newsletters'
 
-/** ?view= as the Knowledge base reads it: your documents unless it says newsletters. */
+/** ?view= as the Knowledge base reads it: your documents unless it names another view. */
 export function parseKnowledgeView(
   value: string | string[] | undefined
 ): KnowledgeView {
   const raw = Array.isArray(value) ? value[0] : value
-  return raw === 'newsletters' ? 'newsletters' : 'documents'
+  return raw === 'newsletters' || raw === 'websites' ? raw : 'documents'
 }
 
 /**
- * The Knowledge base's two sources: the documents the user adds, which every
- * run reads, and the stories their newsletters bring in, which runs use
- * while they are recent and relevant.
+ * The Knowledge base's three sources: the documents the user adds, which
+ * every run reads; the websites read page by page, which runs search; and
+ * the stories their newsletters bring in, which runs use while they are
+ * recent and relevant.
  */
 export function KnowledgeViews({
   view,
   documents,
+  websitePages,
   stories
 }: {
   view: KnowledgeView
   documents: number
+  /** Pages read from the identity's websites. */
+  websitePages: number
   stories: number
 }) {
   const tabs = [
@@ -34,6 +42,13 @@ export function KnowledgeViews({
       label: 'Your documents',
       count: documents,
       icon: FileText
+    },
+    {
+      key: 'websites',
+      href: WEBSITE_KNOWLEDGE_PATH,
+      label: 'Websites',
+      count: websitePages,
+      icon: Globe
     },
     {
       key: 'newsletters',

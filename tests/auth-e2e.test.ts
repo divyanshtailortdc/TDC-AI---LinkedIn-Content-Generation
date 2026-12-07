@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { after, before, describe, it } from 'node:test'
 import postgres from 'postgres'
 import * as schema from '../src/db/schema'
+import { insertKnowledgeSource } from './support/knowledge-fixtures'
 
 /**
  * End-to-end checks against a running build of the app: the sign-in methods
@@ -461,6 +462,7 @@ describe(
           .insert(schema.knowledgeDocumentsTable)
           .values({
             accountId: ids.accountB,
+            sourceId: await insertKnowledgeSource(db, ids.accountB),
             title: 'Bob doc',
             sourceType: 'artifact',
             content: 'secret'

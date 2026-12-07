@@ -8,13 +8,15 @@ import { indexKnowledgeDocument } from '@/lib/ai/embeddings'
 import { extractKnowledgeClaims } from '@/lib/ai/skills/knowledge-extraction'
 import { withAiSpend } from '@/lib/ai/spend'
 import { idSchema } from '@/lib/ids'
+import { scopeForActor } from '@/lib/knowledge/scope'
+import { createSingleDocumentSource, deleteDocument } from '@/lib/knowledge/sources'
 import {
   AccountIdSchema,
   KnowledgeDocumentSchema,
   parseSetupPayload,
   SetupInputError
 } from '@/lib/setup-payloads'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, ne } from 'drizzle-orm'
 import type { ActorContext } from './context'
 
 export type KnowledgeDocumentInput = {
@@ -51,7 +53,13 @@ export async function listKnowledgeDocumentsForIdentity(
       createdAt: knowledgeDocumentsTable.createdAt
     })
     .from(knowledgeDocumentsTable)
-    .where(eq(knowledgeDocumentsTable.accountId, accountId))
+    .where(
+      and(
+        eq(knowledgeDocumentsTable.accountId, accountId),
+        // Pages crawled from a website are listed with their website.
+        ne(knowledgeDocumentsTable.sourceType, 'site')
+      )
+    )
     .orderBy(desc(knowledgeDocumentsTable.createdAt))
     .limit(limit)
 
@@ -92,21 +100,38 @@ export async function saveKnowledgeDocumentForActor(
   const title = payload.title.trim()
   const contentHash = hashKnowledgeContent(title, content)
 
-  const [inserted] = await db
-    .insert(knowledgeDocumentsTable)
-    .values({
+  const sourceUrl = payload.sourceUrl || null
+  const now = new Date()
+  // Each document added one at a time has a source of its own: a page
+  // (read again only when someone presses Refresh) or pasted text.
+  const inserted = await db.transaction(async tx => {
+    const source = await createSingleDocumentSource(tx, {
       accountId: payload.accountId,
-      title,
-      sourceType: payload.sourceType,
-      sourceUrl: payload.sourceUrl || null,
-      content,
-      contentHash,
-      summary: extraction.summary,
-      topics: extraction.topics,
-      keyClaims: extraction.claims,
-      wordCount: content.split(/\s+/).filter(Boolean).length
+      kind: payload.sourceType === 'url' && sourceUrl ? 'page' : 'text',
+      url: sourceUrl,
+      label: title
     })
-    .returning()
+    const [row] = await tx
+      .insert(knowledgeDocumentsTable)
+      .values({
+        accountId: payload.accountId,
+        sourceId: source.id,
+        title,
+        sourceType: payload.sourceType,
+        sourceUrl,
+        canonicalUrl: source.kind === 'page' ? source.url : null,
+        content,
+        contentHash,
+        summary: extraction.summary,
+        topics: extraction.topics,
+        keyClaims: extraction.claims,
+        wordCount: content.split(/\s+/).filter(Boolean).length,
+        fetchedAt: source.kind === 'page' ? now : null,
+        changedAt: now
+      })
+      .returning()
+    return row
+  })
 
   if (inserted) {
     try {
@@ -125,14 +150,8 @@ export async function deleteKnowledgeDocumentForActor(
 ) {
   const docId = parseSetupPayload(DocumentIdSchema, rawDocId)
   const accountId = parseSetupPayload(AccountIdSchema, actor.accountId)
-  await requireOwnedAccount(actor.userId, accountId)
-  await db
-    .delete(knowledgeDocumentsTable)
-    .where(
-      and(
-        eq(knowledgeDocumentsTable.id, docId),
-        eq(knowledgeDocumentsTable.accountId, accountId)
-      )
-    )
-  return {}
+  const scope = await scopeForActor({ userId: actor.userId, accountId })
+  // The document's source goes with it; a website's page is excluded instead.
+  const outcome = await deleteDocument(scope, docId)
+  return { outcome }
 }

@@ -5,6 +5,7 @@ import { goalServes, PLATFORMS } from '@/lib/formats'
 import { scheduledChannel } from '@/lib/schedule-payload'
 import { dueSlot, WEEKDAY_NAMES } from '@/lib/schedule-time'
 import { and, desc, eq } from 'drizzle-orm'
+import { runKnowledgeJobs } from './knowledge'
 import { runPublishing } from './publishing'
 import { runVideoFinishing } from './videos'
 import { runMailExtraction } from './mail-extraction'
@@ -177,7 +178,17 @@ export function startScheduler() {
     },
     { missedExecutionTolerance: 60_000 }
   )
+  // Every minute: the knowledge base's websites, when a refresh is due or
+  // someone pressed Refresh (src/lib/knowledge/refresh/pass.ts). Not awaited:
+  // a pass can outlast the tick, and its own guard skips overlapping ones.
+  cron.schedule(
+    '* * * * *',
+    () => {
+      void runKnowledgeJobs()
+    },
+    { missedExecutionTolerance: 60_000 }
+  )
   console.info(
-    'Scheduler started: checking schedules every 5 minutes, and the inbox and publishing every minute.'
+    'Scheduler started: checking schedules every 5 minutes, and the inbox, publishing and knowledge base every minute.'
   )
 }

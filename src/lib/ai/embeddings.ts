@@ -1,94 +1,80 @@
 import { db } from '@/db'
 import {
   documentChunksTable,
-  EMBEDDING_DIMENSIONS,
   knowledgeDocumentsTable,
   type KnowledgeDocument
 } from '@/db/schema'
-import { and, asc, cosineDistance, eq, inArray, sql } from 'drizzle-orm'
-import { getEmbeddingModel } from '~/lib/ai'
-import { chunkText } from './chunking'
+import { indexDocument } from '@/lib/knowledge/index/index-document'
+import { scopeForRow } from '@/lib/knowledge/scope'
+import { searchKnowledge, type KnowledgeHit, type SearchPurpose } from '@/lib/knowledge/search/search'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { GenerationContext } from './context'
-import { embedValues } from './embed'
-import { buildRetrievalQueries, interleave } from './pipeline/grounding-corpus'
+import type { embedValues } from './embed'
+import { buildRetrievalQueries } from './pipeline/grounding-corpus'
 
-const EMBED_TIMEOUT_MS = 60_000
+/**
+ * The generation pipeline's way into the knowledge base. Thin wrappers over
+ * src/lib/knowledge (docs/KNOWLEDGE_BASE_RAG.md §8): retrieval is
+ * searchKnowledge (hybrid keyword and vector search), indexing is
+ * indexDocument (heading-aware chunks, vectors reused by chunk hash).
+ */
+
 const MAX_BACKFILL_PER_RUN = 10
 
 export interface KnowledgePassage {
   documentId: string
   content: string
+  /** Cosine similarity to the closest query, or the fused score for a keyword-only hit. */
   similarity: number
+  title?: string
+  url?: string | null
+  headingPath?: string | null
+  /** Saved claims whose quote lies inside the passage. */
+  claims?: Array<{ claim: string; quote: string }>
+  changedAt?: string | null
 }
 
-type IndexableDocument = Pick<
-  KnowledgeDocument,
-  'id' | 'accountId' | 'title' | 'content'
->
+type IndexableDocument = Pick<KnowledgeDocument, 'id' | 'accountId' | 'title' | 'content'> &
+  Partial<Pick<KnowledgeDocument, 'sourceId' | 'summary' | 'pageType' | 'publishedAt' | 'modifiedAt'>>
 
-/** A document to retrieve from: its text is loaded only if it must be embedded. */
+/** A document to retrieve from: its text is loaded only if it must be indexed. */
 type RetrievableDocument = Pick<KnowledgeDocument, 'id'>
-export async function indexKnowledgeDocument(
-  doc: IndexableDocument
-): Promise<number> {
-  const handle = getEmbeddingModel()
-  if (!handle) return 0
 
-  const chunks = chunkText(doc.content)
-  if (chunks.length === 0) return 0
-
-  const embeddings = await embedValues(
-    handle,
-    chunks.map(chunk => `${doc.title}\n\n${chunk}`),
-    { maxParallelCalls: 2, abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS) }
-  )
-
-  if (
-    embeddings.length !== chunks.length ||
-    embeddings.some(e => e.length !== EMBEDDING_DIMENSIONS)
-  ) {
-    throw new Error(
-      `Embedding model ${handle.modelId} returned vectors that do not match ${chunks.length} chunks of ${EMBEDDING_DIMENSIONS} dimensions`
-    )
+/** Indexes a document (chunks and vectors); returns its chunk count. */
+export async function indexKnowledgeDocument(doc: IndexableDocument): Promise<number> {
+  let sourceId = doc.sourceId
+  if (!sourceId) {
+    const [row] = await db
+      .select({ sourceId: knowledgeDocumentsTable.sourceId })
+      .from(knowledgeDocumentsTable)
+      .where(eq(knowledgeDocumentsTable.id, doc.id))
+      .limit(1)
+    sourceId = row?.sourceId
   }
-
-  await db.transaction(async tx => {
-    await tx
-      .delete(documentChunksTable)
-      .where(eq(documentChunksTable.documentId, doc.id))
-    await tx.insert(documentChunksTable).values(
-      chunks.map((content, chunkIndex) => ({
-        documentId: doc.id,
-        accountId: doc.accountId,
-        chunkIndex,
-        content,
-        embedding: embeddings[chunkIndex]!,
-        embeddingModel: handle.modelId
-      }))
-    )
+  if (!sourceId) return 0
+  const result = await indexDocument({
+    id: doc.id,
+    accountId: doc.accountId,
+    sourceId,
+    title: doc.title,
+    content: doc.content,
+    summary: doc.summary ?? null,
+    pageType: doc.pageType ?? null,
+    docDate: doc.modifiedAt ?? doc.publishedAt ?? null
   })
-
-  return chunks.length
+  return result.chunks
 }
 
+/** Indexes active documents that have no chunks at all yet, a few per run. */
 export async function backfillMissingChunks(
   docs: RetrievableDocument[],
-  modelId: string,
   maxBackfill = MAX_BACKFILL_PER_RUN
 ): Promise<void> {
   if (docs.length === 0) return
   const indexed = await db
     .selectDistinct({ documentId: documentChunksTable.documentId })
     .from(documentChunksTable)
-    .where(
-      and(
-        inArray(
-          documentChunksTable.documentId,
-          docs.map(d => d.id)
-        ),
-        eq(documentChunksTable.embeddingModel, modelId)
-      )
-    )
+    .where(inArray(documentChunksTable.documentId, docs.map(d => d.id)))
   const indexedIds = new Set(indexed.map(row => row.documentId))
   const missingIds = docs
     .filter(d => !indexedIds.has(d.id))
@@ -96,23 +82,46 @@ export async function backfillMissingChunks(
     .map(d => d.id)
   if (missingIds.length === 0) return
 
-  // The text only for the documents being embedded.
   const missing = await db
     .select({
       id: knowledgeDocumentsTable.id,
       accountId: knowledgeDocumentsTable.accountId,
+      sourceId: knowledgeDocumentsTable.sourceId,
       title: knowledgeDocumentsTable.title,
-      content: knowledgeDocumentsTable.content
+      content: knowledgeDocumentsTable.content,
+      summary: knowledgeDocumentsTable.summary,
+      pageType: knowledgeDocumentsTable.pageType,
+      publishedAt: knowledgeDocumentsTable.publishedAt,
+      modifiedAt: knowledgeDocumentsTable.modifiedAt
     })
     .from(knowledgeDocumentsTable)
-    .where(inArray(knowledgeDocumentsTable.id, missingIds))
+    .where(
+      and(
+        inArray(knowledgeDocumentsTable.id, missingIds),
+        eq(knowledgeDocumentsTable.status, 'active')
+      )
+    )
 
   for (const doc of missing) {
+    if (!doc.content.trim()) continue
     try {
       await indexKnowledgeDocument(doc)
     } catch (err) {
-      console.warn(`Could not embed knowledge document ${doc.id}:`, err)
+      console.warn(`Could not index knowledge document ${doc.id}:`, err)
     }
+  }
+}
+
+function toPassage(hit: KnowledgeHit): KnowledgePassage {
+  return {
+    documentId: hit.documentId,
+    content: hit.content,
+    similarity: hit.similarity ?? hit.score,
+    title: hit.title,
+    url: hit.url,
+    headingPath: hit.headingPath,
+    claims: hit.claims,
+    changedAt: hit.changedAt
   }
 }
 
@@ -126,69 +135,28 @@ export async function retrieveKnowledgePassages(
     queries?: string[]
     /** How the queries are embedded; a run shares one (sharedEmbedder). */
     embed?: typeof embedValues
+    purpose?: SearchPurpose
   } = {}
 ): Promise<KnowledgePassage[]> {
-  const handle = getEmbeddingModel()
   const queries =
     options.queries?.map(q => q.trim()).filter(Boolean) ?? buildRetrievalQueries(ctx)
-  if (!handle || docs.length === 0 || queries.length === 0) return []
+  if (docs.length === 0 || queries.length === 0) return []
 
   // Two passages for each goal, between 6 and 12 in all.
   const limit = options.limit ?? Math.min(12, Math.max(6, queries.length * 2))
-  const minSimilarity = options.minSimilarity ?? 0.35
-
   try {
-    await backfillMissingChunks(docs, handle.modelId)
-
-    const embeddings = await (options.embed ?? embedValues)(handle, queries, {
-      abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS)
+    await backfillMissingChunks(docs)
+    const hits = await searchKnowledge(scopeForRow({ accountId: ctx.account.id }), {
+      queries,
+      purpose: options.purpose ?? 'ideation',
+      filters: { documentIds: docs.map(d => d.id) },
+      limit,
+      minSimilarity: options.minSimilarity,
+      embed: options.embed
     })
-
-    const perGoal = await Promise.all(
-      embeddings.map(embedding => {
-        const distance = cosineDistance(documentChunksTable.embedding, embedding)
-        return db
-          .select({
-            id: documentChunksTable.id,
-            documentId: documentChunksTable.documentId,
-            content: documentChunksTable.content,
-            similarity: sql<number>`1 - (${distance})`.mapWith(Number)
-          })
-          .from(documentChunksTable)
-          .where(
-            and(
-              eq(documentChunksTable.accountId, ctx.account.id),
-              inArray(
-                documentChunksTable.documentId,
-                docs.map(d => d.id)
-              ),
-              eq(documentChunksTable.embeddingModel, handle.modelId)
-            )
-          )
-          .orderBy(asc(distance))
-          .limit(limit)
-      })
-    )
-
-    // Each goal's best passages in turn, so one goal cannot crowd out another;
-    // a passage two goals found is kept once.
-    const seen = new Set<string>()
-    const passages: KnowledgePassage[] = []
-    for (const row of interleave(perGoal)) {
-      if (row.similarity < minSimilarity || seen.has(row.id)) continue
-      seen.add(row.id)
-      passages.push({ 
-        documentId: row.documentId,
-        content: row.content,
-        similarity: row.similarity
-      })
-    }
-    return passages.slice(0, limit)
+    return hits.map(toPassage)
   } catch (err) {
-    console.warn(
-      'Knowledge retrieval failed, continuing without passages:',
-      err
-    )
+    console.warn('Knowledge retrieval failed, continuing without passages:', err)
     return []
   }
 }

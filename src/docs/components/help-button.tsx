@@ -1,10 +1,11 @@
 'use client'
 
+import { openAssistant } from '@/components/assistant/open-assistant'
 import { buttonClassName } from '@/components/button'
 import { DOCS_PATH, docHref } from '@/docs/nav'
 import { docForAppPath } from '@/docs/route-docs'
 import { cn } from '@/lib/cn'
-import { FileText, X, type LucideIcon } from 'lucide-react'
+import { FileText, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 
@@ -14,9 +15,11 @@ type HelpAction = {
   label: string
   /** For screen readers, when the tooltip alone does not say enough. */
   description: string
-  href: string
   icon: LucideIcon
-}
+} & (
+  | { href: string; onSelect?: never }
+  | { href?: never; onSelect: () => void }
+)
 
 /** A bold question mark, as on the ERP's help button (Ionicons "help", MIT). */
 function HelpGlyph({ className }: { className?: string }) {
@@ -39,16 +42,25 @@ function HelpGlyph({ className }: { className?: string }) {
 const FLOAT_SHADOW =
   'shadow-[0_6px_16px_0_rgb(0_0_0/0.08),0_3px_6px_-4px_rgb(0_0_0/0.12),0_9px_28px_8px_rgb(0_0_0/0.05)]'
 
+/** A round action in the help row. */
+const ACTION_CLASS = cn(
+  'bg-surface text-accent hover:bg-surface-hover focus-visible:ring-brand/50 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full ring-1 ring-black/5 transition-colors focus-visible:ring-4 focus-visible:outline-none dark:ring-white/10',
+  FLOAT_SHADOW
+)
+
 /**
  * The help button in the corner of every app page, as on the ERP
  * (potential-adventure's SupportButton): a round "?" in the primary colour
  * that opens a row of round buttons to its left, each named by a tooltip.
  * Documentation opens the help page for the screen you are on (the docs
  * home when none is specific to it) in a new tab, so the work here stays.
- * The ERP's chat, support ticket and copilot buttons have no counterpart in
- * this app yet; another action is one more entry in `actions`.
+ * Knowledge chat, where the ERP has its chat, opens the panel that answers
+ * from the identity's knowledge base (AssistantDrawer); it is there when the
+ * user has an identity and AI is set up. The ERP's support ticket and
+ * copilot buttons have no counterpart in this app; another action is one
+ * more entry in `actions`.
  */
-export function HelpButton() {
+export function HelpButton({ assistant = false }: { assistant?: boolean }) {
   const pathname = usePathname()
   // Remembered with the page it was opened on, so it closes on navigation.
   const [openedOn, setOpenedOn] = useState<string | null>(null)
@@ -59,6 +71,17 @@ export function HelpButton() {
   const triggerRef = useRef<HTMLButtonElement>(null)
 
   const actions: HelpAction[] = [
+    ...(assistant
+      ? [
+          {
+            key: 'chat',
+            label: 'Knowledge chat',
+            description: 'Knowledge chat: ask about your knowledge base',
+            icon: Sparkles,
+            onSelect: openAssistant
+          }
+        ]
+      : []),
     {
       key: 'docs',
       label: 'Documentation',
@@ -104,21 +127,32 @@ export function HelpButton() {
             : 'pointer-events-none translate-x-3 opacity-0'
         )}
       >
-        {actions.map(({ key, label, description, href, icon: Icon }) => (
+        {actions.map(({ key, label, description, href, onSelect, icon: Icon }) => (
           <li key={key} className="group relative">
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener"
-              aria-label={description}
-              onClick={() => setOpenedOn(null)}
-              className={cn(
-                'bg-surface text-accent hover:bg-surface-hover focus-visible:ring-brand/50 flex h-10 w-10 items-center justify-center rounded-full ring-1 ring-black/5 transition-colors focus-visible:ring-4 focus-visible:outline-none dark:ring-white/10',
-                FLOAT_SHADOW
-              )}
-            >
-              <Icon aria-hidden className="h-4.5 w-4.5" />
-            </a>
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener"
+                aria-label={description}
+                onClick={() => setOpenedOn(null)}
+                className={ACTION_CLASS}
+              >
+                <Icon aria-hidden className="h-4.5 w-4.5" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                aria-label={description}
+                onClick={() => {
+                  setOpenedOn(null)
+                  onSelect?.()
+                }}
+                className={ACTION_CLASS}
+              >
+                <Icon aria-hidden className="h-4.5 w-4.5" />
+              </button>
+            )}
             <span
               role="tooltip"
               className="bg-foreground text-background pointer-events-none absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap opacity-0 shadow-lg transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100"

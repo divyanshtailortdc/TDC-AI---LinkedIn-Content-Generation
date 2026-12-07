@@ -276,7 +276,8 @@ export async function gatherBlogSources(
     // passages become one source.
     const passages = await retrieveKnowledgePassages(ctx, ctx.knowledgeDocs, {
       queries: [brief.topic, brief.primaryKeyword, ...brief.secondaryKeywords],
-      limit: MAX_KNOWLEDGE_SOURCES * 2
+      limit: MAX_KNOWLEDGE_SOURCES * 2,
+      purpose: 'blog'
     })
     knowledge = knowledgeSourcesFrom(passages, ctx.knowledgeDocs, hosts)
   }

@@ -30,6 +30,7 @@ import { collectFigureSources } from '../src/lib/ai/skills/post-drafting/guard'
 import * as draftingPrompt from '../src/lib/ai/skills/post-drafting/prompt'
 import { runLinter } from '../src/lib/lint/run-linter'
 import { ICON_NAMES } from '../src/lib/media/canvas/icon-names'
+import { KNOWLEDGE_DOCUMENT_DEFAULTS } from './support/knowledge-fixtures'
 
 /**
  * Prompts are checked across identities from unrelated fields, because the
@@ -150,6 +151,7 @@ function doc(id: string, overrides: Partial<KnowledgeDocument> = {}): KnowledgeD
     id,
     accountId: 'acc',
     title: `Document ${id}`,
+    ...KNOWLEDGE_DOCUMENT_DEFAULTS,
     sourceType: 'url',
     sourceUrl: `https://example.com/${id}`,
     content: '',
@@ -593,6 +595,7 @@ describe('buildGroundingCorpus', () => {
     // offerings and summaries as knowledge claims: 65, not 60.
     assert.deepStrictEqual(corpus.sources, {
       offeringFacts: 3,
+      newOnSite: 0,
       knowledgePassages: 1,
       newsletterItems: 0,
       webFindings: 1,

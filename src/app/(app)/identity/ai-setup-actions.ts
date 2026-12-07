@@ -2,6 +2,7 @@
 
 import { db } from '@/db'
 import {
+  accountsTable,
   audiencesTable,
   goalsTable,
   knowledgeDocumentsTable,
@@ -37,6 +38,8 @@ import {
   type SwitchSummary
 } from '@/lib/identity-switch'
 import { idSchema } from '@/lib/ids'
+import { ensureOwnWebsiteSource } from '@/lib/knowledge/sources'
+import { startKnowledgePassAfterResponse } from '~/jobs/knowledge'
 import { findOwnedAccount } from '@/lib/ownership'
 import {
   runProfileAnalysis,
@@ -507,7 +510,28 @@ export async function applyIdentitySetupAction(
   }
 
   await Promise.all(tasks)
+  if (results.profile && results.profile.status !== 'failed') {
+    await addOwnWebsite(accountId, user.id)
+  }
   return { success: true, results }
+}
+
+/**
+ * The identity's website, as saved, becomes a website in its knowledge base
+ * (once per site) and its first crawl starts. Never fails the setup.
+ */
+async function addOwnWebsite(accountId: string, userId: string) {
+  try {
+    const [row] = await db
+      .select({ websiteUrl: accountsTable.websiteUrl })
+      .from(accountsTable)
+      .where(eq(accountsTable.id, accountId))
+      .limit(1)
+    const source = await ensureOwnWebsiteSource(accountId, row?.websiteUrl, userId)
+    if (source) startKnowledgePassAfterResponse()
+  } catch (error) {
+    console.error('Could not add the website to the knowledge base:', error)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -667,6 +691,7 @@ export async function switchIdentityAction(
   const knowledge = data.knowledgeUrls?.length
     ? await addSuggestedKnowledge(account.id, suggestions.knowledge, data.knowledgeUrls)
     : undefined
+  await addOwnWebsite(account.id, user.id)
 
   revalidatePath('/', 'layout')
   revalidatePath(IDENTITY_PATH, 'layout')

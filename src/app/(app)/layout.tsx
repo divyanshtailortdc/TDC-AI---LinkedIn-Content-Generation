@@ -1,3 +1,4 @@
+import { AssistantDrawer } from '@/components/assistant/assistant-drawer'
 import { MobileNavProvider } from '@/components/mobile-nav'
 import { GettingStartedTour } from '@/components/onboarding/getting-started-tour'
 import { OnboardingProvider } from '@/components/onboarding/onboarding-provider'
@@ -8,6 +9,7 @@ import { ToastContainer } from '@/components/toast-notification'
 import { db } from '@/db'
 import { ideasTable } from '@/db/schema'
 import { HelpButton } from '@/docs/components/help-button'
+import { isAICapable } from '@/lib/ai'
 import { getIdentity, listIdentities } from '@/lib/identity'
 import { loadOnboardingView } from '@/lib/onboarding/view'
 import { publishConfigs } from '@/lib/publishing/config'
@@ -120,7 +122,15 @@ export default async function AppLayout({
               </RefreshOnBack>
             </main>
             <ToastContainer />
-            <HelpButton />
+            <HelpButton assistant={Boolean(identity) && isAICapable} />
+            {/* The knowledge chat, opened from the help button; keyed so
+              switching identity starts the other identity's chat. */}
+            {identity && isAICapable ? (
+              <AssistantDrawer
+                key={identity.id}
+                identity={{ id: identity.id, name: identity.name }}
+              />
+            ) : null}
             <GettingStartedTour userId={user.id} />
           </div>
         </PublishingStatusProvider>

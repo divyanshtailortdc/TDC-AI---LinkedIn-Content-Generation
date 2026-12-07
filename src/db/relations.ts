@@ -9,7 +9,9 @@ import {
   feedbackTable,
   goalsTable,
   ideasTable,
+  knowledgeCrawlsTable,
   knowledgeDocumentsTable,
+  knowledgeSourcesTable,
   newslettersTable,
   offeringsTable,
   postCitationsTable,
@@ -34,6 +36,7 @@ export const accountsRelations = relations(accountsTable, ({ one, many }) => ({
   offerings: many(offeringsTable),
   samplePosts: many(samplePostsTable),
   audiences: many(audiencesTable),
+  knowledgeSources: many(knowledgeSourcesTable),
   knowledgeDocuments: many(knowledgeDocumentsTable),
   goals: many(goalsTable),
   runs: many(runsTable),
@@ -73,12 +76,38 @@ export const audiencesRelations = relations(audiencesTable, ({ one }) => ({
   })
 }))
 
+export const knowledgeSourcesRelations = relations(
+  knowledgeSourcesTable,
+  ({ one, many }) => ({
+    account: one(accountsTable, {
+      fields: [knowledgeSourcesTable.accountId],
+      references: [accountsTable.id]
+    }),
+    documents: many(knowledgeDocumentsTable),
+    crawls: many(knowledgeCrawlsTable)
+  })
+)
+
+export const knowledgeCrawlsRelations = relations(
+  knowledgeCrawlsTable,
+  ({ one }) => ({
+    source: one(knowledgeSourcesTable, {
+      fields: [knowledgeCrawlsTable.sourceId],
+      references: [knowledgeSourcesTable.id]
+    })
+  })
+)
+
 export const knowledgeDocumentsRelations = relations(
   knowledgeDocumentsTable,
   ({ one, many }) => ({
     account: one(accountsTable, {
       fields: [knowledgeDocumentsTable.accountId],
       references: [accountsTable.id]
+    }),
+    source: one(knowledgeSourcesTable, {
+      fields: [knowledgeDocumentsTable.sourceId],
+      references: [knowledgeSourcesTable.id]
     }),
     chunks: many(documentChunksTable)
   })

@@ -5,6 +5,7 @@ import {
   goalsTable,
   ideasTable,
   knowledgeDocumentsTable,
+  knowledgeSourcesTable,
   newslettersTable,
   offeringsTable,
   platformConnectionsTable,
@@ -55,7 +56,9 @@ import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-
  *   open ideas rejected, sample posts switched off, extra offerings switched
  *   off, auto-publish turned off on connected accounts;
  * - removed: the knowledge documents picked in the review (their embeddings
- *   go with them), profile insights, untouched newsletter suggestions, extra
+ *   go with them), the old company's own website in the knowledge base
+ *   (with its crawled pages; the new website is crawled after the switch),
+ *   profile insights, untouched newsletter suggestions, extra
  *   audiences, the schedule's goal picks, and the brand theme when picked;
  * - kept as they are: posts, publications, runs and their research, and
  *   newsletters the user acted on.
@@ -121,6 +124,8 @@ export type SwitchSummary = {
   goal: 'created' | 'reactivated' | null
   goalsPaused: number
   knowledgeRemoved: number
+  /** The old company's own websites removed from the knowledge base. */
+  websitesRemoved: number
   ideasRejected: number
   samplePostsRetired: number
   insightsCleared: number
@@ -251,7 +256,13 @@ export async function switchPreview(
         sourceUrl: knowledgeDocumentsTable.sourceUrl
       })
       .from(knowledgeDocumentsTable)
-      .where(eq(knowledgeDocumentsTable.accountId, accountId))
+      .where(
+        and(
+          eq(knowledgeDocumentsTable.accountId, accountId),
+          // Pages crawled from a website go with their website, not one by one.
+          ne(knowledgeDocumentsTable.sourceType, 'site')
+        )
+      )
       .orderBy(asc(knowledgeDocumentsTable.createdAt)),
     database
       .select({ n: count() })
@@ -563,6 +574,27 @@ export async function switchIdentityData(
             )
             .returning({ id: knowledgeDocumentsTable.id })
         : []
+    // The old company's own website goes with its crawled pages, and so do
+    // the sources of the documents removed above.
+    const websitesRemoved = await tx
+      .delete(knowledgeSourcesTable)
+      .where(
+        and(
+          eq(knowledgeSourcesTable.accountId, accountId),
+          eq(knowledgeSourcesTable.kind, 'website'),
+          eq(knowledgeSourcesTable.isOwn, true)
+        )
+      )
+      .returning({ id: knowledgeSourcesTable.id })
+    await tx
+      .delete(knowledgeSourcesTable)
+      .where(
+        and(
+          eq(knowledgeSourcesTable.accountId, accountId),
+          ne(knowledgeSourcesTable.kind, 'website'),
+          sql`not exists (select 1 from knowledge_documents d where d.source_id = ${knowledgeSourcesTable.id})`
+        )
+      )
 
     // Ideas written for the old company are rejected, not deleted: they stay
     // under Rejected, and no run waits on them. No feedback row is written,
@@ -649,6 +681,7 @@ export async function switchIdentityData(
       goal,
       goalsPaused: goalsPaused.length,
       knowledgeRemoved: knowledgeRemoved.length,
+      websitesRemoved: websitesRemoved.length,
       ideasRejected: ideasRejected.length,
       samplePostsRetired: samplePostsRetired.length,
       insightsCleared: clearedIds.length,

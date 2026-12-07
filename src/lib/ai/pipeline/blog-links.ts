@@ -1,19 +1,21 @@
 import 'server-only'
 
 import { db } from '@/db'
-import { blogsTable } from '@/db/schema'
+import { blogsTable, knowledgeDocumentsTable, knowledgeSourcesTable } from '@/db/schema'
 import { buildLinkCandidates, parseSitemap } from '@/lib/blogs/link-candidates'
 import type { LinkCandidate, RelatedDraft } from '@/lib/blogs/types'
 import { BROWSER_HEADERS } from '@/lib/scraper'
 import { extractSiteLinks } from '@/lib/site-links'
-import { eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import type { GenerationContext } from '../context-blocks'
 
 /**
- * The pages of the identity's site a blog could link to, read while the
- * research runs: its homepage's links, its sitemap (one child sitemap when
- * it is an index), its offerings and knowledge pages, and its published
- * blogs. Never fails: whatever cannot be read in time adds nothing.
+ * The pages of the identity's site a blog could link to, gathered while the
+ * research runs: the pages of its own website read into the knowledge base
+ * (titles and summaries, nothing fetched), or when it has none, its
+ * homepage's links and its sitemap (one child sitemap when it is an index)
+ * read live; its offerings and knowledge pages; and its published blogs.
+ * Never fails: whatever cannot be read in time adds nothing.
  */
 
 /** How long reading the site may take, all of it. */
@@ -34,6 +36,18 @@ export type LinkGatherDeps = {
   ) => Promise<
     Array<{ id: string; title: string; status: string; publishedUrl: string | null }>
   >
+  /** The own website's pages in the knowledge base, most important first. */
+  loadCrawledPages?: (
+    accountId: string
+  ) => Promise<Array<{ url: string; title: string; description: string | null }>>
+}
+
+const bareHostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '').toLowerCase()
+  } catch {
+    return null
+  }
 }
 
 const quietly = async <T>(work: () => Promise<T>, fallback: T): Promise<T> => {
@@ -80,15 +94,25 @@ export async function gatherLinkCandidatesWith(
       origin = null
     }
   }
+  // A crawled own website stands in for the live homepage and sitemap.
+  const site = origin ? bareHostOf(origin) : null
+  const crawled =
+    site && deps.loadCrawledPages
+      ? (await quietly(() => deps.loadCrawledPages!(ctx.account.id), [])).filter(
+          page => bareHostOf(page.url) === site
+        )
+      : []
+  const live = origin && crawled.length === 0 ? origin : null
   const [home, sitemap, blogs] = await Promise.all([
-    origin ? quietly(() => deps.fetchText(`${origin}/`, signal), null) : null,
-    origin ? quietly(() => sitemapUrls(deps, origin!, signal), []) : [],
+    live ? quietly(() => deps.fetchText(`${live}/`, signal), null) : null,
+    live ? quietly(() => sitemapUrls(deps, live, signal), []) : [],
     quietly(() => deps.loadBlogs(ctx.account.id), [])
   ])
   return buildLinkCandidates({
     website: origin,
     homeLinks: home ? extractSiteLinks(home.text, home.url) : [],
     sitemapUrls: sitemap,
+    crawledPages: crawled,
     offerings: ctx.offerings.map(o => ({
       name: o.name,
       url: o.url ?? null,
@@ -124,7 +148,28 @@ const DEFAULT_DEPS: LinkGatherDeps = {
       })
       .from(blogsTable)
       .where(eq(blogsTable.accountId, accountId))
-      .limit(200)
+      .limit(200),
+  loadCrawledPages: async accountId => {
+    const rows = await db
+      .select({
+        url: knowledgeDocumentsTable.canonicalUrl,
+        title: knowledgeDocumentsTable.title,
+        description: knowledgeDocumentsTable.summary
+      })
+      .from(knowledgeDocumentsTable)
+      .innerJoin(knowledgeSourcesTable, eq(knowledgeSourcesTable.id, knowledgeDocumentsTable.sourceId))
+      .where(
+        and(
+          eq(knowledgeDocumentsTable.accountId, accountId),
+          eq(knowledgeDocumentsTable.status, 'active'),
+          eq(knowledgeSourcesTable.kind, 'website'),
+          eq(knowledgeSourcesTable.isOwn, true)
+        )
+      )
+      .orderBy(desc(knowledgeDocumentsTable.priority), desc(knowledgeDocumentsTable.changedAt))
+      .limit(150)
+    return rows.flatMap(r => (r.url ? [{ url: r.url, title: r.title, description: r.description }] : []))
+  }
 }
 
 export function gatherLinkCandidates(

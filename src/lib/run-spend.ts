@@ -86,13 +86,14 @@ export interface AccountUsageSummary {
   posts: number
   /**
    * The spending limits (src/lib/ai/spend.ts): the owner's over 30 days and
-   * 24 hours, on every identity they own, and this identity's inbox's over
-   * 24 hours.
+   * 24 hours, on every identity they own, and this identity's inbox's and
+   * knowledge base's over 24 hours.
    */
   limits: {
     window: SpendAgainstLimit
     day: SpendAgainstLimit
     inboxDay: SpendAgainstLimit
+    knowledgeDay: SpendAgainstLimit
   }
 }
 
@@ -141,6 +142,10 @@ export async function getAccountUsageSummary(
       inboxDay: {
         spentUsd: counters?.inboxDayUsd ?? 0,
         limitUsd: limits.inboxDayUsd
+      },
+      knowledgeDay: {
+        spentUsd: counters?.knowledgeDayUsd ?? 0,
+        limitUsd: limits.knowledgeDayUsd
       }
     }
   }

@@ -2,13 +2,17 @@ import { SetupShell } from '@/components/account-setup/setup-shell'
 import { db } from '@/db'
 import { intelMentionsTable, knowledgeDocumentsTable } from '@/db/schema'
 import { requireIdentity } from '@/lib/identity'
+import { scopeForRow } from '@/lib/knowledge/scope'
+import { listWebsiteSources } from '@/lib/knowledge/sources'
 import { parsePage } from '@/lib/pagination'
-import { count, desc, eq } from 'drizzle-orm'
+import { and, count, desc, eq, ne } from 'drizzle-orm'
+import { env } from '~/env'
 import { isOldNews } from '~/lib/intel/settings'
 import { KnowledgeClient } from './knowledge-client'
 import { KnowledgeViews, parseKnowledgeView } from './knowledge-views'
 import { loadNewsletterStories, parseNewsletterQuery } from './newsletter-data'
 import { NewsletterKnowledge } from './newsletter-knowledge'
+import { WebsiteKnowledge } from './website-knowledge'
 
 export default async function KnowledgePage({
   searchParams
@@ -20,11 +24,23 @@ export default async function KnowledgePage({
   const params = await searchParams
   const view = parseKnowledgeView(params.view)
 
-  const [[documents], [stories]] = await Promise.all([
+  // Website pages (sourceType 'site') are listed under Websites, not here.
+  const notSitePage = ne(knowledgeDocumentsTable.sourceType, 'site')
+  const [[documents], [websitePages], [stories]] = await Promise.all([
     db
       .select({ n: count() })
       .from(knowledgeDocumentsTable)
-      .where(eq(knowledgeDocumentsTable.accountId, id)),
+      .where(and(eq(knowledgeDocumentsTable.accountId, id), notSitePage)),
+    db
+      .select({ n: count() })
+      .from(knowledgeDocumentsTable)
+      .where(
+        and(
+          eq(knowledgeDocumentsTable.accountId, id),
+          eq(knowledgeDocumentsTable.sourceType, 'site'),
+          eq(knowledgeDocumentsTable.status, 'active')
+        )
+      ),
     db
       .select({ n: count() })
       .from(intelMentionsTable)
@@ -34,9 +50,27 @@ export default async function KnowledgePage({
     <KnowledgeViews
       view={view}
       documents={documents?.n ?? 0}
+      websitePages={websitePages?.n ?? 0}
       stories={stories?.n ?? 0}
     />
   )
+
+  if (view === 'websites') {
+    // requireIdentity found the signed-in user's own identity.
+    const sources = await listWebsiteSources(scopeForRow({ accountId: account.id }))
+    // Nothing here is a form with Edit and Save: each website has its own
+    // buttons. Keyed by view, like the newsletters view below.
+    return (
+      <SetupShell key="websites" account={account}>
+        {views}
+        <WebsiteKnowledge
+          initialSources={sources}
+          ownWebsiteUrl={account.websiteUrl ?? null}
+          crawlingOn={env.KNOWLEDGE_CRAWL !== 'off'}
+        />
+      </SetupShell>
+    )
+  }
 
   if (view === 'newsletters') {
     const query = parseNewsletterQuery(params.q)
@@ -74,7 +108,7 @@ export default async function KnowledgePage({
       createdAt: knowledgeDocumentsTable.createdAt
     })
     .from(knowledgeDocumentsTable)
-    .where(eq(knowledgeDocumentsTable.accountId, id))
+    .where(and(eq(knowledgeDocumentsTable.accountId, id), notSitePage))
     .orderBy(desc(knowledgeDocumentsTable.createdAt))
 
   return (

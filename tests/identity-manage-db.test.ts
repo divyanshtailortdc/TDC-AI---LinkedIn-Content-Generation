@@ -11,6 +11,7 @@ import {
   IdentityDeleteBlockedError,
   listIdentityOverviews
 } from '../src/lib/identity-manage'
+import { insertKnowledgeSource } from './support/knowledge-fixtures'
 
 // Runs against the local development database. Everything it makes hangs off
 // two test users, removed at the end (accounts cascade from them).
@@ -93,6 +94,7 @@ describe(
       ])
       await db.insert(schema.knowledgeDocumentsTable).values({
         accountId: zomatoId,
+        sourceId: await insertKnowledgeSource(db, zomatoId),
         title: 'About Zomato',
         sourceType: 'text',
         content: 'Food delivery'

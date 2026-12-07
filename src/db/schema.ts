@@ -10,6 +10,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  smallint,
   text,
   type AnyPgColumn,
   timestamp,
@@ -93,6 +94,24 @@ import {
 import type { LintFinding } from '../lib/lint/run-linter'
 import type { CallUsage } from '../lib/ai/usage'
 import type { SignalKind, SourceRating } from '../lib/research/source-credibility'
+import {
+  CRAWL_STATUSES,
+  CRAWL_TRIGGERS,
+  KNOWLEDGE_DOCUMENT_STATUSES,
+  KNOWLEDGE_SOURCE_KINDS,
+  KNOWLEDGE_SOURCE_STATUSES,
+  type ChunkKind,
+  type CrawlStatus,
+  type CrawlTrigger,
+  type KnowledgeCrawlState,
+  type KnowledgeCrawlStats,
+  type KnowledgeDocumentStatus,
+  type KnowledgeSourceKind,
+  type KnowledgeSourceSettings,
+  type KnowledgeSourceStatus,
+  type PageStructuredData,
+  type PageType
+} from '../lib/knowledge/types'
 import { authUsersTable } from './auth-schema'
 
 export * from './auth-schema'
@@ -127,6 +146,10 @@ export const commonFieldDefs = {
 const tsvector = customType<{ data: string }>({
   dataType: () => 'tsvector'
 })
+
+/** `values` as a SQL list for a check constraint; they are constants, not input. */
+const sqlList = (values: readonly string[]) =>
+  sql.raw(values.map(v => `'${v}'`).join(', '))
 
 // ---------------------------------------------------------------------------
 // 1. Accounts — persona/profile identity
@@ -304,21 +327,106 @@ export const audiencesTable = pgTable('audiences', {
 )
 
 // ---------------------------------------------------------------------------
-// 6. Knowledge Documents (1:N with Account) — grounded fact base
+// 6. Knowledge Sources (1:N with Account) — where knowledge comes from
 // ---------------------------------------------------------------------------
 
+/**
+ * A website, a page, pasted text or a newsletter archive. A website source
+ * owns many documents (its pages); every other kind owns one. The knowledge
+ * pass (src/lib/knowledge/refresh) discovers and refreshes the crawled kinds.
+ * Design: docs/KNOWLEDGE_BASE_RAG.md.
+ */
+export const knowledgeSourcesTable = pgTable(
+  'knowledge_sources',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 20 }).$type<KnowledgeSourceKind>().notNull(),
+    // The site's root or the page's address; null for pasted text.
+    url: text('url'),
+    // Bare host (no www): politeness per host, the own-site check.
+    host: text('host'),
+    label: text('label').notNull(),
+    // The identity's own site: its pages rate as official sources.
+    isOwn: boolean('is_own').default(false).notNull(),
+    settings: jsonb('settings').$type<KnowledgeSourceSettings>().notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<KnowledgeSourceStatus>()
+      .default('active')
+      .notNull(),
+    // Queue fields: due for discovery, and claimed by a pass.
+    nextRefreshAt: commonFieldDefs.date('next_refresh_at'),
+    lockedAt: commonFieldDefs.date('locked_at'),
+    lastRefreshAt: commonFieldDefs.date('last_refresh_at'),
+    lastSuccessAt: commonFieldDefs.date('last_success_at'),
+    consecutiveFailures: integer('consecutive_failures').default(0).notNull(),
+    lastError: text('last_error'),
+    crawlState: jsonb('crawl_state')
+      .$type<KnowledgeCrawlState>()
+      .default({})
+      .notNull(),
+    pageCount: integer('page_count').default(0).notNull(),
+    chunkCount: integer('chunk_count').default(0).notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('knowledge_sources_account_idx').on(table.accountId),
+    index('knowledge_sources_due_idx').on(table.status, table.nextRefreshAt),
+    uniqueIndex('knowledge_sources_account_url_uq')
+      .on(table.accountId, table.kind, table.url)
+      .where(sql`url is not null`),
+    check(
+      'knowledge_sources_kind_check',
+      sql`${table.kind} in (${sqlList(KNOWLEDGE_SOURCE_KINDS)})`
+    ),
+    check(
+      'knowledge_sources_status_check',
+      sql`${table.status} in (${sqlList(KNOWLEDGE_SOURCE_STATUSES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 6a. Knowledge Documents (1:N with Knowledge Sources) — grounded fact base
+// ---------------------------------------------------------------------------
+
+/**
+ * One page or one pasted text, and for crawled pages also a queue item (as
+ * an intel_articles row is). Only active documents have chunks.
+ */
 export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
   id: commonFieldDefs.id(),
   accountId: uuid('account_id')
     .notNull()
     .references(() => accountsTable.id, { onDelete: 'cascade' }),
+  sourceId: uuid('source_id')
+    .notNull()
+    .references(() => knowledgeSourcesTable.id, { onDelete: 'cascade' }),
   title: text('title').notNull(),
+  // url | artifact | newsletter | site (a crawled page). Superseded by the
+  // source's kind; kept so older readers keep working.
   sourceType: varchar('source_type', { length: 20 }).notNull(),
   sourceUrl: text('source_url'),
+  // The page's key within its source: tracking parameters and fragment
+  // removed; rel=canonical folds duplicate addresses into one row.
+  canonicalUrl: text('canonical_url'),
+  status: varchar('status', { length: 20 })
+    .$type<KnowledgeDocumentStatus>()
+    .default('active')
+    .notNull(),
+  pageType: varchar('page_type', { length: 20 }).$type<PageType>(),
+  language: varchar('language', { length: 12 }),
+  structured: jsonb('structured').$type<PageStructuredData>(),
+  // Cleaned main text as markdown; '' for a page not read yet.
   content: text('content').notNull(),
+  // sha256 of the cleaned text: the change detector.
   contentHash: varchar('content_hash', { length: 64 }),
   author: text('author'),
   publishedAt: commonFieldDefs.date('published_at'),
+  // The page's own dateModified.
+  modifiedAt: commonFieldDefs.date('modified_at'),
   wordCount: integer('word_count').default(0).notNull(),
   summary: text('summary'),
   topics: jsonb('topics').$type<string[]>().default([]),
@@ -327,10 +435,43 @@ export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
   keyClaims: jsonb('key_claims')
     .$type<Array<{ claim: string; quote: string; confidence?: number }>>()
     .default([]),
+  // Crawl validators and history.
+  etag: text('etag'),
+  lastModified: text('last_modified'),
+  sitemapLastmod: commonFieldDefs.date('sitemap_lastmod'),
+  // Last read that got an answer; last time the text changed; last crawl
+  // that found the address in a sitemap or a link.
+  fetchedAt: commonFieldDefs.date('fetched_at'),
+  changedAt: commonFieldDefs.date('changed_at'),
+  lastSeenAt: commonFieldDefs.date('last_seen_at'),
+  goneAt: commonFieldDefs.date('gone_at'),
+  redirectedTo: text('redirected_to'),
+  // Discovery: 100 home, 80 navigation, 60 key pages, 40 posts, 20 the rest.
+  priority: smallint('priority').default(0).notNull(),
+  // Links followed from the homepage to reach it (sites without a sitemap).
+  depth: smallint('depth').default(0).notNull(),
+  // Refreshes in a row that found no change: later refreshes come less often.
+  unchangedStreak: integer('unchanged_streak').default(0).notNull(),
+  // Queue: when the pass next reads the page, and its claim.
+  refreshDueAt: commonFieldDefs.date('refresh_due_at'),
+  attempts: integer('attempts').default(0).notNull(),
+  lockedAt: commonFieldDefs.date('locked_at'),
+  lastError: text('last_error'),
   ...commonFieldDefs.dates
 },
   table => [
-    index('knowledge_documents_account_idx').on(table.accountId)
+    index('knowledge_documents_account_idx').on(table.accountId),
+    index('knowledge_documents_source_idx').on(table.sourceId, table.status),
+    index('knowledge_documents_due_idx')
+      .on(table.refreshDueAt)
+      .where(sql`status in ('pending', 'active', 'failed')`),
+    uniqueIndex('knowledge_documents_source_url_uq')
+      .on(table.sourceId, table.canonicalUrl)
+      .where(sql`canonical_url is not null`),
+    check(
+      'knowledge_documents_status_check',
+      sql`${table.status} in (${sqlList(KNOWLEDGE_DOCUMENT_STATUSES)})`
+    )
   ]
 )
 
@@ -341,6 +482,13 @@ export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
 /** Must match the output size of `EMBEDDING_MODEL_ID` in `~/lib/ai`. */
 export const EMBEDDING_DIMENSIONS = 1536
 
+/**
+ * A searchable piece of an active document. Searches are scoped to one
+ * identity and exact (filter first, then distance), so there is no vector
+ * index: see docs/KNOWLEDGE_BASE_RAG.md §7. The embedding is null until it
+ * is made (no model configured, or the spend limit reached); such a chunk is
+ * found by keyword only until the knowledge pass embeds it.
+ */
 export const documentChunksTable = pgTable(
   'document_chunks',
   {
@@ -351,27 +499,91 @@ export const documentChunksTable = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // Copied from the document, for filters without a join.
+    sourceId: uuid('source_id'),
+    pageType: varchar('page_type', { length: 20 }).$type<PageType>(),
+    kind: varchar('kind', { length: 12 })
+      .$type<ChunkKind>()
+      .default('section')
+      .notNull(),
+    // "Pricing › Enterprise"
+    headingPath: text('heading_path'),
     chunkIndex: integer('chunk_index').notNull(),
     content: text('content').notNull(),
+    // sha256 of the embedding input: a re-index reuses the vector.
+    contentHash: varchar('content_hash', { length: 64 }),
+    tokenCount: integer('token_count'),
+    // The page's published or modified date, for freshness.
+    docDate: commonFieldDefs.date('doc_date'),
     embedding: vector('embedding', {
       dimensions: EMBEDDING_DIMENSIONS
-    }).notNull(),
-    embeddingModel: varchar('embedding_model', { length: 100 }).notNull(),
+    }),
+    embeddingModel: varchar('embedding_model', { length: 100 }),
+    // Headings count more than body text in keyword search.
     searchVector: tsvector('search_vector').generatedAlwaysAs(
-      sql`to_tsvector('simple', coalesce(content, ''))`
+      sql`setweight(to_tsvector('simple', coalesce(heading_path, '')), 'A') || setweight(to_tsvector('simple', coalesce(content, '')), 'B')`
     ),
     createdAt: commonFieldDefs.dates.createdAt
   },
   table => [
-    index('document_chunks_embedding_idx').using(
-      'hnsw',
-      table.embedding.op('vector_cosine_ops')
-    ),
     index('document_chunks_search_idx').using('gin', table.searchVector),
     index('document_chunks_account_idx').on(table.accountId),
+    index('document_chunks_account_doc_idx').on(
+      table.accountId,
+      table.documentId
+    ),
     uniqueIndex('document_chunks_document_chunk_uq').on(
       table.documentId,
       table.chunkIndex
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 6c. Knowledge Crawls (1:N with Knowledge Sources) — one refresh of a source
+// ---------------------------------------------------------------------------
+
+/** When a source was last read and what changed; a crawl spans several passes. */
+export const knowledgeCrawlsTable = pgTable(
+  'knowledge_crawls',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    sourceId: uuid('source_id')
+      .notNull()
+      .references(() => knowledgeSourcesTable.id, { onDelete: 'cascade' }),
+    trigger: varchar('trigger', { length: 20 }).$type<CrawlTrigger>().notNull(),
+    // The user, for manual and agent refreshes.
+    requestedBy: uuid('requested_by').references(() => authUsersTable.id, {
+      onDelete: 'set null'
+    }),
+    status: varchar('status', { length: 20 }).$type<CrawlStatus>().notNull(),
+    stats: jsonb('stats').$type<KnowledgeCrawlStats>().notNull(),
+    // The identity's knowledge spend while the crawl ran.
+    costUsd: numeric('cost_usd', { precision: 14, scale: 8 })
+      .default('0')
+      .notNull(),
+    error: text('error'),
+    startedAt: commonFieldDefs
+      .date('started_at')
+      .defaultNow()
+      .notNull(),
+    finishedAt: commonFieldDefs.date('finished_at')
+  },
+  table => [
+    index('knowledge_crawls_source_idx').on(table.sourceId, table.startedAt),
+    index('knowledge_crawls_open_idx')
+      .on(table.sourceId)
+      .where(sql`status = 'fetching'`),
+    check(
+      'knowledge_crawls_trigger_check',
+      sql`${table.trigger} in (${sqlList(CRAWL_TRIGGERS)})`
+    ),
+    check(
+      'knowledge_crawls_status_check',
+      sql`${table.status} in (${sqlList(CRAWL_STATUSES)})`
     )
   ]
 )
@@ -1134,10 +1346,6 @@ export const brandThemesTable = pgTable('brand_themes', {
 // ---------------------------------------------------------------------------
 // 18. Newsletters (1:N with Account) — publications found by discovery
 // ---------------------------------------------------------------------------
-
-/** `values` as a SQL list for a check constraint; they are constants, not input. */
-const sqlList = (values: readonly string[]) =>
-  sql.raw(values.map(v => `'${v}'`).join(', '))
 
 export const newslettersTable = pgTable(
   'newsletters',
@@ -2336,6 +2544,11 @@ export type NewKnowledgeDocument = typeof knowledgeDocumentsTable.$inferInsert
 
 export type DocumentChunk = typeof documentChunksTable.$inferSelect
 export type NewDocumentChunk = typeof documentChunksTable.$inferInsert
+
+export type KnowledgeSource = typeof knowledgeSourcesTable.$inferSelect
+export type NewKnowledgeSource = typeof knowledgeSourcesTable.$inferInsert
+
+export type KnowledgeCrawl = typeof knowledgeCrawlsTable.$inferSelect
 
 export type Goal = typeof goalsTable.$inferSelect
 export type NewGoal = typeof goalsTable.$inferInsert

@@ -50,6 +50,7 @@ export type AIStage =
   | 'media_post'
   | 'blog_video'
   | 'selection'
+  | 'assistant'
 
 /**
  * Effort is the first quality/cost lever. Ideation and drafting carry the
@@ -133,7 +134,11 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   media_post: { model: defaultModel, effort: 'medium' },
   // Watches a video's frames and reads its transcript for a blog to be
   // written from, while the user waits: careful reading, little reasoning.
-  blog_video: { model: defaultModel, effort: 'low' }
+  blog_video: { model: defaultModel, effort: 'low' },
+  // The knowledge chat (src/lib/knowledge/assistant.ts): answers from search
+  // results and changes websites while the user waits, so it trades depth
+  // for speed, as identity_setup does.
+  assistant: { model: defaultModel, effort: 'low' }
 }
 
 /** The model and effort a stage runs at. */
@@ -219,6 +224,22 @@ export function getEmbeddingModel(): EmbeddingModelHandle | null {
     model: gatewayClient.embeddingModel(EMBEDDING_MODEL_ID),
     modelId: EMBEDDING_MODEL_ID
   }
+}
+
+export interface RerankModelHandle {
+  model: ReturnType<NonNullable<typeof gatewayClient>['rerankingModel']>
+  modelId: string
+}
+
+/**
+ * The reranking model for knowledge search (KNOWLEDGE_RERANK_MODEL, e.g.
+ * voyage/rerank-2.5-lite), or null when none is set or there is no gateway
+ * key: results then keep their hybrid order.
+ */
+export function getRerankModel(): RerankModelHandle | null {
+  const modelId = env.KNOWLEDGE_RERANK_MODEL?.trim()
+  if (!gatewayClient || !modelId) return null
+  return { model: gatewayClient.rerankingModel(modelId), modelId }
 }
 
 export { EPHEMERAL_CACHE } from './ai/cache-breakpoints'

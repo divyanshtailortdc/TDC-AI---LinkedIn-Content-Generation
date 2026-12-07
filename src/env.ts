@@ -37,6 +37,20 @@ export const env = createEnv({
     // received email and the articles it links to, which anyone who knows
     // the address can start. Past it, email is read without AI summaries.
     AI_INBOX_DAILY_LIMIT_USD: z.coerce.number().positive().default(2),
+    // What one identity's knowledge base may spend on AI over any 24 hours:
+    // summarising and embedding the pages its crawls read (a 500-page first
+    // crawl costs about $0.30). Past it, pages are kept with a summary written
+    // without AI and embedded later (src/lib/knowledge).
+    AI_KNOWLEDGE_DAILY_LIMIT_USD: z.coerce.number().positive().default(1),
+    // 'off' stops the knowledge pass: no website is discovered or refreshed.
+    // Pasted text and saved pages stay searchable.
+    KNOWLEDGE_CRAWL: z.enum(['on', 'off']).default('on'),
+    // A gateway reranking model for knowledge search, e.g.
+    // voyage/rerank-2.5-lite. Unset: results keep their hybrid (RRF) order.
+    KNOWLEDGE_RERANK_MODEL: z.string().optional(),
+    // Jina Reader key, sent as a bearer token: without one, Jina rate-limits
+    // reads, which crawls of pages built in the browser need.
+    JINA_API_KEY: z.string().optional(),
     CRON_SECRET: z.string().optional(),
 
     // Authentication (see docs/AUTHENTICATION.md). Better Auth refuses to
@@ -167,6 +181,10 @@ export const env = createEnv({
     AI_SPEND_LIMIT_USD: process.env.AI_SPEND_LIMIT_USD,
     AI_DAILY_SPEND_LIMIT_USD: process.env.AI_DAILY_SPEND_LIMIT_USD,
     AI_INBOX_DAILY_LIMIT_USD: process.env.AI_INBOX_DAILY_LIMIT_USD,
+    AI_KNOWLEDGE_DAILY_LIMIT_USD: process.env.AI_KNOWLEDGE_DAILY_LIMIT_USD,
+    KNOWLEDGE_CRAWL: process.env.KNOWLEDGE_CRAWL,
+    KNOWLEDGE_RERANK_MODEL: process.env.KNOWLEDGE_RERANK_MODEL,
+    JINA_API_KEY: process.env.JINA_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,

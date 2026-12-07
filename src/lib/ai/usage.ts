@@ -200,6 +200,42 @@ export function readEmbeddingUsage(
   }
 }
 
+/** Reranking list prices per million tokens (query and documents). */
+const RERANK_RATES: Record<string, number> = {
+  'voyage/rerank-2.5-lite': 0.02,
+  'voyage/rerank-2.5': 0.05,
+  'cohere/rerank-v5-fast': 0.02
+}
+
+/**
+ * Tokens and cost of one `rerank`. The SDK reports no token usage for it, so
+ * tokens are estimated (about four characters a token, the query counted
+ * once per document as rerankers bill it), and the gateway's billed cost is
+ * used when it reports one.
+ */
+export function readRerankUsage(
+  result: { providerMetadata?: unknown },
+  modelId: string,
+  input: { query: string; documents: string[] }
+): CallUsage {
+  const queryTokens = Math.ceil(input.query.length / 4)
+  const tokens = input.documents.reduce(
+    (sum, doc) => sum + queryTokens + Math.ceil(doc.length / 4),
+    0
+  )
+  const billed = readGatewayCost(result.providerMetadata)
+  return {
+    ...EMPTY_USAGE,
+    calls: 1,
+    inputTokens: tokens,
+    noCacheInputTokens: tokens,
+    totalTokens: tokens,
+    costUsd: billed ?? (tokens / 1_000_000) * (RERANK_RATES[modelId] ?? 0),
+    billedCalls: billed === null ? 0 : 1,
+    estimatedCalls: billed === null ? 1 : 0
+  }
+}
+
 /** Cost of one image generation, when the gateway reported it. */
 export function readImageCost(result: { providerMetadata?: unknown }): CallUsage {
   const billed = readGatewayCost(result.providerMetadata)
