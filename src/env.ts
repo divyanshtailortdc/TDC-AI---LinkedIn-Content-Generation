@@ -14,7 +14,7 @@ export const env = createEnv({
     DATABASE_URL: z
       .string()
       .default(
-        'postgresql://postgres:postgres@localhost:5432/tdc_linkedin_engine'
+        'postgresql://postgres:postgres@192.168.3.33:5432/tdc-linkedin'
       ),
     ANTHROPIC_API_KEY: z.string().optional(),
     SERPER_API_KEY: z.string().optional(),
