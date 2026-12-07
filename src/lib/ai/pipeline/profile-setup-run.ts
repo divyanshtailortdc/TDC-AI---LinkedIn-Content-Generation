@@ -344,8 +344,8 @@ export async function analyzeIdentitySetup(
   /** What is known about an existing identity: the platforms it posts on. */
   known: { platforms?: PlatformId[] } = {},
   /**
-   * For an identity being created: the same model call also writes the goals
-   * it is saved with (starterGoals), so no goal call is needed afterwards.
+   * For an identity being created: the analysis also writes the goals it is
+   * saved with (starterGoals), so no goal call is needed afterwards.
    */
   options: { starterGoals?: boolean } = {}
 ): Promise<IdentitySetupAnalysis> {

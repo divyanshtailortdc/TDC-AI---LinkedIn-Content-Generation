@@ -439,7 +439,8 @@ function entrySchema() {
  * Preferences sections, and one `missing` list. With a fields list and a
  * missing list in each section, the schema compiled to a grammar larger than
  * the API accepts once `moreGoals` was added ("The compiled grammar is too
- * large"); merging them left room for about one more list of that size.
+ * large"); merging them left room for about one more list of that size, and
+ * `moreGoals` has since moved to a call of its own (StarterGoalsModelSchema).
  * Measured with debug/setup-grammar/probe.mts (2026-12-07); rerun it after
  * adding to this schema. sectionModelAnswer (./guard) sorts the answer back
  * into one object per section.
@@ -476,30 +477,6 @@ export const IdentitySetupModelSchema = z.object({
     .describe(
       'One entry for each platform under "Where they post" in <choices>: how their posts there should sound. Empty when none are given.'
     ),
-  moreGoals: z
-    .array(
-      z.object({
-        title: z.string(),
-        objectiveType: z.enum(GOAL_OBJECTIVES),
-        keyMessage: z
-          .string()
-          .describe('One sentence: the belief a reader should hold afterwards.'),
-        desiredAction: z
-          .string()
-          .describe('One short action for readers, or an empty string.'),
-        targetUrl: z
-          .string()
-          .describe('A link the user wrote, exactly, or an empty string.'),
-        platforms: z
-          .array(z.enum(SETUP_PLATFORMS))
-          .describe(
-            'The platforms it suits when it suits only some of those they post on; empty for all.'
-          )
-      })
-    )
-    .describe(
-      'Only when <starter_goals> asks for them: goals besides the main one. Otherwise empty.'
-    ),
   knowledge: z.object({
     sources: z.array(
       z.object({
@@ -532,6 +509,40 @@ export const IdentitySetupModelSchema = z.object({
     )
     .describe(
       'Information the user would need to supply, each item with the section it would complete.'
+    )
+})
+
+/**
+ * What the starter-goals call writes (starter-goals.ts), made alongside the
+ * setup call while an identity is created. Not a part of
+ * IdentitySetupModelSchema: with these goals in it, that schema compiled to
+ * a grammar larger than structured output accepts and every analysis failed
+ * ("The compiled grammar is too large"), and it is still near the limit.
+ */
+export const StarterGoalsModelSchema = z.object({
+  moreGoals: z
+    .array(
+      z.object({
+        title: z.string(),
+        objectiveType: z.enum(GOAL_OBJECTIVES),
+        keyMessage: z
+          .string()
+          .describe('One sentence: the belief a reader should hold afterwards.'),
+        desiredAction: z
+          .string()
+          .describe('One short action for readers, or an empty string.'),
+        targetUrl: z
+          .string()
+          .describe('A link the user wrote, exactly, or an empty string.'),
+        platforms: z
+          .array(z.enum(SETUP_PLATFORMS))
+          .describe(
+            'The platforms it suits when it suits only some of those they post on; empty for all.'
+          )
+      })
+    )
+    .describe(
+      'The most important goal first; empty when the input supports none.'
     )
 })
 
@@ -741,7 +752,7 @@ export type IdentitySetupAnalysis = {
   suggestions: IdentitySetupSuggestions
   /**
    * The goals a new identity is created with (the main goal first), written
-   * by the same call; only for an analysis made before the identity exists.
+   * by the same analysis; only for one made before the identity exists.
    */
   starterGoals?: StarterGoal[]
   warnings: string[]

@@ -372,7 +372,6 @@ function flatModelOutput() {
     identityType: 'person',
     fields: sections.flatMap(section => sectioned[section].fields),
     styles: [],
-    moreGoals: [],
     knowledge,
     missing: [...sections, 'knowledge' as const].flatMap(section =>
       sectioned[section].missing.map(text => ({ section, text }))

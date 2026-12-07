@@ -12,11 +12,12 @@ import {
 } from './schema'
 
 /**
- * The goals a new identity is created with, from the same setup call that
- * writes its profile: the main goal (`suggestions.goals`, already checked by
- * the guard) and the model's `moreGoals`, checked here the way the main one
- * is. Nothing here calls a model; the Goals page's "Suggest goals" stays for
- * later.
+ * The goals a new identity is created with: the setup call's main goal
+ * (`suggestions.goals`, already checked by the guard), then the starter-goals
+ * call's `moreGoals` (StarterGoalsModelSchema), checked here the way the main
+ * one is. That call cannot see the main goal, so one with an objective or
+ * title already taken is dropped. Nothing here calls a model; the Goals
+ * page's "Suggest goals" stays for later.
  */
 
 const text = (value: unknown, max: number) =>
@@ -61,6 +62,9 @@ export function buildStarterGoals(
     if (!title || !keyMessage) continue
     if (!isGoalObjective(goal.objectiveType)) continue
     if (!objectives.includes(goal.objectiveType)) continue
+    // Each goal has an objective of its own; another with a taken one would
+    // repeat the main goal under a new title.
+    if (goals.some(g => g.objectiveType === goal.objectiveType)) continue
     if (
       hasGoalTitle(
         goals.map(g => g.title),

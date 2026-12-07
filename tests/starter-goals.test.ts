@@ -1,6 +1,9 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
-import { buildPrompt } from '../src/lib/ai/skills/profile-setup/prompt'
+import {
+  buildPrompt,
+  buildStarterGoalsPrompt
+} from '../src/lib/ai/skills/profile-setup/prompt'
 import {
   EMPTY_SUGGESTIONS,
   type IdentitySetupSuggestions
@@ -177,11 +180,9 @@ describe('the goals a new identity is created with', () => {
     )
   })
 
-  it('asks the model for them only while an identity is created', () => {
+  it('are asked for by their own prompt, not the setup one', () => {
     assert.match(
-      buildPrompt('I run ClinicBook.', [], undefined, undefined, {
-        starterGoals: true
-      }),
+      buildStarterGoalsPrompt('I run ClinicBook.', []),
       /<starter_goals>/
     )
     assert.doesNotMatch(buildPrompt('I run ClinicBook.', []), /<starter_goals>/)

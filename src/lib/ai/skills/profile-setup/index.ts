@@ -2,7 +2,7 @@ import 'server-only'
 
 import { parseJsonLoosely } from '../../parse-json'
 import { runSkill, SkillError } from '../../run-skill'
-import type { CallUsage } from '../../usage'
+import { addUsage, type CallUsage } from '../../usage'
 import type { ContentStyle } from '@/lib/formats/styles'
 import type { PlatformId } from '@/lib/platforms'
 import {
@@ -15,13 +15,16 @@ import {
 } from './guard'
 import {
   buildPrompt,
+  buildStarterGoalsPrompt,
   INSTRUCTIONS,
+  STARTER_GOALS_INSTRUCTIONS,
   type ResearchFindings,
   type SetupSource
 } from './prompt'
 import { buildStarterGoals } from './starter-goals'
 import {
   IdentitySetupModelSchema,
+  StarterGoalsModelSchema,
   type AnalysisGuidance,
   type IdentitySetupSuggestions,
   type SetupChannelNote,
@@ -50,8 +53,8 @@ export async function suggestSetup(input: {
   /** Cancels the model call. */
   signal?: AbortSignal
   /**
-   * A new identity: the same call also writes the goals it is created with
-   * (see starter-goals.ts), so none needs a call of its own.
+   * A new identity: a second call, made alongside, writes the goals it is
+   * created with (see starter-goals.ts).
    */
   starterGoals?: boolean
 }): Promise<{
@@ -68,6 +71,51 @@ export async function suggestSetup(input: {
   usage: CallUsage
   modelUsed: string
 }> {
+  // Starter goals run alongside, not inside, the setup call: in its schema
+  // they made the compiled grammar too large for structured output. Without
+  // them the identity still starts with the main goal, so their failure is
+  // logged, not shown.
+  const stopGoals = new AbortController()
+  const goalsCall = input.starterGoals
+    ? runSkill({
+        stage: 'identity_setup',
+        instructions: STARTER_GOALS_INSTRUCTIONS,
+        prompt: buildStarterGoalsPrompt(
+          input.description,
+          input.sources,
+          input.guidance,
+          input.research
+        ),
+        schema: StarterGoalsModelSchema,
+        timeoutMs: MODEL_TIMEOUT_MS,
+        maxRetries: 1,
+        abortSignal: AbortSignal.any(
+          [stopGoals.signal, input.signal].filter(
+            (s): s is AbortSignal => s !== undefined
+          )
+        )
+      }).then(
+        result => ({ raw: result.output as unknown, usage: result.usage }),
+        error => {
+          // buildStarterGoals reads goals one by one, as the guard does.
+          const salvaged =
+            error instanceof SkillError ? parseJsonLoosely(error.text) : null
+          // Stopped on purpose (cancelled, or the analysis failed): not news.
+          if (
+            !salvaged &&
+            !stopGoals.signal.aborted &&
+            !input.signal?.aborted
+          ) {
+            console.warn('Starter goals could not be written:', error)
+          }
+          return {
+            raw: salvaged,
+            usage: error instanceof SkillError ? error.usage : undefined
+          }
+        }
+      )
+    : null
+
   let raw: unknown
   let usage: CallUsage
   let modelUsed: string
@@ -79,8 +127,7 @@ export async function suggestSetup(input: {
         input.description,
         input.sources,
         input.guidance,
-        input.research,
-        { starterGoals: input.starterGoals }
+        input.research
       ),
       schema: IdentitySetupModelSchema,
       timeoutMs: MODEL_TIMEOUT_MS,
@@ -96,7 +143,11 @@ export async function suggestSetup(input: {
     // schema can still yield every field that is individually valid.
     const salvaged =
       error instanceof SkillError ? parseJsonLoosely(error.text) : null
-    if (!salvaged) throw error
+    if (!salvaged) {
+      // The analysis failed: its goals would never be used.
+      stopGoals.abort()
+      throw error
+    }
     raw = sectionModelAnswer(salvaged)
     usage = (error as SkillError).usage
     modelUsed = (error as SkillError).modelUsed ?? ''
@@ -136,14 +187,15 @@ export async function suggestSetup(input: {
   const platforms = input.guidance?.platforms ?? []
   const styles = readStyles(raw, platforms)
   const suggestions = scopeGoalPlatforms(guided.suggestions, platforms)
+  const goals = goalsCall ? await goalsCall : null
   return {
     accountType: sanitized.accountType,
     styles,
     channelNotes: readChannelNotes(raw, platforms),
     suggestions,
-    ...(input.starterGoals
+    ...(goals
       ? {
-          starterGoals: buildStarterGoals(raw, suggestions, {
+          starterGoals: buildStarterGoals(goals.raw, suggestions, {
             providedUrls: input.providedUrls,
             // The same text the guard grounds the main goal's figures in.
             figureCorpus: [
@@ -162,7 +214,7 @@ export async function suggestSetup(input: {
       : {}),
     // Advanced choices that could not be used are reported, not dropped quietly.
     warnings: [...warnings, ...guided.warnings],
-    usage,
+    usage: addUsage(usage, goals?.usage),
     modelUsed
   }
 }

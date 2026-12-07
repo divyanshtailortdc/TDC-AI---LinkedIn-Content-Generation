@@ -103,7 +103,7 @@ export async function POST(request: Request) {
         accountId: parsed.data.accountId ?? null
       },
       // Without an identity, it is being created: the goals it starts with
-      // come from this same call.
+      // come from this same analysis.
       () =>
         analyzeIdentitySetup(
           input,

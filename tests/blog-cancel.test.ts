@@ -136,7 +136,10 @@ describe('blog generation cancellation', () => {
           wroteDraft = true
           throw new Error('Should not write after cancel')
         },
-        sleep: async () => {}
+        sleep: async () => {},
+        // The run's time budget counts from claimedAt; a fixed clock keeps
+        // planning in budget whatever day the test runs.
+        now: () => claimedAt.getTime()
       }
     )
 
