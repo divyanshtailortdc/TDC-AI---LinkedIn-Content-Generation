@@ -1,41 +1,55 @@
 'use client'
 
+import {
+  deleteAssistantChat,
+  listAssistantChats,
+  loadAssistantChat
+} from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
 import { FormAlert } from '@/components/form-alert'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { FIELD_CLASS } from '@/components/ui/field'
+import { TimeAgo } from '@/components/ui/time-ago'
+import { shouldContinue } from '@/lib/assistant/continue'
 import { cn } from '@/lib/cn'
 import { useChat } from '@ai-sdk/react'
 import {
   DefaultChatTransport,
   isTextUIPart,
   isToolUIPart,
-  lastAssistantMessageIsCompleteWithApprovalResponses,
   type UIMessage
 } from 'ai'
 import {
+  History,
   Loader2,
   MessageSquarePlus,
   Send,
   Sparkles,
   Square,
+  Trash2,
   X
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AssistantToolPart, changedKnowledge } from './assistant-tool-part'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode
+} from 'react'
+import { browserTimeZone } from './approval-cards'
+import { AssistantToolPart, changedData } from './assistant-tool-part'
 import { ChatMarkdown } from './chat-markdown'
 import { OPEN_ASSISTANT_EVENT } from './open-assistant'
 
 /** As the server cuts a longer one (ASSISTANT_HISTORY_LIMITS.maxUserChars). */
 const MAX_QUESTION_CHARS = 4000
-/** A conversation kept for this tab is dropped when it grows past this. */
-const MAX_STORED_CHARS = 400_000
 
 const STARTERS = [
+  'Write 3 LinkedIn posts for this week',
   'What do we sell, and what does it cost?',
-  'What changed on our website recently?',
-  'Which websites do you read, and when were they last read?'
+  'Schedule my approved posts'
 ]
 
 export interface AssistantIdentity {
@@ -44,16 +58,16 @@ export interface AssistantIdentity {
 }
 
 /**
- * The knowledge chat, on every app page: a panel at the side that answers
- * from the identity's knowledge base and changes the websites it reads
- * (src/lib/knowledge/assistant.ts). Opened from the help button's row. The
- * conversation stays with the browser tab (sessionStorage), per identity,
- * and is sent to /api/assistant/chat with each message.
+ * Robin, on every app page: a panel at the side that takes a request to
+ * published posts through the app's pipeline, and answers from the
+ * identity's knowledge base (src/lib/assistant/agent.ts). Opened from the
+ * help button's row. Chats are saved on the server after every reply; the
+ * tab remembers which one is open, per identity.
  */
 export function AssistantDrawer({ identity }: { identity: AssistantIdentity }) {
   const [open, setOpen] = useState(false)
-  // Mounted on first open and kept, so an answer goes on streaming while
-  // the panel is closed.
+  // Mounted on first open and kept, so an answer (or a run being followed)
+  // goes on while the panel is closed.
   const [started, setStarted] = useState(false)
   const returnFocus = useRef<HTMLElement | null>(null)
 
@@ -73,32 +87,37 @@ export function AssistantDrawer({ identity }: { identity: AssistantIdentity }) {
   }
 
   if (!started) return null
-  return <ChatPanel identity={identity} open={open} onClose={close} />
+  return <RobinPanel identity={identity} open={open} onClose={close} />
 }
 
 /** "Acme's", or "Acme Widgets'" for a name ending in s. */
 const possessive = (name: string) => `${name}${/s$/i.test(name) ? '’' : '’s'}`
 
-const storageKey = (identityId: string) => `knowledge-chat:${identityId}`
+/** A random uuid: a chat's id, and its messages' (the server keeps them). */
+function newId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6]! & 0x0f) | 0x40
+  b[8] = (b[8]! & 0x3f) | 0x80
+  const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
 
-function storedMessages(identityId: string): UIMessage[] {
+const storageKey = (identityId: string) => `robin-chat:${identityId}`
+
+function storedChatId(identityId: string): string | null {
   try {
-    const raw = sessionStorage.getItem(storageKey(identityId))
-    const parsed: unknown = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? (parsed as UIMessage[]) : []
+    return sessionStorage.getItem(storageKey(identityId))
   } catch {
-    return []
+    return null
   }
 }
 
-function storeMessages(identityId: string, messages: UIMessage[]) {
+function storeChatId(identityId: string, chatId: string) {
   try {
-    const json = JSON.stringify(messages)
-    if (messages.length === 0 || json.length > MAX_STORED_CHARS)
-      sessionStorage.removeItem(storageKey(identityId))
-    else sessionStorage.setItem(storageKey(identityId), json)
+    sessionStorage.setItem(storageKey(identityId), chatId)
   } catch {
-    // Storage full or blocked: the chat still works, it just is not kept.
+    // Blocked storage: a reload starts a new chat; saved chats stay listed.
   }
 }
 
@@ -113,7 +132,9 @@ function errorText(error: Error): string {
   return error.message || 'Something went wrong. Please try again.'
 }
 
-function ChatPanel({
+type OpenChat = { id: string; messages: UIMessage[] }
+
+function RobinPanel({
   identity,
   open,
   onClose
@@ -122,45 +143,348 @@ function ChatPanel({
   open: boolean
   onClose: () => void
 }) {
+  // The panel mounts in the browser, on first open: the tab's storage is there.
+  const [stored] = useState(() => storedChatId(identity.id))
+  const [chat, setChat] = useState<OpenChat | null>(() =>
+    stored ? null : { id: newId(), messages: [] }
+  )
+  const [showHistory, setShowHistory] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [loadProblem, setLoadProblem] = useState<string>()
+
+  // The chat this tab had open, from the server; a new one if it is gone.
+  useEffect(() => {
+    if (!stored) return
+    let live = true
+    loadAssistantChat(identity.id, stored)
+      .then(res => {
+        if (!live) return
+        setChat(
+          res.success
+            ? { id: stored, messages: res.messages }
+            : { id: newId(), messages: [] }
+        )
+      })
+      .catch(() => live && setChat({ id: newId(), messages: [] }))
+    return () => {
+      live = false
+    }
+  }, [identity.id, stored])
+
+  useEffect(() => {
+    if (chat) storeChatId(identity.id, chat.id)
+  }, [chat, identity.id])
+
+  const newChat = () => {
+    setLoadProblem(undefined)
+    setChat({ id: newId(), messages: [] })
+    setShowHistory(false)
+  }
+
+  const openChat = async (chatId: string) => {
+    setLoadProblem(undefined)
+    if (chatId === chat?.id) {
+      setShowHistory(false)
+      return
+    }
+    const res = await loadAssistantChat(identity.id, chatId).catch(() => null)
+    if (!res?.success) {
+      setLoadProblem(res?.error ?? 'That chat could not be opened.')
+      return
+    }
+    setChat({ id: chatId, messages: res.messages })
+    setShowHistory(false)
+  }
+
+  return (
+    <aside
+      role="dialog"
+      aria-label="Robin"
+      hidden={!open}
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+        }
+      }}
+      className="border-border bg-surface fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-[460px]"
+    >
+      <header className="border-border flex items-center justify-between gap-3 border-b px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="text-foreground flex items-center gap-2 text-sm font-semibold">
+            <Sparkles aria-hidden className="text-brand h-4 w-4 shrink-0" />
+            Robin
+          </h2>
+          <p className="text-muted truncate text-xs">
+            Content assistant for {identity.name}
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          <HeaderButton label="New chat" onClick={newChat} disabled={busy}>
+            <MessageSquarePlus aria-hidden className="h-4 w-4" />
+          </HeaderButton>
+          <HeaderButton
+            label={showHistory ? 'Back to the chat' : 'Past chats'}
+            pressed={showHistory}
+            onClick={() => setShowHistory(v => !v)}
+            disabled={busy}
+          >
+            <History aria-hidden className="h-4 w-4" />
+          </HeaderButton>
+          <HeaderButton label="Close Robin" onClick={onClose}>
+            <X aria-hidden className="h-4 w-4" />
+          </HeaderButton>
+        </div>
+      </header>
+
+      {showHistory && (
+        <ChatHistory
+          identityId={identity.id}
+          currentId={chat?.id ?? null}
+          problem={loadProblem}
+          onOpen={id => void openChat(id)}
+          onDeleted={id => {
+            if (id === chat?.id) newChat()
+          }}
+        />
+      )}
+      <div hidden={showHistory} className="flex min-h-0 flex-1 flex-col">
+        {chat ? (
+          <ChatSession
+            key={chat.id}
+            identity={identity}
+            chat={chat}
+            open={open && !showHistory}
+            onBusyChange={setBusy}
+          />
+        ) : (
+          <p className="text-muted flex items-center gap-2 p-4 text-xs">
+            <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
+            Opening your chat…
+          </p>
+        )}
+      </div>
+    </aside>
+  )
+}
+
+function HeaderButton({
+  label,
+  onClick,
+  disabled,
+  pressed,
+  children
+}: {
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  pressed?: boolean
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      aria-pressed={pressed}
+      className={cn(
+        'text-muted hover:bg-surface-hover hover:text-foreground rounded-lg p-1.5 transition-colors disabled:opacity-40',
+        pressed && 'bg-surface-hover text-foreground'
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** The identity's saved chats: open one again, or delete it. */
+function ChatHistory({
+  identityId,
+  currentId,
+  problem,
+  onOpen,
+  onDeleted
+}: {
+  identityId: string
+  currentId: string | null
+  problem?: string
+  onOpen: (chatId: string) => void
+  onDeleted: (chatId: string) => void
+}) {
+  const [chats, setChats] =
+    useState<Array<{ id: string; title: string; updatedAt: string }>>()
+  const [error, setError] = useState<string>()
+  const [confirming, setConfirming] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    listAssistantChats(identityId)
+      .then(res => {
+        if (!live) return
+        if (res.success) setChats(res.chats)
+        else setError(res.error)
+      })
+      .catch(() => live && setError('Your chats could not be loaded.'))
+    return () => {
+      live = false
+    }
+  }, [identityId])
+
+  const remove = async (chatId: string) => {
+    setConfirming(null)
+    const res = await deleteAssistantChat(identityId, chatId).catch(() => null)
+    if (!res?.success) {
+      setError(res?.error ?? 'That chat could not be deleted.')
+      return
+    }
+    setChats(now => now?.filter(c => c.id !== chatId))
+    onDeleted(chatId)
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto px-2 py-3 text-sm">
+      <h3 className="text-muted px-2 pb-2 text-xs font-medium">Past chats</h3>
+      {(problem || error) && (
+        <div className="px-2 pb-2">
+          <FormAlert>{problem ?? error}</FormAlert>
+        </div>
+      )}
+      {!chats ? (
+        !error && (
+          <p className="text-muted flex items-center gap-2 px-2 text-xs">
+            <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
+            Loading…
+          </p>
+        )
+      ) : chats.length === 0 ? (
+        <p className="text-muted px-2 text-xs">
+          No saved chats yet. Each chat is saved after Robin answers.
+        </p>
+      ) : (
+        <ul className="space-y-0.5">
+          {chats.map(c => (
+            <li key={c.id} className="group flex items-center gap-1">
+              {confirming === c.id ? (
+                <div className="bg-surface-hover flex flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs">
+                  <span className="min-w-0 truncate">Delete “{c.title}”?</span>
+                  <span className="flex shrink-0 gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void remove(c.id)}
+                      className="h-7 bg-rose-600 px-2.5 text-white hover:bg-rose-700"
+                    >
+                      Delete
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setConfirming(null)}
+                      className="h-7 px-2.5"
+                    >
+                      Keep
+                    </Button>
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(c.id)}
+                    aria-current={c.id === currentId ? 'true' : undefined}
+                    className={cn(
+                      'hover:bg-surface-hover min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left transition-colors',
+                      c.id === currentId && 'bg-surface-hover'
+                    )}
+                  >
+                    <span className="text-foreground block truncate">
+                      {c.title}
+                    </span>
+                    <TimeAgo
+                      value={c.updatedAt}
+                      className="text-muted block text-[11px]"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirming(c.id)}
+                    aria-label={`Delete the chat “${c.title}”`}
+                    title="Delete"
+                    className="text-muted hover:text-foreground hover:bg-surface-hover rounded-lg p-1.5 opacity-60 transition group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Trash2 aria-hidden className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function ChatSession({
+  identity,
+  chat,
+  open,
+  onBusyChange
+}: {
+  identity: AssistantIdentity
+  chat: OpenChat
+  open: boolean
+  onBusyChange: (busy: boolean) => void
+}) {
   const router = useRouter()
   const [question, setQuestion] = useState('')
-  const [initialMessages] = useState(() => storedMessages(identity.id))
-  const [transport] = useState(
-    () =>
-      new DefaultChatTransport({
-        api: '/api/assistant/chat',
-        prepareSendMessagesRequest: ({ messages }) => ({
-          body: { identityId: identity.id, messages }
-        })
+  const [transport] = useState(() => {
+    const timezone = browserTimeZone()
+    return new DefaultChatTransport({
+      api: '/api/assistant/chat',
+      prepareSendMessagesRequest: ({ messages }) => ({
+        body: { identityId: identity.id, chatId: chat.id, messages, timezone }
       })
-  )
+    })
+  })
   const {
     messages,
-    setMessages,
     sendMessage,
     addToolApprovalResponse,
+    addToolOutput,
     stop,
     status,
     error,
     clearError
   } = useChat({
-    id: `knowledge-chat-${identity.id}`,
-    messages: initialMessages,
+    id: `robin-${chat.id}`,
+    messages: chat.messages,
     transport,
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses
+    generateId: newId,
+    sendAutomaticallyWhen: shouldContinue
   })
   const busy = status === 'submitted' || status === 'streaming'
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
-  const refreshed = useRef(new Set<string>())
+  // Calls that changed something are refreshed once; those in a chat opened
+  // again were refreshed when they ran.
+  const refreshed = useRef(
+    new Set(
+      chat.messages.flatMap(m =>
+        m.parts.filter(isToolUIPart).map(p => p.toolCallId)
+      )
+    )
+  )
 
-  // Keep the conversation for this tab once an answer is complete.
   useEffect(() => {
-    if (!busy) storeMessages(identity.id, messages)
-  }, [busy, identity.id, messages])
+    onBusyChange(busy)
+  }, [busy, onBusyChange])
+  useEffect(() => () => onBusyChange(false), [onBusyChange])
 
-  // A website added, re-read, changed or removed: the page behind the chat
-  // shows it (the Websites view, say) without a reload.
+  // A post written or approved, a website added: the page behind the chat
+  // shows it without a reload.
   useEffect(() => {
     let changed = false
     for (const message of messages) {
@@ -168,7 +492,7 @@ function ChatPanel({
       for (const part of message.parts) {
         if (!isToolUIPart(part) || refreshed.current.has(part.toolCallId))
           continue
-        if (!changedKnowledge(part)) continue
+        if (!changedData(part)) continue
         refreshed.current.add(part.toolCallId)
         changed = true
       }
@@ -187,8 +511,8 @@ function ChatPanel({
     if (open) endRef.current?.scrollIntoView({ block: 'end' })
   }, [open, messages, status])
 
-  const ask = (text: string) => {
-    const trimmed = text.trim().slice(0, MAX_QUESTION_CHARS)
+  const ask = (value: string) => {
+    const trimmed = value.trim().slice(0, MAX_QUESTION_CHARS)
     if (!trimmed || busy) return
     clearError()
     setQuestion('')
@@ -200,62 +524,21 @@ function ChatPanel({
     ask(question)
   }
 
-  const newChat = () => {
-    if (busy) void stop()
-    clearError()
-    setMessages([])
-    refreshed.current.clear()
-    inputRef.current?.focus()
-  }
+  const onRespond = useCallback(
+    (id: string, approved: boolean, reason?: string) =>
+      void addToolApprovalResponse({ id, approved, reason }),
+    [addToolApprovalResponse]
+  )
+  const onOutput = useCallback(
+    (toolCallId: string, tool: string, output: unknown) =>
+      void addToolOutput({ tool, toolCallId, output }),
+    [addToolOutput]
+  )
 
   const newest = messages.at(-1)
 
   return (
-    <aside
-      role="dialog"
-      aria-label="Knowledge chat"
-      hidden={!open}
-      onKeyDown={e => {
-        if (e.key === 'Escape') {
-          e.stopPropagation()
-          onClose()
-        }
-      }}
-      className="border-border bg-surface fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-[440px]"
-    >
-      <header className="border-border flex items-center justify-between gap-3 border-b px-4 py-3">
-        <div className="min-w-0">
-          <h2 className="text-foreground flex items-center gap-2 text-sm font-semibold">
-            <Sparkles aria-hidden className="text-brand h-4 w-4 shrink-0" />
-            Knowledge chat
-          </h2>
-          <p className="text-muted truncate text-xs">
-            Answers from {possessive(identity.name)} knowledge base
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={newChat}
-            disabled={messages.length === 0}
-            title="New chat"
-            aria-label="New chat"
-            className="text-muted hover:bg-surface-hover hover:text-foreground rounded-lg p-1.5 transition-colors disabled:opacity-40"
-          >
-            <MessageSquarePlus aria-hidden className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close"
-            aria-label="Close the knowledge chat"
-            className="text-muted hover:bg-surface-hover hover:text-foreground rounded-lg p-1.5 transition-colors"
-          >
-            <X aria-hidden className="h-4 w-4" />
-          </button>
-        </div>
-      </header>
-
+    <>
       <div
         className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-sm"
         aria-live="polite"
@@ -264,10 +547,11 @@ function ChatPanel({
         {messages.length === 0 ? (
           <div className="space-y-3">
             <p className="text-muted text-sm leading-relaxed">
-              Ask about {identity.name}: its products, prices, customers and
-              news, as its websites and saved pages tell it. Each answer links
-              the pages it used. You can also ask to add, read again or remove a
-              website.
+              Ask Robin for posts and it takes them all the way: it finds ideas,
+              you pick the ones to write, the posts are written and checked, and
+              you approve each post and when it goes out. It also answers
+              questions from {possessive(identity.name)} knowledge base, with
+              links to the pages.
             </p>
             <ul className="space-y-2">
               {STARTERS.map(starter => (
@@ -288,11 +572,11 @@ function ChatPanel({
             <Message
               key={message.id}
               message={message}
+              identityId={identity.id}
               isNewest={message === newest}
               busy={busy}
-              onRespond={(id, approved) =>
-                void addToolApprovalResponse({ id, approved })
-              }
+              onRespond={onRespond}
+              onOutput={onOutput}
             />
           ))
         )}
@@ -308,11 +592,11 @@ function ChatPanel({
 
       <form onSubmit={onSubmit} className="border-border border-t p-3">
         <div className="flex items-end gap-2">
-          <label htmlFor="knowledge-chat-question" className="sr-only">
-            Your question
+          <label htmlFor="robin-question" className="sr-only">
+            Your message
           </label>
           <textarea
-            id="knowledge-chat-question"
+            id="robin-question"
             ref={inputRef}
             rows={2}
             value={question}
@@ -328,7 +612,7 @@ function ChatPanel({
                 ask(question)
               }
             }}
-            placeholder="Ask a question…"
+            placeholder="Ask Robin…"
             className={cn(FIELD_CLASS, 'max-h-36 min-h-11 flex-1 resize-none')}
           />
           {busy ? (
@@ -353,34 +637,38 @@ function ChatPanel({
           )}
         </div>
         <p className="text-muted mt-1.5 text-[11px]">
-          Enter sends, Shift+Enter starts a new line. Check important facts on
-          the linked page.
+          Enter sends, Shift+Enter starts a new line. Nothing is approved or
+          published until you click.
         </p>
       </form>
-    </aside>
+    </>
   )
 }
 
 function Message({
   message,
+  identityId,
   isNewest,
   busy,
-  onRespond
+  onRespond,
+  onOutput
 }: {
   message: UIMessage
+  identityId: string
   isNewest: boolean
   busy: boolean
-  onRespond: (approvalId: string, approved: boolean) => void
+  onRespond: (approvalId: string, approved: boolean, reason?: string) => void
+  onOutput: (toolCallId: string, tool: string, output: unknown) => void
 }) {
   if (message.role === 'user') {
-    const text = message.parts
+    const content = message.parts
       .filter(isTextUIPart)
       .map(p => p.text)
       .join('\n')
     return (
       <div className="flex justify-end">
         <p className="bg-accent text-background max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2 whitespace-pre-wrap">
-          {text}
+          {content}
         </p>
       </div>
     )
@@ -398,8 +686,11 @@ function Message({
             <AssistantToolPart
               key={part.toolCallId}
               part={part}
-              canRespond={isNewest && !busy}
+              identityId={identityId}
+              isNewest={isNewest}
+              busy={busy}
               onRespond={onRespond}
+              onOutput={onOutput}
             />
           )
         return null

@@ -26,10 +26,12 @@ import type { GoalPayload } from '@/app/(app)/identity/goals/actions'
  *
  * There are two shapes here:
  *
- * - `IdentitySetupModelSchema` is what the model writes. Every section is a
- *   list of `{ field, value, kind, source, confidence }` entries with no
- *   optional properties, which keeps the schema inside what native structured
- *   output handles and lets one bad entry be dropped without losing the rest.
+ * - `IdentitySetupModelSchema` is what the model writes: one list of
+ *   `{ field, value, kind, source, confidence }` entries for every section,
+ *   with no optional properties, which keeps the schema inside what native
+ *   structured output handles (see its comment) and lets one bad entry be
+ *   dropped without losing the rest. sectionModelAnswer (./guard) sorts it
+ *   into one object per section.
  * - `IdentitySetupSuggestionsSchema` is the canonical, strictly validated
  *   result. Its keys match the database columns and form state, and it is
  *   re-validated whenever suggestions come back from the browser.
@@ -398,13 +400,21 @@ export function fieldLabel(
 // What the model writes
 // ---------------------------------------------------------------------------
 
-function fieldNames<S extends EntrySection>(section: S) {
-  return Object.keys(FIELD_SPECS[section]) as [string, ...string[]]
-}
+const ENTRY_SECTIONS = Object.keys(FIELD_SPECS) as EntrySection[]
 
-function entrySchema(section: EntrySection) {
+/**
+ * The section each field the model writes belongs to. No two sections share
+ * a field name, so the model's one list of fields can be sorted back by name.
+ */
+export const FIELD_SECTION: ReadonlyMap<string, EntrySection> = new Map(
+  ENTRY_SECTIONS.flatMap(section =>
+    Object.keys(FIELD_SPECS[section]).map(field => [field, section] as const)
+  )
+)
+
+function entrySchema() {
   return z.object({
-    field: z.enum(fieldNames(section)),
+    field: z.enum([...FIELD_SECTION.keys()] as [string, ...string[]]),
     value: z
       .string()
       .describe(
@@ -424,22 +434,27 @@ function entrySchema(section: EntrySection) {
   })
 }
 
-const modelMissing = z
-  .array(z.string())
-  .describe(
-    'Information the user would need to supply to complete this section.'
-  )
-
+/**
+ * Flat on purpose: one `fields` list for the Profile, Voice, Goals and
+ * Preferences sections, and one `missing` list. With a fields list and a
+ * missing list in each section, the schema compiled to a grammar larger than
+ * the API accepts once `moreGoals` was added ("The compiled grammar is too
+ * large"); merging them left room for about one more list of that size.
+ * Measured with debug/setup-grammar/probe.mts (2026-12-07); rerun it after
+ * adding to this schema. sectionModelAnswer (./guard) sorts the answer back
+ * into one object per section.
+ */
 export const IdentitySetupModelSchema = z.object({
-  profile: z.object({
-    identityType: z
-      .enum(['person', 'company'])
-      .describe(
-        'The identity every field is written for: the identity type in <choices>, or the one decided from the input.'
-      ),
-    fields: z.array(entrySchema('profile')),
-    missing: modelMissing
-  }),
+  identityType: z
+    .enum(['person', 'company'])
+    .describe(
+      'The identity every field is written for: the identity type in <choices>, or the one decided from the input.'
+    ),
+  fields: z
+    .array(entrySchema())
+    .describe(
+      'Every profile, voice, goals and preferences value, one entry per field.'
+    ),
   styles: z
     .array(
       z.object({
@@ -461,14 +476,6 @@ export const IdentitySetupModelSchema = z.object({
     .describe(
       'One entry for each platform under "Where they post" in <choices>: how their posts there should sound. Empty when none are given.'
     ),
-  voice: z.object({
-    fields: z.array(entrySchema('voice')),
-    missing: modelMissing
-  }),
-  goals: z.object({
-    fields: z.array(entrySchema('goals')),
-    missing: modelMissing
-  }),
   moreGoals: z
     .array(
       z.object({
@@ -493,10 +500,6 @@ export const IdentitySetupModelSchema = z.object({
     .describe(
       'Only when <starter_goals> asks for them: goals besides the main one. Otherwise empty.'
     ),
-  preferences: z.object({
-    fields: z.array(entrySchema('preferences')),
-    missing: modelMissing
-  }),
   knowledge: z.object({
     sources: z.array(
       z.object({
@@ -518,9 +521,18 @@ export const IdentitySetupModelSchema = z.object({
         source: z.string().describe('"description" or the fetched page URL.')
       })
     ),
-    suggestedAdditions: z.array(z.string()),
-    missing: modelMissing
-  })
+    suggestedAdditions: z.array(z.string())
+  }),
+  missing: z
+    .array(
+      z.object({
+        section: z.enum(['profile', 'voice', 'goals', 'preferences', 'knowledge']),
+        text: z.string()
+      })
+    )
+    .describe(
+      'Information the user would need to supply, each item with the section it would complete.'
+    )
 })
 
 // ---------------------------------------------------------------------------

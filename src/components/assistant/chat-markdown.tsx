@@ -1,10 +1,12 @@
+import Link from 'next/link'
 import { Fragment, type ReactNode } from 'react'
 
 /**
- * The little Markdown the knowledge chat writes: paragraphs, bulleted and
- * numbered lists, **bold**, `code` and [links](https://…). Rendered as React
- * elements, never as HTML, and only http(s) links become links, so text from
- * the model (which may quote a web page) cannot inject markup or scripts.
+ * The little Markdown Robin writes: paragraphs, bulleted and numbered lists,
+ * **bold**, `code`, [links](https://…) and links to the app's own pages
+ * ([the post](/posts/…)). Rendered as React elements, never as HTML, and
+ * only http(s) links and paths on this site become links, so text from the
+ * model (which may quote a web page) cannot inject markup or scripts.
  */
 export function ChatMarkdown({ text }: { text: string }) {
   return (
@@ -69,7 +71,7 @@ export function toBlocks(text: string): Block[] {
 }
 
 const INLINE =
-  /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)<]+[^\s)<.,;:!?'"])/g
+  /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/(?![/\\])[^\s)]*)\)|(https?:\/\/[^\s)<]+[^\s)<.,;:!?'"])/g
 
 /** Bold, code and links in one line; everything else is plain text. */
 function inline(line: string): ReactNode[] {
@@ -86,6 +88,17 @@ function inline(line: string): ReactNode[] {
         <code key={key} className="bg-surface-hover rounded px-1 text-[0.9em]">
           {code}
         </code>
+      )
+    else if (href?.startsWith('/'))
+      // A page of this app: opens in place, like any other link in it.
+      out.push(
+        <Link
+          key={key}
+          href={href}
+          className="text-brand-strong underline underline-offset-2 hover:no-underline"
+        >
+          {label}
+        </Link>
       )
     else
       out.push(

@@ -123,8 +123,8 @@ export default async function AppLayout({
             </main>
             <ToastContainer />
             <HelpButton assistant={Boolean(identity) && isAICapable} />
-            {/* The knowledge chat, opened from the help button; keyed so
-              switching identity starts the other identity's chat. */}
+            {/* Robin, the content assistant, opened from the help button;
+              keyed so switching identity opens the other identity's chats. */}
             {identity && isAICapable ? (
               <AssistantDrawer
                 key={identity.id}

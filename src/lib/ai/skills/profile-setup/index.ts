@@ -10,7 +10,8 @@ import {
   readChannelNotes,
   readStyles,
   sanitizeIdentitySetup,
-  scopeGoalPlatforms
+  scopeGoalPlatforms,
+  sectionModelAnswer
 } from './guard'
 import {
   buildPrompt,
@@ -87,7 +88,7 @@ export async function suggestSetup(input: {
       maxRetries: 1,
       abortSignal: input.signal
     })
-    raw = result.output
+    raw = sectionModelAnswer(result.output)
     usage = result.usage
     modelUsed = `${result.providerName} (${result.modelId})`
   } catch (error) {
@@ -96,7 +97,7 @@ export async function suggestSetup(input: {
     const salvaged =
       error instanceof SkillError ? parseJsonLoosely(error.text) : null
     if (!salvaged) throw error
-    raw = salvaged
+    raw = sectionModelAnswer(salvaged)
     usage = (error as SkillError).usage
     modelUsed = (error as SkillError).modelUsed ?? ''
   }

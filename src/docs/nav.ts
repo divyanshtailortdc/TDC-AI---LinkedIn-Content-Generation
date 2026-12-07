@@ -162,6 +162,13 @@ export const DOCS_NAV: DocNavSection[] = [
         slug: 'publishing/blogs',
         description:
           'Long-form, SEO-ready pieces for your website, researched and cited.'
+      },
+      {
+        title: 'Robin',
+        icon: 'sparkles',
+        slug: 'publishing/robin',
+        description:
+          'The content assistant: from a request to published posts, with your approval at each step.'
       }
     ]
   },

@@ -2363,11 +2363,12 @@ export const blogRevisionsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// 28. AI Copilot chats (threads, messages, tool approvals)
+// 28. Assistant chats (threads, messages, tool approvals)
 // ---------------------------------------------------------------------------
-// Unused since 2026-12-04, when the in-app AI Copilot was removed: nothing
-// reads or writes these tables. They stay so no migration drops the chats
-// saved in them; drop all three with a migration once that data can go.
+// Made for the in-app AI Copilot (removed 2026-12-04). Since 2026-12-07 Robin,
+// the content assistant, saves its chats in agent_threads and agent_messages
+// (src/lib/assistant/chats.ts); its approvals are signed instead of stored,
+// so agent_approvals is unused: drop it with a migration once its rows can go.
 
 const AGENT_MESSAGE_ROLES = ['user', 'assistant', 'system'] as const
 
@@ -2379,7 +2380,7 @@ const AGENT_APPROVAL_STATUSES = [
   'expired'
 ] as const
 
-/** A chat thread with the Copilot, for one user and identity. */
+/** A chat with the assistant, for one user and identity. */
 export const agentThreadsTable = pgTable(
   'agent_threads',
   {
@@ -2411,7 +2412,7 @@ export const agentThreadsTable = pgTable(
   ]
 )
 
-/** One message in a Copilot thread, as AI SDK UIMessage parts. */
+/** One message in an assistant chat, as AI SDK UIMessage parts. */
 export const agentMessagesTable = pgTable(
   'agent_messages',
   {
@@ -2441,7 +2442,7 @@ export const agentMessagesTable = pgTable(
   ]
 )
 
-/** The approvals the Copilot asked for before a critical tool ran. */
+/** The approvals the Copilot asked for before a critical tool ran (unused). */
 export const agentApprovalsTable = pgTable(
   'agent_approvals',
   {

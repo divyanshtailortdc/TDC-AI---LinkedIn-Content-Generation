@@ -1,9 +1,9 @@
 import type { UIMessage } from 'ai'
 
 /**
- * What the knowledge chat accepts from the browser and sends to the model.
- * The browser keeps the conversation and sends all of it with every message,
- * so the server cleans it (user messages are text only, nothing claims to be
+ * What Robin's chat accepts from the browser and sends to the model. The
+ * browser keeps the conversation and sends all of it with every message, so
+ * the server cleans it (user messages are text only, nothing claims to be
  * the system) and keeps only the newest part of a long chat, which bounds
  * what one message can cost.
  */
@@ -35,8 +35,8 @@ const isToolPart = (part: Part): part is Part & { state: string } =>
  * What the browser may send. No system messages; user messages are text
  * only. An answer keeps its text, reasoning and tool calls; before the
  * newest message, only the tool calls that finished (one stopped half-way,
- * or a removal left unapproved when the user asked something else, has no
- * result and would break the conversation).
+ * an approval or a pick card left unanswered when the user asked something
+ * else, has no result and would break the conversation).
  */
 export function cleanAssistantMessages(messages: UIMessage[]): UIMessage[] {
   return messages.flatMap((message, index): UIMessage[] => {

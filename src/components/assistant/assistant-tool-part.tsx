@@ -2,54 +2,56 @@
 
 import { listWebsites } from '@/app/(app)/identity/knowledge/website-actions'
 import { Button } from '@/components/button'
+import { CHANGING_TOOLS, isSkillRefusal } from '@/lib/assistant/tool-names'
 import { WEBSITE_KNOWLEDGE_PATH } from '@/lib/knowledge-path'
-import { getToolName, type DynamicToolUIPart, type ToolUIPart } from 'ai'
+import { getToolName } from 'ai'
 import {
   AlertCircle,
   Check,
   FileText,
   Globe,
+  Lightbulb,
+  ListChecks,
   Loader2,
+  PenLine,
+  Play,
   RefreshCw,
   Search,
   Settings2,
+  Target,
   Trash2,
   type LucideIcon
 } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useState, type ReactNode } from 'react'
-
-type Part = ToolUIPart | DynamicToolUIPart
-
-/** The chat's tools that change the knowledge base: the page behind the chat is refreshed after them. */
-export const WRITING_TOOLS = new Set([
-  'addKnowledgeSource',
-  'refreshKnowledgeSource',
-  'updateKnowledgeSource',
-  'excludeKnowledgePage',
-  'removeKnowledgeSource'
-])
+import { useEffect, useState } from 'react'
+import { PostApprovalCard, PublishApprovalCard } from './approval-cards'
+import { DraftProgressCard } from './draft-progress-card'
+import { PickIdeasCard } from './pick-ideas-card'
+import {
+  Line,
+  record,
+  strings,
+  text,
+  toolError,
+  type Part,
+  type ToolCardProps
+} from './tool-line'
 
 type Hit = { title?: string; url?: string | null }
 
-const record = (value: unknown): Record<string, unknown> =>
-  value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-const text = (value: unknown) => (typeof value === 'string' ? value : '')
-
-/** The error a tool returned to the model ("not found", a bad address), if any. */
-function toolError(part: Part): string | null {
-  if (part.state === 'output-error') return part.errorText
-  if (part.state !== 'output-available') return null
-  return text(record(part.output).error) || null
-}
-
 /** Whether a finished tool call changed something (it ran and returned no error). */
-export function changedKnowledge(part: Part): boolean {
+export function changedData(part: Part): boolean {
   return (
-    WRITING_TOOLS.has(getToolName(part)) &&
+    CHANGING_TOOLS.has(getToolName(part)) &&
     part.state === 'output-available' &&
     !toolError(part)
   )
+}
+
+const SKILL_TITLES: Record<string, string> = {
+  'create-posts': 'Create posts',
+  'publish-posts': 'Publish posts',
+  'manage-websites': 'Manage websites'
 }
 
 const VERBS: Record<
@@ -91,21 +93,67 @@ const VERBS: Record<
     icon: Trash2,
     running: 'Removing a website',
     done: 'Removed'
+  },
+  loadSkill: {
+    icon: ListChecks,
+    running: 'Planning the steps',
+    done: 'Planned the steps'
+  },
+  listGoals: {
+    icon: Target,
+    running: 'Checking your goals',
+    done: 'Checked your goals'
+  },
+  listIdeas: {
+    icon: Lightbulb,
+    running: 'Checking your ideas',
+    done: 'Checked your ideas'
+  },
+  listPosts: {
+    icon: FileText,
+    running: 'Checking your posts',
+    done: 'Checked your posts'
+  },
+  getPost: {
+    icon: FileText,
+    running: 'Reading the post',
+    done: 'Read the post'
+  },
+  startIdeaRun: {
+    icon: Play,
+    running: 'Starting an idea run',
+    done: 'Started an idea run'
+  },
+  writePosts: {
+    icon: PenLine,
+    running: 'Starting to write the posts',
+    done: 'Writing the posts'
+  },
+  revisePost: {
+    icon: PenLine,
+    running: 'Rewriting the post',
+    done: 'Rewrote the post'
   }
 }
 
-/** One tool call in an answer: a line saying what was looked up or changed, and the approval for a removal. */
-export function AssistantToolPart({
-  part,
-  canRespond,
-  onRespond
-}: {
-  part: Part
-  /** Only the newest answer's approval can still be given. */
-  canRespond: boolean
-  onRespond: (approvalId: string, approved: boolean) => void
-}) {
+/**
+ * One tool call in an answer: a line saying what was looked up or done, or
+ * a card that asks the user (pick ideas, approve a post, publish it, remove
+ * a website) or follows background work (the run, the writing).
+ */
+export function AssistantToolPart(props: ToolCardProps) {
+  const { part, isNewest, busy, onRespond } = props
+  const canRespond = isNewest && !busy
   const name = getToolName(part)
+  // Called before its skill was loaded: nothing was done, and Robin loads the
+  // skill and calls it again, so there is nothing to show.
+  if (part.state === 'output-available' && isSkillRefusal(part.output))
+    return null
+  if (name === 'pickIdeas') return <PickIdeasCard {...props} />
+  if (name === 'waitForPosts') return <DraftProgressCard {...props} />
+  if (name === 'approvePost') return <PostApprovalCard {...props} />
+  if (name === 'publishPost') return <PublishApprovalCard {...props} />
+
   const verb = VERBS[name] ?? {
     icon: Check,
     running: 'Working',
@@ -192,6 +240,55 @@ export function AssistantToolPart({
     )
   }
 
+  if (name === 'loadSkill')
+    return (
+      <Line icon={verb.icon}>
+        Planned the steps:{' '}
+        {SKILL_TITLES[text(input.skill)] ?? text(input.skill)}
+      </Line>
+    )
+
+  if (name === 'startIdeaRun')
+    return (
+      <Line icon={verb.icon} tone="done">
+        Started an idea run.{' '}
+        <Link
+          href={`/runs/${text(output.runId)}`}
+          className="text-brand-strong underline underline-offset-2"
+        >
+          Watch it
+        </Link>
+      </Line>
+    )
+
+  if (name === 'writePosts') {
+    const n = strings(output.writing).length
+    return (
+      <Line icon={verb.icon} tone="done">
+        Writing {n} {n === 1 ? 'idea' : 'ideas'} into posts
+        {text(output.note) ? `. ${text(output.note)}` : ''}
+      </Line>
+    )
+  }
+
+  if (name === 'revisePost') {
+    const left = strings(output.problems).length
+    return (
+      <Line icon={verb.icon} tone="done">
+        Rewrote{' '}
+        <Link
+          href={`/posts/${text(input.postId)}`}
+          className="text-brand-strong underline underline-offset-2"
+        >
+          the post
+        </Link>
+        {left === 0
+          ? ': it passes the checks'
+          : `: the checks still find ${left} ${left === 1 ? 'problem' : 'problems'}`}
+      </Line>
+    )
+  }
+
   if (name === 'addKnowledgeSource')
     return (
       <Line icon={verb.icon} tone="done">
@@ -207,7 +304,7 @@ export function AssistantToolPart({
     )
 
   return (
-    <Line icon={verb.icon} tone={WRITING_TOOLS.has(name) ? 'done' : undefined}>
+    <Line icon={verb.icon} tone={CHANGING_TOOLS.has(name) ? 'done' : undefined}>
       {verb.done}
     </Line>
   )
@@ -221,36 +318,6 @@ function uniquePages(hits: Hit[]) {
     seen.add(key)
     return true
   })
-}
-
-function Line({
-  icon: Icon,
-  spin,
-  tone,
-  children
-}: {
-  icon: LucideIcon
-  spin?: boolean
-  tone?: 'done' | 'error'
-  children: ReactNode
-}) {
-  return (
-    <p
-      className={
-        tone === 'error'
-          ? 'flex items-start gap-1.5 text-xs text-rose-700 dark:text-rose-300'
-          : tone === 'done'
-            ? 'text-foreground flex items-start gap-1.5 text-xs'
-            : 'text-muted flex items-start gap-1.5 text-xs'
-      }
-    >
-      <Icon
-        aria-hidden
-        className={`mt-px h-3.5 w-3.5 shrink-0 ${spin ? 'animate-spin' : ''}`}
-      />
-      <span className="min-w-0">{children}</span>
-    </p>
-  )
 }
 
 /**

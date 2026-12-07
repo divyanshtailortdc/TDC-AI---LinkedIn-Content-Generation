@@ -135,9 +135,10 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // Watches a video's frames and reads its transcript for a blog to be
   // written from, while the user waits: careful reading, little reasoning.
   blog_video: { model: defaultModel, effort: 'low' },
-  // The knowledge chat (src/lib/knowledge/assistant.ts): answers from search
-  // results and changes websites while the user waits, so it trades depth
-  // for speed, as identity_setup does.
+  // Robin, the content assistant (src/lib/assistant/agent.ts): follows the
+  // steps of a skill, calls the app's own pipeline and answers from search
+  // results while the user waits, so it trades depth for speed, as
+  // identity_setup does. The posts themselves are written by their stages.
   assistant: { model: defaultModel, effort: 'low' }
 }
 

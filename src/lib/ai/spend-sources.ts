@@ -21,9 +21,11 @@
  *   embedding the pages a crawl reads (src/lib/knowledge). Scheduled crawls
  *   run without anyone asking, so it has limits of its own (see
  *   KNOWLEDGE_SHARE_OF_USER_LIMITS);
- * - agent: the knowledge chat (src/lib/knowledge/assistant.ts): its model
- *   calls and the searches its tools make. The in-app AI Copilot, removed on
- *   2026-12-04, wrote its rows under this source too;
+ * - agent: Robin, the content assistant (src/lib/assistant/agent.ts): its
+ *   own model calls and the searches its tools make. The runs, posts and
+ *   rewrites it starts are charged as runs and posts, as from the app's
+ *   pages. The in-app AI Copilot, removed on 2026-12-04, and the knowledge
+ *   chat Robin grew out of wrote their rows under this source too;
  * - unscoped: a call made outside any of those. Something to fix: every
  *   caller should say what it spends for (see withAiSpend).
  */
@@ -51,7 +53,7 @@ export const AI_SPEND_SOURCE_LABELS: Record<AiSpendSource, string> = {
   identity: 'Identity & goals',
   help: 'Docs search',
   knowledge: 'Knowledge base',
-  agent: 'Knowledge chat',
+  agent: 'Robin',
   unscoped: 'Other'
 }
 

@@ -19,6 +19,7 @@ import {
   CONFIDENCE,
   DESCRIPTION_SOURCE,
   EMPTY_SUGGESTIONS,
+  FIELD_SECTION,
   FIELD_SPECS,
   fieldLabel,
   GoalSuggestionsSchema,
@@ -126,6 +127,43 @@ function asString(value: unknown): string {
 
 function normalizeForQuote(value: string): string {
   return value.toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The model's answer (IdentitySetupModelSchema: one list of fields and one of
+ * missing items, to keep its grammar small) as one object per section, the
+ * shape sanitizeIdentitySetup, readStyles, readChannelNotes and
+ * buildStarterGoals read. Each field goes to the section its name belongs to,
+ * and one the schema does not name is left out. Takes anything, since an
+ * answer that missed the schema is salvaged too.
+ */
+export function sectionModelAnswer(raw: unknown): unknown {
+  const root = asRecord(raw)
+  if (!root) return raw
+  const sections: Record<
+    EntrySection,
+    { fields: unknown[]; missing: unknown[]; identityType?: unknown }
+  > = {
+    profile: { identityType: root.identityType, fields: [], missing: [] },
+    voice: { fields: [], missing: [] },
+    goals: { fields: [], missing: [] },
+    preferences: { fields: [], missing: [] }
+  }
+  const knowledge = { ...asRecord(root.knowledge), missing: [] as unknown[] }
+  for (const entry of asArray(root.fields)) {
+    const section = FIELD_SECTION.get(asString(asRecord(entry)?.field))
+    if (section) sections[section].fields.push(entry)
+  }
+  for (const item of asArray(root.missing)) {
+    const record = asRecord(item)
+    const section = asString(record?.section).toLowerCase()
+    const target =
+      section === 'knowledge'
+        ? knowledge
+        : (sections[section as EntrySection] ?? sections.profile)
+    target.missing.push(record ? record.text : item)
+  }
+  return { ...root, ...sections, knowledge }
 }
 
 function readListValue(value: unknown): string[] {

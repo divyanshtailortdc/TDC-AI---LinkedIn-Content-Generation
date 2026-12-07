@@ -54,9 +54,9 @@ const ACTION_CLASS = cn(
  * that opens a row of round buttons to its left, each named by a tooltip.
  * Documentation opens the help page for the screen you are on (the docs
  * home when none is specific to it) in a new tab, so the work here stays.
- * Knowledge chat, where the ERP has its chat, opens the panel that answers
- * from the identity's knowledge base (AssistantDrawer); it is there when the
- * user has an identity and AI is set up. The ERP's support ticket and
+ * Robin, where the ERP has its chat, opens the content assistant's panel
+ * (AssistantDrawer); it is there when the user has an identity and AI is
+ * set up. The ERP's support ticket and
  * copilot buttons have no counterpart in this app; another action is one
  * more entry in `actions`.
  */
@@ -75,8 +75,8 @@ export function HelpButton({ assistant = false }: { assistant?: boolean }) {
       ? [
           {
             key: 'chat',
-            label: 'Knowledge chat',
-            description: 'Knowledge chat: ask about your knowledge base',
+            label: 'Robin',
+            description: 'Robin: your content assistant',
             icon: Sparkles,
             onSelect: openAssistant
           }

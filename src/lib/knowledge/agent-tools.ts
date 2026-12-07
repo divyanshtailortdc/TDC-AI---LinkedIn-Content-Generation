@@ -20,8 +20,8 @@ import {
 import { KNOWLEDGE_LIMITS, PAGE_TYPES } from './types'
 
 /**
- * The knowledge base as agent tools (docs/KNOWLEDGE_BASE_RAG.md §9). The
- * knowledge chat (./assistant.ts) uses all of them. searchKnowledge is
+ * The knowledge base as agent tools (docs/KNOWLEDGE_BASE_RAG.md §9). Robin
+ * (src/lib/assistant/agent.ts) uses all of them. searchKnowledge is
  * always loaded; an agent with a tool search can defer getKnowledgeDocument
  * and listKnowledgeSources (deferReadTools). The tools that change sources
  * come only with the knowledge-base skill (KNOWLEDGE_SKILL), and removing one
