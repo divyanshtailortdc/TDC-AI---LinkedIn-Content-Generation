@@ -342,7 +342,12 @@ export async function analyzeIdentitySetup(
   input: AnalyzeIdentityInput,
   signal?: AbortSignal,
   /** What is known about an existing identity: the platforms it posts on. */
-  known: { platforms?: PlatformId[] } = {}
+  known: { platforms?: PlatformId[] } = {},
+  /**
+   * For an identity being created: the same model call also writes the goals
+   * it is saved with (starterGoals), so no goal call is needed afterwards.
+   */
+  options: { starterGoals?: boolean } = {}
 ): Promise<IdentitySetupAnalysis> {
   const parsed = AnalyzeIdentityInputSchema.safeParse(input)
   if (!parsed.success) {
@@ -451,7 +456,8 @@ export async function analyzeIdentitySetup(
       ],
       guidance,
       research: { verified: research.verified, notes: research.notes },
-      signal
+      signal,
+      starterGoals: options.starterGoals
     })
   } catch (error) {
     console.error('Account Setup analysis failed:', error)
@@ -494,6 +500,7 @@ export async function analyzeIdentitySetup(
       result.suggestions,
       guidance?.platforms ?? known.platforms
     ),
+    ...(result.starterGoals ? { starterGoals: result.starterGoals } : {}),
     warnings: result.warnings,
     sources: sources.map(s => s.status),
     modelUsed: result.modelUsed

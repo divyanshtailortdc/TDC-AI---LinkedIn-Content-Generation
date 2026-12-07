@@ -8,6 +8,7 @@ import type { LintFinding } from '~/lib/lint/run-linter'
 import type { BlogDoc } from './doc'
 import { lockBlog, saveBlogRevision } from './revisions'
 import {
+  BLOG_CANCELLED_ERROR,
   BLOG_GENERATION_STALE_MS,
   type BlogBrief,
   type BlogGenerationStage,
@@ -293,6 +294,89 @@ export async function failBlogGeneration(
         generationStatus: 'failed',
         generationStage: null,
         generationError: message,
+        usage: addUsage(row.usage, usage),
+        ...(kept.featuredImage?.status === 'ready' && {
+          featuredImage: kept.featuredImage
+        }),
+        ...(kept.images?.length && {
+          images: [...(row.images ?? []), ...kept.images]
+        }),
+        ...(unwritten && kept.sources?.length && { sources: kept.sources }),
+        ...(unwritten &&
+          kept.searchQuestions?.length && {
+            searchQuestions: kept.searchQuestions
+          }),
+        updatedAt: now
+      })
+      .where(eq(blogsTable.id, row.id))
+    return true
+  })
+}
+
+/**
+ * Cancels an active generation for the identity's blog so the UI stops waiting
+ * immediately and the in-flight run cannot overwrite the row once stopped.
+ * Keeps `generationStartedAt` so the cancelled run can still record partial
+ * usage/kept media for that exact claim without touching any newer claim.
+ */
+export async function cancelBlogGeneration(
+  database: BlogDb,
+  ref: { accountId: string; blogId: string },
+  now: Date = new Date()
+): Promise<{ cancelled: boolean; claimedAt: Date | null }> {
+  if (!isUuid(ref.blogId)) return { cancelled: false, claimedAt: null }
+  const [row] = await database
+    .update(blogsTable)
+    .set({
+      generationStatus: 'failed',
+      generationStage: null,
+      generationError: BLOG_CANCELLED_ERROR,
+      updatedAt: now
+    })
+    .where(
+      and(
+        eq(blogsTable.id, ref.blogId),
+        eq(blogsTable.accountId, ref.accountId),
+        eq(blogsTable.generationStatus, 'generating')
+      )
+    )
+    .returning({ claimedAt: blogsTable.generationStartedAt })
+  return {
+    cancelled: Boolean(row),
+    claimedAt: row?.claimedAt ?? null
+  }
+}
+
+/**
+ * Records partial usage and any already-completed research or images from a
+ * run that stopped after `cancelBlogGeneration` marked the claim cancelled.
+ */
+export async function recordCancelledBlogWork(
+  database: BlogDb,
+  claim: BlogClaim,
+  usage: CallUsage,
+  kept: {
+    featuredImage?: FeaturedImage | null
+    images?: BlogImage[]
+    sources?: BlogSource[]
+    searchQuestions?: SearchQuestion[]
+  } = {},
+  now: Date = new Date()
+): Promise<boolean> {
+  return database.transaction(async tx => {
+    const row = await lockBlog(tx, claim.blogId)
+    if (
+      !row ||
+      row.generationStatus !== 'failed' ||
+      row.generationError !== BLOG_CANCELLED_ERROR ||
+      row.generationStartedAt?.getTime() !== claim.claimedAt.getTime()
+    ) {
+      return false
+    }
+    const unwritten = row.wordCount === 0 && row.title.trim() === ''
+    await tx
+      .update(blogsTable)
+      .set({
         usage: addUsage(row.usage, usage),
         ...(kept.featuredImage?.status === 'ready' && {
           featuredImage: kept.featuredImage

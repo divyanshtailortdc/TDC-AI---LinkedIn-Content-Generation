@@ -10,7 +10,7 @@ import logoDark from '@/img/tdccommercelogo-dark.webp'
 import logoLight from '@/img/tdccommercelogo.webp'
 import { BRAND_THEME_PATH } from '@/lib/brand/theme-path'
 import { cn } from '@/lib/cn'
-import { IDENTITIES_PATH, IDENTITY_PATH } from '@/lib/identity-path'
+import { GOALS_PATH, IDENTITIES_PATH, IDENTITY_PATH } from '@/lib/identity-path'
 import { useIdeasToReview } from '@/lib/ideas-badge'
 import { INBOX_PATH } from '@/lib/inbox-path'
 import { NEWSLETTERS_PATH } from '@/lib/newsletters-path'
@@ -440,7 +440,7 @@ export function Sidebar({
       label: hasIdentity ? 'Identity Setup' : 'Set up identity',
       icon: hasIdentity ? UserRound : Plus
     },
-    { href: '/goals', label: 'Goals', icon: Target, tour: 'nav-goals' },
+    { href: GOALS_PATH, label: 'Goals', icon: Target, tour: 'nav-goals' },
     ...(hasIdentity
       ? [{ href: BRAND_THEME_PATH, label: 'Brand Theme', icon: Palette }]
       : [])

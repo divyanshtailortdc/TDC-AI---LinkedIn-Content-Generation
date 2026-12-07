@@ -11,6 +11,7 @@ import { StatusChip } from '@/components/ui/status-chip'
 import { FOCUS_RING, TONES } from '@/components/ui/tone'
 import type { Schedule } from '@/db/schema'
 import { cn } from '@/lib/cn'
+import { GOALS_PATH } from '@/lib/identity-path'
 import {
   goalPlatformsLabel,
   goalServes,
@@ -565,7 +566,7 @@ export function ScheduleForm({
                   {focusLabel ? `Goals on ${focusLabel}` : 'Goals'}
                 </h3>
                 <Link
-                  href="/goals"
+                  href={GOALS_PATH}
                   className={cn(
                     'text-brand-strong inline-flex items-center gap-1 rounded text-xs font-medium hover:underline',
                     FOCUS_RING
@@ -633,7 +634,7 @@ export function ScheduleForm({
                       title="No goals yet"
                       action={
                         <Link
-                          href="/goals"
+                          href={GOALS_PATH}
                           className={cn(
                             'text-brand-strong rounded text-xs font-medium hover:underline',
                             FOCUS_RING

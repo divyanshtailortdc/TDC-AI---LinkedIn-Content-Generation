@@ -6,6 +6,11 @@ import {
   type EmojiLevel,
   type PlatformId
 } from '@/lib/formats'
+import { isGoalObjective } from '@/lib/goal-objectives'
+import {
+  MAX_STARTER_GOALS,
+  type StarterGoal
+} from '@/lib/ai/skills/profile-setup/schema'
 import {
   ACCOUNT_TYPES,
   EMPTY_PROFILE,
@@ -17,8 +22,9 @@ import {
  * What the create-identity wizard keeps in the browser until the identity is
  * created, so leaving it half way (to find a profile link, or for the day)
  * does not lose what was typed: platforms, the description, the reviewed
- * profile and each platform's style. The AI's suggestions for voice, goals
- * and knowledge are not kept (the setup draft still starts blank). Parsed
+ * profile, each platform's style and the goals it will be created with. The
+ * AI's suggestions for voice and knowledge are not kept (the setup draft
+ * still starts blank). Parsed
  * defensively: it comes from storage anyone can edit, and from older
  * versions of the wizard.
  */
@@ -39,6 +45,8 @@ export type CreateProgress = {
   styles: Partial<Record<PlatformId, ContentStyle>>
   notes: Partial<Record<PlatformId, ChannelNote>>
   usedAi: boolean
+  /** The goals saved with the identity; missing from older progress. */
+  goals: StarterGoal[]
 }
 
 const VERSION = 1
@@ -127,8 +135,33 @@ export function parseCreateProgress(raw: string | null): CreateProgress | null {
         ]
       })
     ),
-    usedAi: saved.usedAi === true
+    usedAi: saved.usedAi === true,
+    goals: goalsOf(saved.goals)
   }
+}
+
+/** Each kept goal still needs a title, an objective and a key message. */
+function goalsOf(value: unknown): StarterGoal[] {
+  if (!Array.isArray(value)) return []
+  return value.slice(0, MAX_STARTER_GOALS).flatMap(item => {
+    const goal = record(item)
+    const title = text(goal.title).trim()
+    const keyMessage = text(goal.keyMessage).trim()
+    if (!title || !keyMessage || !isGoalObjective(goal.objectiveType)) return []
+    return [
+      {
+        title,
+        objectiveType: goal.objectiveType,
+        keyMessage,
+        desiredAction: text(goal.desiredAction) || undefined,
+        targetUrl: text(goal.targetUrl) || undefined,
+        linkStrategy: goal.linkStrategy === 'body' ? 'body' : 'first_comment',
+        platforms: (Array.isArray(goal.platforms) ? goal.platforms : []).filter(
+          (p): p is string => typeof p === 'string'
+        )
+      }
+    ]
+  })
 }
 
 /** The JSON kept for `progress`. */

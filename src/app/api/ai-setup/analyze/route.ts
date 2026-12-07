@@ -102,7 +102,15 @@ export async function POST(request: Request) {
         userId: user.id,
         accountId: parsed.data.accountId ?? null
       },
-      () => analyzeIdentitySetup(input, request.signal, { platforms })
+      // Without an identity, it is being created: the goals it starts with
+      // come from this same call.
+      () =>
+        analyzeIdentitySetup(
+          input,
+          request.signal,
+          { platforms },
+          { starterGoals: !parsed.data.accountId }
+        )
     )
     return Response.json({ success: true, data })
   } catch (error) {

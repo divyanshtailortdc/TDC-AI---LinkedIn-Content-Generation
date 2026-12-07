@@ -134,10 +134,15 @@ export async function searchWeb(
  */
 export async function searchQuestions(
   query: string,
-  options: { country?: string; timeoutMs?: number } = {}
+  options: { country?: string; timeoutMs?: number; abortSignal?: AbortSignal } = {}
 ): Promise<QuestionResults> {
   if (!env.SERPER_API_KEY || !query.trim()) return NO_QUESTIONS
+  if (options.abortSignal?.aborted) return NO_QUESTIONS
   try {
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? SEARCH_TIMEOUT_MS)
+    const signal = options.abortSignal
+      ? AbortSignal.any([timeout, options.abortSignal])
+      : timeout
     const res = await fetch('https://google.serper.dev/search', {
       method: 'POST',
       headers: {
@@ -150,7 +155,7 @@ export async function searchQuestions(
           ? { gl: options.country === 'gb' ? 'uk' : options.country }
           : {})
       }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? SEARCH_TIMEOUT_MS)
+      signal
     })
     if (!res.ok) {
       console.warn(`Serper question search failed (${res.status}) for "${query}"`)

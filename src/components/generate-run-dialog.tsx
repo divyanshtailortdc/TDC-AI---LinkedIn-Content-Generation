@@ -6,6 +6,7 @@ import { PlatformMark } from '@/components/platform-mark'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { ideaTarget } from '@/lib/ai/idea-selection'
 import { cn } from '@/lib/cn'
+import { GOALS_PATH } from '@/lib/identity-path'
 import { PAGE_SIZE, paginate } from '@/lib/pagination'
 import {
   goalPlatformsLabel,
@@ -215,7 +216,7 @@ function PickerDialog({
                   : 'Resume a goal to use it in a run.'}
               </p>
               <Link
-                href="/goals"
+                href={GOALS_PATH}
                 className="bg-accent text-background hover:bg-accent-hover mt-4 inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors"
               >
                 Go to Goals
@@ -341,7 +342,7 @@ function PickerDialog({
                 <p className="text-muted mt-3 text-[11px]">
                   {pausedCount} paused goal{pausedCount === 1 ? ' is' : 's are'}{' '}
                   not listed.{' '}
-                  <Link href="/goals" className="text-accent hover:underline">
+                  <Link href={GOALS_PATH} className="text-accent hover:underline">
                     Manage goals
                   </Link>
                 </p>

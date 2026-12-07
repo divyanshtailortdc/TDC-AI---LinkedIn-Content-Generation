@@ -1,7 +1,7 @@
 'use client'
 
 import { PageHeader } from '@/components/page-header'
-import { blogViewKey } from '@/lib/blogs/types'
+import { blogViewKey, isBlogCancelled } from '@/lib/blogs/types'
 import { ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -42,12 +42,20 @@ export function BlogView({
       initial.generationStatus === 'failed')
 
   if (firstWriting) {
+    const description =
+      initial.generationStatus === 'failed'
+        ? isBlogCancelled(initial.generationError)
+          ? 'Generation stopped'
+          : 'Could not be written'
+        : initial.stale
+          ? 'Generation stopped'
+          : 'Being written'
     return (
       <div className="flex h-[calc(100vh-4rem)] flex-col">
         <PageHeader
           preTitle={<BackToBlogs />}
           title={initial.brief.topic}
-          description="Being written"
+          description={description}
         />
         <div className="bg-background flex-1 overflow-y-auto p-4 sm:p-6">
           <BlogProgress
@@ -61,6 +69,8 @@ export function BlogView({
             }}
             startedAt={initial.generationStartedAt}
             onReady={refresh}
+            onCancelled={refresh}
+            onRetried={refresh}
           />
         </div>
       </div>

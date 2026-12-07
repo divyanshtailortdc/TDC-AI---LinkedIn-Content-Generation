@@ -119,6 +119,13 @@ export const BLOG_GENERATION_STATUSES = [
 ] as const
 export type BlogGenerationStatus = (typeof BLOG_GENERATION_STATUSES)[number]
 
+/** Recorded in `generationError` when the user cancels a running generation. */
+export const BLOG_CANCELLED_ERROR = 'Generation cancelled by you.'
+
+/** Whether a generation ended because the user cancelled it rather than failing. */
+export const isBlogCancelled = (error: string | null | undefined): boolean =>
+  error === BLOG_CANCELLED_ERROR
+
 export const BLOG_GENERATION_STAGES = [
   'research',
   'knowledge',

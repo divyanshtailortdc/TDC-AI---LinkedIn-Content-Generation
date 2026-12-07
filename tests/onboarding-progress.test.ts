@@ -193,7 +193,7 @@ describe('onboarding progress', () => {
     const step = stepOf(facts, 'ideas')
     assert.equal(step.status, 'attention')
     assert.equal(step.note, 'AI budget exhausted')
-    assert.equal(step.href, '/goals')
+    assert.equal(step.href, '/identity/goals')
   })
 
   it('counts ideas as generated once any exist', () => {

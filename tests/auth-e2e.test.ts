@@ -514,7 +514,7 @@ describe(
           assert.ok(!html.includes(`Bob secret hook ${tag}`), path)
         }
         // Goals and Schedule name no identity; they must not show Bob's goal or posts.
-        for (const path of ['/goals', '/schedule', '/runs']) {
+        for (const path of ['/identity/goals', '/schedule', '/runs']) {
           const res = await a.browser.fetch(path)
           assert.strictEqual(res.status, 200, path)
           const html = await res.text()
@@ -896,19 +896,21 @@ describe(
           '',
           '/knowledge',
           '/voice',
+          '/goals',
           '/preferences',
           '/runs'
         ]) {
           const res = await owner.browser.fetch(`/identity${step}`)
           assert.strictEqual(res.status, 200, step)
         }
-        // Goals and Schedule left Account Setup; their old links redirect.
-        for (const page of ['/goals', '/schedule']) {
-          const res = await owner.browser.fetch(page)
-          assert.strictEqual(res.status, 200, page)
-          const moved = await owner.browser.fetch(`/identity${page}`)
-          assert.match(moved.headers.get('location') ?? '', new RegExp(`${page}$`))
-        }
+        // Schedule left Account Setup; its old link redirects.
+        const schedule = await owner.browser.fetch('/schedule')
+        assert.strictEqual(schedule.status, 200, '/schedule')
+        const movedSchedule = await owner.browser.fetch('/identity/schedule')
+        assert.match(movedSchedule.headers.get('location') ?? '', /\/schedule$/)
+        // Goals came back into Account Setup; the old /goals link redirects.
+        const movedGoals = await owner.browser.fetch('/goals')
+        assert.match(movedGoals.headers.get('location') ?? '', /\/identity\/goals$/)
         assert.ok(
           (await (await owner.browser.fetch('/')).text()).includes(name)
         )

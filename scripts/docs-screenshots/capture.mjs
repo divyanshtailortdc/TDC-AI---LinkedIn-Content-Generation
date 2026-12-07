@@ -162,17 +162,17 @@ const SHOTS = [
   },
   {
     name: 'goals',
-    path: '/goals',
+    path: '/identity/goals',
     header: true,
-    targets: page => [page.locator('main header').first().getByRole('button', { name: /New Goal/ })],
+    targets: page => [page.locator('main').getByRole('button', { name: /New Goal/ }).first()],
     context: page => [page.getByRole('heading', { name: /Your Goals/ })],
     minHeight: 640
   },
   {
     name: 'generate-ideas',
-    path: '/goals',
+    path: '/identity/goals',
     setup: async page => {
-      await page.locator('main header').first().getByRole('button', { name: /^Generate ideas/ }).click()
+      await page.locator('main').getByRole('button', { name: /^Generate ideas/ }).first().click()
       const dialog = dialogNamed(page, 'Generate ideas')
       await dialog.waitFor()
       const selectAll = dialog.getByRole('button', { name: 'Select all' })

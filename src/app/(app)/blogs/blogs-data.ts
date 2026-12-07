@@ -87,8 +87,8 @@ export async function loadBlogList(accountId: string): Promise<BlogListItem[]> {
     })
     .from(blogsTable)
     .where(eq(blogsTable.accountId, accountId))
-    .orderBy(desc(blogsTable.updatedAt))
-    .limit(100)
+    .orderBy(desc(blogsTable.updatedAt), desc(blogsTable.id))
+    .limit(500)
   const now = Date.now()
   return rows.map(row => ({
     id: row.id,

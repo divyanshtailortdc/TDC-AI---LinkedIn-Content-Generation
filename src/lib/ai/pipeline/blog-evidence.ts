@@ -190,6 +190,7 @@ export async function gatherBlogSources(
     onStage: (stage: 'research' | 'knowledge') => Promise<unknown>
     /** Absent: a blog post's research depth. */
     kind?: BlogKind
+    abortSignal?: AbortSignal
   }
 ): Promise<{ sources: BlogSource[]; usage: CallUsage; notes: string[] }> {
   const { brief } = input
@@ -212,6 +213,20 @@ export async function gatherBlogSources(
         regionCode: region?.code
       })
     : Promise.resolve({ sources: [] as BlogSource[], unread: [] as UnreadLink[] })
+  // The author's knowledge base needs nothing from research, so its passages
+  // are found while research runs. Awaited where they are used: a failure
+  // still fails the step there, and goes unhandled nowhere meanwhile.
+  const knowledgeJob =
+    brief.knowledge && ctx.knowledgeDocs.length > 0
+      ? retrieveKnowledgePassages(ctx, ctx.knowledgeDocs, {
+          queries: [brief.topic, brief.primaryKeyword, ...brief.secondaryKeywords],
+          // More passages than sources: cleaning drops menus, and one
+          // document's passages become one source.
+          limit: MAX_KNOWLEDGE_SOURCES * 2,
+          purpose: 'blog'
+        })
+      : null
+  knowledgeJob?.catch(() => {})
   // Websites to search first only mean something to web research.
   const sourceSites = brief.research ? (brief.sourceSites ?? []) : []
   const researchLimits = limitsWithSites(limits, sourceSites.length)
@@ -241,6 +256,7 @@ export async function gatherBlogSources(
             referenceLinks
           }),
           timeoutMs: BLOG_RESEARCH_TIMEOUT_MS,
+          abortSignal: input.abortSignal,
           freshnessDays: blogFreshnessDays(brief.style),
           limits: researchLimits
         })
@@ -263,6 +279,7 @@ export async function gatherBlogSources(
       } catch (err) {
         if (err instanceof ResearchAgentError)
           usage = addUsage(usage, err.usage)
+        if (input.abortSignal?.aborted) throw err
         console.warn('Blog research failed; writing without web sources:', err)
         notes.push(RESEARCH_FAILED_NOTE)
       }
@@ -270,16 +287,9 @@ export async function gatherBlogSources(
   }
 
   let knowledge: BlogSource[] = []
-  if (brief.knowledge && ctx.knowledgeDocs.length > 0) {
+  if (knowledgeJob) {
     await input.onStage('knowledge')
-    // More passages than sources: cleaning drops menus, and one document's
-    // passages become one source.
-    const passages = await retrieveKnowledgePassages(ctx, ctx.knowledgeDocs, {
-      queries: [brief.topic, brief.primaryKeyword, ...brief.secondaryKeywords],
-      limit: MAX_KNOWLEDGE_SOURCES * 2,
-      purpose: 'blog'
-    })
-    knowledge = knowledgeSourcesFrom(passages, ctx.knowledgeDocs, hosts)
+    knowledge = knowledgeSourcesFrom(await knowledgeJob, ctx.knowledgeDocs, hosts)
   }
 
   // What was seen only in a search snippet (research's, and the idea's

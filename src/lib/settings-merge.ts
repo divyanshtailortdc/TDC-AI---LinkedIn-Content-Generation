@@ -1,4 +1,4 @@
-import type { GoalPayload } from '@/app/(app)/goals/actions'
+import type { GoalPayload } from '@/app/(app)/identity/goals/actions'
 import type { PreferencesPayload } from '@/app/(app)/identity/preferences/actions'
 import type { SaveVoiceInput } from '@/app/(app)/identity/voice/actions'
 import type { Guardrails, PostConstraints } from '@/db/schema'

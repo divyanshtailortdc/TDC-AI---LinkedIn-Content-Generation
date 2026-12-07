@@ -652,6 +652,13 @@ async function planPostImage(
   // review screen. An idea that asks for a stock photo gets one instead.
   const mediaMode = suggested.mode === 'stock' ? 'stock' : 'ai_generated'
 
+  // The brand is read while the recent images are; awaited below, where a
+  // failure leaves the post text only as before.
+  const brandJob = loadBrandRendering(
+    ctx.account.id,
+    ctx.brand ?? DEFAULT_BRAND_THEME
+  )
+  brandJob.catch(() => {})
   let previousVersions = undefined
   if (mediaMode === 'ai_generated') {
     try {
@@ -686,29 +693,29 @@ async function planPostImage(
   // the reason shown on the review screen.
   let mediaPlan: MediaPlanResult
   try {
-    const brandRendering = await loadBrandRendering(
-      ctx.account.id,
-      ctx.brand ?? DEFAULT_BRAND_THEME
-    )
+    const brandRendering = await brandJob
     // Like my posts follows the identity's example posts for this platform;
     // without them it draws in the default style.
     const platformId = FORMATS[formatId].platform
-    const examples =
+    const likeMyPosts =
       mediaMode === 'ai_generated' &&
       brandRendering.theme.visualStyle === LIKE_MY_POSTS
-        ? await loadLookExamples(ctx.account.id, platformId).catch(err => {
-            console.warn('The example posts could not be loaded:', err)
-            return []
-          })
-        : []
     // The looks of the account's latest posts here, so this one differs
     // from them; they stand in for previousVersions, which are other posts'.
-    const recentLooks = examples.length
-      ? await loadRecentLooks(ctx.account.id, platformId).catch(err => {
-          console.warn('The latest looks could not be loaded:', err)
-          return []
-        })
-      : []
+    // Read alongside the examples, and used only when there are some.
+    const [examples, latestLooks] = likeMyPosts
+      ? await Promise.all([
+          loadLookExamples(ctx.account.id, platformId).catch(err => {
+            console.warn('The example posts could not be loaded:', err)
+            return []
+          }),
+          loadRecentLooks(ctx.account.id, platformId).catch(err => {
+            console.warn('The latest looks could not be loaded:', err)
+            return []
+          })
+        ])
+      : [[], []]
+    const recentLooks = examples.length ? latestLooks : []
     mediaPlan = await createMediaPlan({
       mode: mediaMode,
       postText,
@@ -1209,8 +1216,10 @@ async function draftLoadedIdea(idea: Idea): Promise<DraftPostResult> {
   const ideaId = idea.id
   const runId = idea.runId
   // The idea's own goal and no other, so the post lands the message the idea
-  // was made for.
-  const ctx = await loadIdeaContext(idea)
+  // was made for. Loaded while the posts it already has are looked up;
+  // awaited before writing, so a failure still stops it there.
+  const ctxJob = loadIdeaContext(idea)
+  ctxJob.catch(() => {})
   const recordStep = stepRecorder(runId)
   // Drafted before (selected again for more platforms): only the formats it
   // has no post in. LinkedIn has no unique index to stop a second post, so
@@ -1223,6 +1232,7 @@ async function draftLoadedIdea(idea: Idea): Promise<DraftPostResult> {
   }
   const siblings =
     existing.length > 0 ? await siblingsOf(ideaId, formats[0]!) : undefined
+  const ctx = await ctxJob
 
   if (!getLanguageModel('drafting')) {
     const message =

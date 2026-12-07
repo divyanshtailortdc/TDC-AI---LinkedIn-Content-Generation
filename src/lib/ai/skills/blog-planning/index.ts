@@ -23,7 +23,7 @@ export const BLOG_PLANNING_TIMEOUT_MS = 45_000
  */
 export async function planBlog(
   input: BlogPlanInput,
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; abortSignal?: AbortSignal } = {}
 ): Promise<{ plan: BlogPlan; usage: CallUsage; modelId: string }> {
   const { output, usage, modelId } = await runSkill({
     stage: 'blog_planning',
@@ -31,6 +31,7 @@ export async function planBlog(
     prompt: buildPlanPrompt(input),
     schema: BlogPlanSchema,
     timeoutMs: options.timeoutMs ?? BLOG_PLANNING_TIMEOUT_MS,
+    abortSignal: options.abortSignal,
     maxRetries: 1
   })
   const plan = cleanPlan(output, {

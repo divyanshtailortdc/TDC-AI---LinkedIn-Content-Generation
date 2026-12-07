@@ -14,7 +14,11 @@ import { withAiSpend } from '@/lib/ai/spend'
 import type { AiSpendSource } from '@/lib/ai/spend-sources'
 import { cleanGoalPlatforms } from '@/lib/formats'
 import type { GoalObjective } from '@/lib/goal-objectives'
-import { hasGoalTitle } from '@/lib/goal-titles'
+import {
+  duplicateGoalMessage,
+  goalPayloadError,
+  hasGoalTitle
+} from '@/lib/goal-titles'
 import { idSchema } from '@/lib/ids'
 import {
   AccountIdSchema,
@@ -42,7 +46,7 @@ const CreateGoalOptionsSchema = z
   .object({ active: z.boolean().optional() })
   .optional()
 
-function toGoalColumns(payload: GoalPayload) {
+export function toGoalColumns(payload: GoalPayload) {
   return {
     title: payload.title.trim(),
     objective: payload.objectiveType,
@@ -59,14 +63,8 @@ function toGoalColumns(payload: GoalPayload) {
 }
 
 function validateGoalPayload(payload: GoalPayload) {
-  if (!payload.title.trim()) {
-    throw new SetupInputError('Goal title is required')
-  }
-  if (!payload.keyMessage.trim()) {
-    throw new SetupInputError(
-      'The key message to land is required. The agent must know what to prove.'
-    )
-  }
+  const error = goalPayloadError(payload)
+  if (error) throw new SetupInputError(error)
 }
 
 async function assertTitleIsNew(
@@ -91,7 +89,7 @@ async function assertTitleIsNew(
       title
     )
   ) {
-    throw new SetupInputError(`A goal named "${title.trim()}" already exists.`)
+    throw new SetupInputError(duplicateGoalMessage(title))
   }
 }
 

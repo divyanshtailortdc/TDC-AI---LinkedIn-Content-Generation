@@ -5,6 +5,8 @@
  * { success, error }. Browser only.
  */
 
+import { STORAGE_TOO_LARGE } from './rules'
+
 /** PUTs the file to its signed link, reporting progress; rejects with a message. */
 export function putFile(
   url: string,
@@ -23,7 +25,13 @@ export function putFile(
     xhr.onload = () =>
       xhr.status >= 200 && xhr.status < 300
         ? resolve()
-        : reject(new Error(`The upload failed (${xhr.status}). Try again.`))
+        : reject(
+            new Error(
+              xhr.status === 413
+                ? STORAGE_TOO_LARGE
+                : `The upload failed (${xhr.status}). Try again.`
+            )
+          )
     xhr.onerror = () =>
       reject(
         new Error(

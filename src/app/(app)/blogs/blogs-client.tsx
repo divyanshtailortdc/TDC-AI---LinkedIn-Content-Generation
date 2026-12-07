@@ -2,13 +2,16 @@
 
 import { buttonClassName } from '@/components/button'
 import { PageHeader } from '@/components/page-header'
+import { Pagination } from '@/components/pagination'
+import { markDataChanged } from '@/components/refresh-on-back'
 import { FIELD_CLASS } from '@/components/ui/field'
 import { FilterChips } from '@/components/ui/filter-chips'
 import { TruncatedText } from '@/components/ui/tooltip'
-import { BLOG_KIND_LABELS } from '@/lib/blogs/types'
+import { BLOG_KIND_LABELS, isBlogCancelled } from '@/lib/blogs/types'
 import { cn } from '@/lib/cn'
 import { formatAbsoluteDate, formatRelativeDate } from '@/lib/format-date'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
+import { PAGE_SIZE, paginate } from '@/lib/pagination'
 import {
   AlertCircle,
   ChevronRight,
@@ -20,11 +23,14 @@ import {
   Plus,
   Search,
   Tag,
+  Trash2,
   Type
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
+import { deleteBlog } from './actions'
+import { BlogDialog } from './[id]/blog-dialog'
 import { BlogStatusChip } from './blog-status'
 import type { BlogListItem } from './blogs-data'
 
@@ -53,7 +59,16 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
   const router = useRouter()
   const [show, setShow] = useState<Show>('all')
   const [query, setQuery] = useState('')
-  const writing = blogs.some(
+  const [page, setPage] = useState(1)
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set())
+  const [deleteTarget, setDeleteTarget] = useState<BlogListItem | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, startDelete] = useTransition()
+  const remainingBlogs = useMemo(
+    () => blogs.filter(blog => !deletedIds.has(blog.id)),
+    [blogs, deletedIds]
+  )
+  const writing = remainingBlogs.some(
     blog => blog.generationStatus === 'generating' && !blog.stale
   )
   useEffect(() => {
@@ -64,18 +79,18 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
 
   const counts = useMemo(() => {
     const result: Record<Show, number> = {
-      all: blogs.length,
+      all: remainingBlogs.length,
       writing: 0,
       draft: 0,
       published: 0,
       failed: 0
     }
-    for (const blog of blogs) result[shownAs(blog)] += 1
+    for (const blog of remainingBlogs) result[shownAs(blog)] += 1
     return result
-  }, [blogs])
+  }, [remainingBlogs])
 
   const needle = query.trim().toLowerCase()
-  const visible = blogs.filter(
+  const visible = remainingBlogs.filter(
     blog =>
       (show === 'all' || shownAs(blog) === show) &&
       (!needle ||
@@ -87,6 +102,33 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
   const filters = (Object.keys(SHOW_LABELS) as Show[]).filter(
     key => key === 'all' || key === show || counts[key] > 0
   )
+
+  const { rows: pagedBlogs, pageInfo } = useMemo(
+    () => paginate(visible, page, PAGE_SIZE),
+    [visible, page]
+  )
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return
+    const targetId = deleteTarget.id
+    startDelete(async () => {
+      setDeleteError(null)
+      const result = await deleteBlog(targetId)
+      if (!result.success) {
+        setDeleteError(result.error)
+        setDeleteTarget(null)
+        return
+      }
+      markDataChanged()
+      setDeletedIds(prev => {
+        const next = new Set(prev)
+        next.add(targetId)
+        return next
+      })
+      setDeleteTarget(null)
+      router.refresh()
+    })
+  }
 
   return (
     <div className="flex h-[calc(100vh-4rem)] flex-col">
@@ -112,15 +154,26 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
         }
       />
       <div className="bg-background flex-1 overflow-y-auto p-4 sm:p-6">
-        {blogs.length === 0 ? (
+        {remainingBlogs.length === 0 ? (
           <EmptyState />
         ) : (
           <div className="space-y-4">
+            {deleteError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-400"
+              >
+                {deleteError}
+              </p>
+            )}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <FilterChips
                 label="Show blogs by status"
                 value={show}
-                onChange={setShow}
+                onChange={next => {
+                  setShow(next)
+                  setPage(1)
+                }}
                 options={filters.map(key => ({
                   value: key,
                   label: SHOW_LABELS[key],
@@ -136,7 +189,10 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
                 <input
                   type="search"
                   value={query}
-                  onChange={event => setQuery(event.target.value)}
+                  onChange={event => {
+                    setQuery(event.target.value)
+                    setPage(1)
+                  }}
                   placeholder="Search by title, topic or keyword"
                   className={cn(FIELD_CLASS, 'bg-surface h-9 py-1.5 pl-9')}
                 />
@@ -155,30 +211,64 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
                 .
               </div>
             ) : (
-              <ul className="space-y-3">
-                {visible.map(blog => (
-                  <BlogRow key={blog.id} blog={blog} />
-                ))}
-              </ul>
+              <>
+                <ul className="space-y-3">
+                  {pagedBlogs.map(blog => (
+                    <BlogRow
+                      key={blog.id}
+                      blog={blog}
+                      onDeleteClick={() => setDeleteTarget(blog)}
+                    />
+                  ))}
+                </ul>
+                <div className="pt-2 pb-4">
+                  <Pagination
+                    {...pageInfo}
+                    noun="blogs"
+                    onPageChange={setPage}
+                  />
+                </div>
+              </>
             )}
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <BlogDialog
+          title={`Delete ${deleteTarget.kind === 'article' ? 'article' : 'blog'}?`}
+          description={`Are you sure you want to delete "${deleteTarget.title || deleteTarget.topic}"? This will permanently remove it and cannot be undone.`}
+          confirmLabel="OK"
+          pending={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={confirmDelete}
+        />
+      )}
     </div>
   )
 }
 
-function BlogRow({ blog }: { blog: BlogListItem }) {
+function BlogRow({
+  blog,
+  onDeleteClick
+}: {
+  blog: BlogListItem
+  onDeleteClick: () => void
+}) {
   const mounted = useHasMounted()
   const writing = blog.generationStatus === 'generating' && !blog.stale
   const heading = blog.title || blog.topic
-  const failed = blog.generationStatus === 'failed' && blog.generationError
+  const failed =
+    blog.generationStatus === 'failed' &&
+    blog.generationError &&
+    !isBlogCancelled(blog.generationError)
   const KindIcon = blog.kind === 'article' ? Newspaper : FileText
+
   return (
-    <li>
+    <li className="group border-border bg-surface hover:border-brand/40 flex items-start gap-3 rounded-2xl border p-4 shadow-xs transition-[border-color,box-shadow] hover:shadow-md sm:gap-4 sm:p-5">
       <Link
         href={`/blogs/${blog.id}`}
-        className="group border-border bg-surface hover:border-brand/40 focus-visible:ring-brand/30 flex items-start gap-3 rounded-2xl border p-4 shadow-xs transition-[border-color,box-shadow] hover:shadow-md focus-visible:ring-3 focus-visible:outline-none sm:gap-4 sm:p-5"
+        className="focus-visible:ring-brand/30 flex min-w-0 flex-1 items-start gap-3 rounded-xl focus-visible:ring-3 focus-visible:outline-none sm:gap-4"
       >
         <span
           className={cn(
@@ -197,6 +287,7 @@ function BlogRow({ blog }: { blog: BlogListItem }) {
               status={blog.status}
               generationStatus={blog.generationStatus}
               generationStage={blog.generationStage}
+              generationError={blog.generationError}
               stale={blog.stale}
               hasText={blog.wordCount > 0}
               publishedTo={blog.publishedTo}
@@ -250,6 +341,15 @@ function BlogRow({ blog }: { blog: BlogListItem }) {
           className="text-muted group-hover:text-foreground mt-1 hidden h-4 w-4 shrink-0 transition-[color,translate] group-hover:translate-x-0.5 sm:block"
         />
       </Link>
+      <button
+        type="button"
+        aria-label={`Delete ${heading}`}
+        title="Delete"
+        onClick={onDeleteClick}
+        className="text-muted hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400 focus-visible:ring-brand/30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:ring-3 focus-visible:outline-none"
+      >
+        <Trash2 aria-hidden className="h-4 w-4" />
+      </button>
     </li>
   )
 }

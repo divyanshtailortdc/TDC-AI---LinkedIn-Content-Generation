@@ -39,6 +39,14 @@ const MB = 1024 * 1024
  * what every network takes through Buffer, and small enough for the server
  * to read frames from it in a few seconds.
  */
+/**
+ * What the file storage answers (413, EntityTooLarge) to a file over its own
+ * size limit, which can be lower than the app's: Supabase's Free plan stops
+ * every file at 50 MB. Trying again cannot help, so the message says why.
+ */
+export const STORAGE_TOO_LARGE =
+  'This file is larger than the file storage accepts, so it was not uploaded. Upload a smaller or compressed file, or raise the upload size limit in the storage settings (Supabase: Storage → Settings → Upload file size limit).'
+
 export const UPLOAD_MAX_BYTES: Record<UploadKind, number> = {
   image: 10 * MB,
   video: 250 * MB
