@@ -198,6 +198,77 @@ export function aspectRatioOf(width: number, height: number): string {
   return exact.length <= 10 ? exact : (width / height).toFixed(3).slice(0, 10)
 }
 
+/**
+ * Short video (Create from media → Short video): several clips and photos
+ * edited into one short video. At most this many files, and this much in
+ * all: the server reads them one at a time, but Vercel's /tmp is 512 MB.
+ */
+export const SHORT_VIDEO_MAX_FILES = 10
+export const SHORT_VIDEO_MAX_TOTAL_BYTES = 400 * MB
+
+/** What is wrong with a set of files for a short video, or null. */
+export function validateShortVideoFiles(
+  files: ReadonlyArray<{ type: string; size: number }>
+): string | null {
+  if (files.length === 0) return 'Add at least one photo or video clip.'
+  if (files.length > SHORT_VIDEO_MAX_FILES) {
+    return `Use at most ${SHORT_VIDEO_MAX_FILES} files for one short video.`
+  }
+  for (const file of files) {
+    const problem = validateUploadFile(file)
+    if (problem) return problem
+  }
+  const total = files.reduce((sum, f) => sum + f.size, 0)
+  if (total > SHORT_VIDEO_MAX_TOTAL_BYTES) {
+    return `All files together must be under ${megabytes(SHORT_VIDEO_MAX_TOTAL_BYTES)} (these are ${megabytes(total)}).`
+  }
+  return null
+}
+
+/** Your own background music for a short video: a common audio file. */
+export const MUSIC_UPLOAD_TYPES: ReadonlyArray<{
+  mediaType: string
+  extension: string
+}> = [
+  { mediaType: 'audio/mpeg', extension: 'mp3' },
+  { mediaType: 'audio/mp4', extension: 'm4a' },
+  { mediaType: 'audio/x-m4a', extension: 'm4a' },
+  { mediaType: 'audio/aac', extension: 'aac' },
+  { mediaType: 'audio/wav', extension: 'wav' },
+  { mediaType: 'audio/x-wav', extension: 'wav' }
+]
+export const MUSIC_MAX_BYTES = 25 * MB
+
+/** The type and extension of a music file, or null for one not taken. */
+export function musicTypeOf(
+  mediaType: string
+): { mediaType: string; extension: string } | null {
+  const type = mediaType.trim().toLowerCase()
+  return MUSIC_UPLOAD_TYPES.find(t => t.mediaType === type) ?? null
+}
+
+/** The type a stored music file has, from its extension. */
+export function musicTypeByExtension(
+  extension: string
+): { mediaType: string; extension: string } | null {
+  return MUSIC_UPLOAD_TYPES.find(t => t.extension === extension) ?? null
+}
+
+/** What is wrong with a music file before it is uploaded, or null. */
+export function validateMusicFile(file: {
+  type: string
+  size: number
+}): string | null {
+  if (!musicTypeOf(file.type)) {
+    return `Use an MP3, M4A, AAC or WAV file for music${file.type ? ` (this file is ${file.type})` : ''}.`
+  }
+  if (file.size <= 0) return 'That file is empty.'
+  if (file.size > MUSIC_MAX_BYTES) {
+    return `Music must be under ${megabytes(MUSIC_MAX_BYTES)} (this file is ${megabytes(file.size)}).`
+  }
+  return null
+}
+
 /** What a post made from uploaded media keeps in its payload, under `upload`. */
 export interface UploadedMediaInfo {
   kind: UploadKind
@@ -205,6 +276,11 @@ export interface UploadedMediaInfo {
   fileName: string | null
   /** What the AI saw in it, in a sentence or two. */
   summary: string
+  /**
+   * A short video edited from the uploads (Short video), rather than the
+   * uploaded file itself: its video can be edited and made again.
+   */
+  edited: boolean
 }
 
 /** The upload a post was made from, from its payload; null for any other post. */
@@ -217,6 +293,7 @@ export function uploadedMediaOf(
   return {
     kind: upload.kind,
     fileName: typeof upload.fileName === 'string' ? upload.fileName : null,
-    summary: typeof upload.summary === 'string' ? upload.summary : ''
+    summary: typeof upload.summary === 'string' ? upload.summary : '',
+    edited: upload.kind === 'video' && upload.edited === true
   }
 }

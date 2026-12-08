@@ -162,7 +162,7 @@ describe('upload rules', () => {
       uploadedMediaOf({
         upload: { kind: 'video', fileName: 'a.mp4', summary: 'A dog' }
       }),
-      { kind: 'video', fileName: 'a.mp4', summary: 'A dog' }
+      { kind: 'video', fileName: 'a.mp4', summary: 'A dog', edited: false }
     )
     assert.strictEqual(uploadedMediaOf({ upload: { kind: 'gif' } }), null)
     assert.strictEqual(uploadedMediaOf(null), null)

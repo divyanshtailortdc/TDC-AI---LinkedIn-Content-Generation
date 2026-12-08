@@ -46,6 +46,53 @@ interface VariantPreviewProps {
   onMediaClick?: () => void
   /** A carousel post's slides (a CarouselViewer), shown where the image goes. */
   carousel?: ReactNode
+  /** The post's video (made from the user's media), shown where the image goes. */
+  video?: PreviewVideo | null
+}
+
+/** A post's video as its preview shows it, in place of the image. */
+export interface PreviewVideo {
+  /** The video's row: the same while a new signed link comes, so playing is not restarted. */
+  id: string | null
+  /** Null while it is loading or being made. */
+  url: string | null
+  /** Said in its place while there is no url: "Making your video…". */
+  note?: string
+}
+
+/** The post's video where its image would be: played in place, whole. */
+export function VideoMedia({
+  video,
+  flush
+}: {
+  video: PreviewVideo
+  /** Edge to edge across the card, as Instagram and Facebook show it. */
+  flush?: boolean
+}) {
+  return (
+    <div
+      className={`relative ${MEDIA_FRAME} w-full overflow-hidden bg-neutral-950 ${flush ? '' : 'rounded-xl border border-neutral-200 dark:border-border'}`}
+    >
+      {video.url ? (
+        <video
+          key={video.id ?? video.url}
+          src={video.url}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label="Post video"
+          className="h-full w-full object-contain"
+        />
+      ) : (
+        <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-neutral-400">
+          <Clapperboard aria-hidden className="h-6 w-6" />
+          <span className="font-semibold text-neutral-200">
+            {video.note ?? 'Loading the video…'}
+          </span>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function Avatar({ initials, round = true }: { initials: string; round?: boolean }) {
@@ -184,23 +231,48 @@ export function VariantPreview(props: VariantPreviewProps) {
       <div className="flex w-full flex-col items-center gap-4 sm:flex-row sm:items-start">
         {/* The video as it shows in the feed: vertical, caption over the picture. */}
         <div className="relative flex aspect-9/16 w-56 shrink-0 flex-col justify-end overflow-hidden rounded-2xl bg-neutral-900 text-white shadow-sm">
-          {/* No video exists: the frame stands in for the one to be filmed. */}
-          <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-xs text-neutral-400">
-            <span className="inline-flex flex-col items-center gap-2">
-              <Clapperboard className="h-6 w-6" />
-              <span className="font-semibold text-neutral-200">Not filmed yet</span>
-              <span>First shot: {script.shots[0]?.show || 'filmed by the author'}</span>
-            </span>
-          </div>
-          <span className="absolute top-2.5 left-2.5 rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-semibold text-neutral-900">
-            Script to film
-          </span>
-          {script.shots[0]?.onScreenText && (
+          {props.video ? (
+            // The post's own video: it plays, with the player's controls.
+            props.video.url ? (
+              <video
+                key={props.video.id ?? props.video.url}
+                src={props.video.url}
+                controls
+                playsInline
+                preload="metadata"
+                aria-label="Post video"
+                className="absolute inset-0 h-full w-full object-contain"
+              />
+            ) : (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-neutral-400">
+                <Clapperboard aria-hidden className="h-6 w-6" />
+                <span className="font-semibold text-neutral-200">
+                  {props.video.note ?? 'Loading the video…'}
+                </span>
+              </div>
+            )
+          ) : (
+            <>
+              {/* No video exists: the frame stands in for the one to be filmed. */}
+              <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-xs text-neutral-400">
+                <span className="inline-flex flex-col items-center gap-2">
+                  <Clapperboard className="h-6 w-6" />
+                  <span className="font-semibold text-neutral-200">Not filmed yet</span>
+                  <span>First shot: {script.shots[0]?.show || 'filmed by the author'}</span>
+                </span>
+              </div>
+              <span className="absolute top-2.5 left-2.5 rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-semibold text-neutral-900">
+                Script to film
+              </span>
+            </>
+          )}
+          {!props.video && script.shots[0]?.onScreenText && (
             <div className="absolute inset-x-4 top-11 rounded-md bg-black/60 px-2 py-1 text-center text-xs font-semibold">
               {script.shots[0].onScreenText}
             </div>
           )}
-          <div className="relative space-y-1 bg-linear-to-t from-black/80 to-transparent p-3 pt-10 text-[11px] leading-snug">
+          {/* Over a playing video the caption would cover its controls. */}
+          <div className={`relative space-y-1 bg-linear-to-t from-black/80 to-transparent p-3 pt-10 text-[11px] leading-snug ${props.video?.url ? 'hidden' : ''}`}>
             <div className="font-semibold">{handle}</div>
             {script.title && <div className="font-semibold">{script.title}</div>}
             <Folded text={toPlainText(script.caption)} fold={spec.limits.foldChars ?? 90} />
@@ -279,7 +351,11 @@ export function VariantPreview(props: VariantPreviewProps) {
                 </p>
                 {i === 0 && (
                   <div className="mt-3">
-                    <Media url={props.mediaUrl} alt={props.mediaAltText} onClick={props.onMediaClick} />
+                    {props.video ? (
+                      <VideoMedia video={props.video} />
+                    ) : (
+                      <Media url={props.mediaUrl} alt={props.mediaAltText} onClick={props.onMediaClick} />
+                    )}
                   </div>
                 )}
                 <div className="mt-2 flex gap-8 text-neutral-400">
@@ -312,6 +388,9 @@ export function VariantPreview(props: VariantPreviewProps) {
         </div>
         {props.carousel ? (
           props.carousel
+        ) : props.video ? (
+          // A Reel: the video where the image goes.
+          <VideoMedia video={props.video} flush />
         ) : props.mediaUrl ? (
           // Its own shape, as the feed shows it (4:5 portrait), not cropped square.
           <Media url={props.mediaUrl} alt={props.mediaAltText} onClick={props.onMediaClick} flush />
@@ -358,9 +437,12 @@ export function VariantPreview(props: VariantPreviewProps) {
         <Folded text={text} fold={spec.limits.foldChars} />
         {tags && <p className="mt-2 text-[#1877f2]">{tags}</p>}
       </div>
-      {props.carousel ?? (
-        <Media url={props.mediaUrl} alt={props.mediaAltText} onClick={props.onMediaClick} flush />
-      )}
+      {props.carousel ??
+        (props.video ? (
+          <VideoMedia video={props.video} flush />
+        ) : (
+          <Media url={props.mediaUrl} alt={props.mediaAltText} onClick={props.onMediaClick} flush />
+        ))}
       <div className="flex justify-around border-t border-neutral-100 py-2 text-xs font-semibold text-neutral-500 dark:border-border">
         <span className="inline-flex items-center gap-1.5"><ThumbsUp className="h-4 w-4" /> Like</span>
         <span className="inline-flex items-center gap-1.5"><MessageCircle className="h-4 w-4" /> Comment</span>

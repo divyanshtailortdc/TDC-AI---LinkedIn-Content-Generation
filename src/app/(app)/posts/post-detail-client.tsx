@@ -9,6 +9,7 @@ import { CarouselViewer } from '@/components/carousel/carousel-viewer'
 import { SlidesPanel } from '@/components/carousel/slides-panel'
 import { VideoPanel } from '@/components/video/video-panel'
 import { UploadedVideoPanel } from '@/components/video/uploaded-video-panel'
+import { EditedVideoPanel } from '@/components/video/edited-video-panel'
 import { uploadedMediaOf } from '~/lib/media-upload/rules'
 import { PostCostCard } from '@/components/post-cost'
 import { isVideoFormat, VIDEO_GENERATION_ENABLED } from '@/lib/video/formats'
@@ -21,7 +22,11 @@ import { PlatformMark } from '@/components/platform-mark'
 import { PostPreview } from '@/components/post-preview'
 import { usePlatformPublishing } from '@/components/publishing-header-button'
 import { showToast } from '@/components/toast-notification'
-import { VariantPreview, previewTitle } from '@/components/variant-preview'
+import {
+  VariantPreview,
+  previewTitle,
+  type PreviewVideo
+} from '@/components/variant-preview'
 import {
   BACKGROUND_PATTERNS,
   BRAND_THEME_PATH,
@@ -117,6 +122,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -209,6 +215,13 @@ const TOOL_BUTTON = buttonClassName({
  * and the review and publishing steps, in that order of reading. The list of
  * every post is /posts; `backHref` returns to it with its filters as left.
  */
+/** The same video to show: by its row while it has one, else by its link and note. */
+function sameVideo(a: PreviewVideo | null, b: PreviewVideo | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.note !== b.note) return false
+  return a.id !== null ? a.id === b.id : a.url === b.url
+}
+
 export function PostDetailClient({
   initialPost,
   initialVersions,
@@ -310,6 +323,23 @@ export function PostDetailClient({
   const [showRemoveMediaDialog, setShowRemoveMediaDialog] = useState(false)
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false)
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false)
+  // A video post's video, as its panel loaded it, for the preview to play
+  // where the image goes. Kept while it is the same video, so a new signed
+  // link on a poll does not restart it.
+  const [panelVideo, setPanelVideo] = useState<{
+    postId: string
+    video: PreviewVideo | null
+  } | null>(null)
+  const handlePreviewVideo = useCallback(
+    (postId: string, video: PreviewVideo | null) => {
+      setPanelVideo(prev =>
+        prev?.postId === postId && sameVideo(prev.video, video)
+          ? prev
+          : { postId, video }
+      )
+    },
+    []
+  )
   // A post's image bytes are loaded on demand; see the loader below.
   const [imageLoadFailure, setImageLoadFailure] = useState<{
     mediaId: string
@@ -1632,6 +1662,8 @@ export function PostDetailClient({
   // type picker and the recorder give way to the video.
   const uploadedVideo =
     shownMedia === 'video' && uploadedMediaOf(activePost.payload)?.kind === 'video'
+  // A short video edited from the user's files: its edit can change.
+  const editedVideo = uploadedVideo && uploadedMediaOf(activePost.payload)?.edited === true
   // Set aside by "Text only": the image is kept but does not go out.
   const imageSetAside = activePost.mediaFormat === 'text'
   // Instagram takes no text-only post, so it is not offered there.
@@ -1718,6 +1750,12 @@ export function PostDetailClient({
     ) : undefined
   const previewImageUrl =
     imageSetAside || shownMedia === 'carousel' ? undefined : activePost.media?.imageUrl
+  // A post made from the user's video shows it where the image goes.
+  const previewVideo: PreviewVideo | null = uploadedVideo
+    ? panelVideo?.postId === activePost.id
+      ? panelVideo.video
+      : { id: null, url: null }
+    : null
 
   /** Saves what goes out with the text; a carousel without slides waits for them. */
   const handleMediaFormatChange = async (next: MediaFormat) => {
@@ -1792,7 +1830,9 @@ export function PostDetailClient({
     : activePost.status === 'rejected'
       ? 'Approve it if you change your mind.'
       : !isApproved
-        ? 'Check the preview and image, then approve.'
+        ? uploadedVideo
+          ? 'Watch the video in the preview, then approve.'
+          : 'Check the preview and image, then approve.'
         : isLive
           ? `Live on ${activePlatform.name}.`
           : deletedAt
@@ -2299,6 +2339,7 @@ export function PostDetailClient({
                           mediaUrl={previewImageUrl}
                           mediaAltText={activePost.media?.altText}
                           carousel={carouselPreview}
+                          video={previewVideo}
                           onMediaClick={
                             activePost.media?.imageUrl
                               ? () => setIsImageZoomOpen(true)
@@ -2323,6 +2364,7 @@ export function PostDetailClient({
                           mediaUrl={previewImageUrl}
                           mediaAltText={activePost.media?.altText}
                           carousel={carouselPreview}
+                          video={previewVideo}
                           onMediaClick={
                             activePost.media?.imageUrl
                               ? () => setIsImageZoomOpen(true)
@@ -2450,12 +2492,21 @@ export function PostDetailClient({
                     </button>
                   </div>
                 )}
-                {uploadedVideo ? (
+                {editedVideo ? (
+                  // VIDEO CARD: a short video edited from the user's files.
+                  <EditedVideoPanel
+                    key={activePost.id}
+                    postId={activePost.id}
+                    locked={mediaLocked ? lockedReason : null}
+                    onPreviewVideo={handlePreviewVideo}
+                  />
+                ) : uploadedVideo ? (
                   // VIDEO CARD: the video the post was made from, as uploaded.
                   <UploadedVideoPanel
                     key={activePost.id}
                     postId={activePost.id}
                     locked={mediaLocked ? lockedReason : null}
+                    onPreviewVideo={handlePreviewVideo}
                   />
                 ) : shownMedia === 'video' && isVideoFormat(activeFormat) ? (
                   // VIDEO CARD: a Reel's or Short's video, apart from the image tools.

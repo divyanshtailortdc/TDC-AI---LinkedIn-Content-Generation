@@ -16,7 +16,11 @@ import {
 import Image from 'next/image'
 import type { PlatformSpec } from '@/lib/platforms'
 import { formatHashtags, toPlatformText } from '@/lib/post-text'
-import { MEDIA_FRAME } from '@/components/variant-preview'
+import {
+  MEDIA_FRAME,
+  VideoMedia,
+  type PreviewVideo
+} from '@/components/variant-preview'
 
 /**
  * A post as it will look in its platform's feed: the author, the hook above the
@@ -39,6 +43,8 @@ interface PostPreviewProps {
   onMediaClick?: () => void
   /** A carousel post's slides (a CarouselViewer), shown where the image goes. */
   carousel?: ReactNode
+  /** The post's video (made from the user's media), shown where the image goes. */
+  video?: PreviewVideo | null
   /**
    * Other openings to offer beside the hook. With `onSelectHook` set, a Swap
    * hook button next to the hook lists them; picking one replaces the hook.
@@ -70,6 +76,7 @@ export function PostPreview({
   mediaAltText,
   onMediaClick,
   carousel,
+  video,
   hookOptions = [],
   onSelectHook,
   hookSwapDisabled = false,
@@ -253,8 +260,15 @@ export function PostPreview({
         <div className="mt-2 border-y border-neutral-200 dark:border-border">{carousel}</div>
       )}
 
+      {/* A video: LinkedIn plays it under the text, where an image goes. */}
+      {!carousel && video && (
+        <div className="mt-2 border-y border-neutral-200 dark:border-border">
+          <VideoMedia video={video} flush />
+        </div>
+      )}
+
       {/* Media Attachment Preview */}
-      {!carousel && mediaUrl && (
+      {!carousel && !video && mediaUrl && (
         // One fixed height for every image shape (MEDIA_FRAME, as the other
         // platforms' previews), so the card keeps one length.
         <div className={`mt-2 border-y border-neutral-200 dark:border-border bg-neutral-100 dark:bg-surface-hover/60 relative overflow-hidden ${MEDIA_FRAME}`}>

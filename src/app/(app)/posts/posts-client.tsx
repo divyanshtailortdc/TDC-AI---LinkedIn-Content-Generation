@@ -52,6 +52,7 @@ import {
   Funnel,
   Image as ImageIcon,
   ImageOff,
+  Clapperboard,
   ImagePlus,
   Inbox,
   Layers,
@@ -1208,6 +1209,19 @@ export function PostsClientInner({
               >
                 <ImagePlus aria-hidden className="text-accent h-4 w-4" />
                 <span className="hidden sm:inline">From media</span>
+              </Link>
+              <Link
+                href="/posts/new/short-video"
+                title="Turn clips and photos into a Reel or Short: AI picks the moments, you trim and preview"
+                aria-label="Make a short video from clips and photos"
+                className={buttonClassName({
+                  variant: 'secondary',
+                  size: 'sm',
+                  className: cn('h-9', FOCUS_RING)
+                })}
+              >
+                <Clapperboard aria-hidden className="text-accent h-4 w-4" />
+                <span className="hidden sm:inline">Short video</span>
               </Link>
               <Link
                 href="/ideas"

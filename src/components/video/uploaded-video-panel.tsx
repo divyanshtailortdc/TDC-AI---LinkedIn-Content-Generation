@@ -2,6 +2,7 @@
 
 import { Download, Film, Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import type { PreviewVideo } from '@/components/variant-preview'
 
 type UploadedVideo = {
   videoUrl: string
@@ -23,11 +24,14 @@ const clock = (seconds: number) =>
  */
 export function UploadedVideoPanel({
   postId,
-  locked
+  locked,
+  onPreviewVideo
 }: {
   postId: string
   /** Why the post can no longer change (published, posted); null when it can. */
   locked: string | null
+  /** Tells the page the video to play in the post's preview, where its image goes. */
+  onPreviewVideo?: (postId: string, video: PreviewVideo | null) => void
 }) {
   const [video, setVideo] = useState<UploadedVideo | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,6 +61,14 @@ export function UploadedVideoPanel({
       })
     return () => controller.abort()
   }, [postId])
+
+  // The preview plays it where the post's image would be.
+  useEffect(() => {
+    if (!onPreviewVideo) return
+    if (error) onPreviewVideo(postId, { id: null, url: null, note: error })
+    else if (video)
+      onPreviewVideo(postId, { id: 'uploaded', url: video.videoUrl })
+  }, [video, error, postId, onPreviewVideo])
 
   return (
     <div className="border-border bg-surface space-y-3 rounded-2xl border p-4 shadow-sm">

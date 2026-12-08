@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   CalendarClock,
   CheckCircle2,
+  Clapperboard,
   ExternalLink,
   Eye,
   Film,
@@ -132,9 +133,9 @@ const without = <T extends object, K extends keyof T>(record: T, key: K) => {
   return rest as Omit<T, K>
 }
 
-const FOCUS_RING =
+export const FOCUS_RING =
   'focus-visible:ring-accent/40 focus-visible:ring-2 focus-visible:outline-none'
-const LABEL = 'text-foreground mb-1 block text-xs font-semibold'
+export const LABEL = 'text-foreground mb-1 block text-xs font-semibold'
 
 const megabytes = (bytes: number) =>
   `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`
@@ -642,6 +643,16 @@ export function CreateFromMediaClient({
           </Link>
         }
         description="Upload a photo or video. AI writes a post for each platform from what it shows; edit them, then publish, schedule or save them."
+        actions={
+          <Link
+            href="/posts/new/short-video"
+            title="Several clips and photos edited into one Reel or Short, with words on screen and music"
+            className={buttonClassName({ variant: 'secondary', size: 'sm', className: cn('h-9', FOCUS_RING) })}
+          >
+            <Clapperboard aria-hidden className="text-accent h-4 w-4" />
+            Make a short video
+          </Link>
+        }
       />
 
       <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
@@ -1167,7 +1178,7 @@ export function CreateFromMediaClient({
 }
 
 /** What the AI saw in the media: so the user can tell the posts rest on it. */
-function AnalysisCard({
+export function AnalysisCard({
   analysis,
   kind
 }: {
@@ -1218,7 +1229,7 @@ function AnalysisCard({
  * One platform's post, editable field by field, with its length and
  * problems, and Regenerate for its hook, its body or the whole post.
  */
-function PostEditor({
+export function PostEditor({
   draft,
   choice,
   kind,

@@ -29,6 +29,26 @@ export interface MediaFacts {
   hasAudio?: boolean
   /** Where each frame shown was taken, in order. */
   frameTimes?: number[]
+  /**
+   * Several files shown together, to be edited into one short video (Create
+   * from media → Short video): each file in order, and for each picture
+   * attached, which file it is from and where. Replaces frameTimes.
+   */
+  set?: {
+    files: Array<{
+      kind: 'image' | 'video'
+      width: number | null
+      height: number | null
+      durationSeconds: number | null
+      hasAudio: boolean
+      /** Someone speaks over it (a voice-over, a talk): kept in whole sentences. */
+      narrated?: boolean
+    }>
+    /** For picture n (1-based, index n-1): its file (1-based) and time in it. */
+    frames: Array<{ file: number; atSeconds: number | null }>
+  }
+  /** Also plan the short video's moments (the `reel` field), about this long. */
+  reel?: { targetSeconds: number }
 }
 
 const clock = (seconds: number) =>
@@ -332,8 +352,9 @@ export function buildPrompt(
     media.width && media.height
       ? `${media.width}x${media.height}`
       : 'unknown size'
-  const describe =
-    media.kind === 'image'
+  const describe = media.set
+    ? describeSet(media.set)
+    : media.kind === 'image'
       ? `The image is attached (${size}).`
       : [
           `The video (${size}${
@@ -369,7 +390,69 @@ export function buildPrompt(
     'Fill "analysis" first, from the media alone, ending with "message": what the media is for and every feature it demonstrates, each with the frames it is in, its rank and its group. Then the posts. In each post, write "angle" before the hook.',
     media.kind === 'image'
       ? 'Give each post altText: what the image shows, plainly, for someone who cannot see it.'
-      : 'Leave altText empty.'
+      : 'Leave altText empty.',
+    ...(media.reel
+      ? [
+          '',
+          reelInstructions(
+            media.reel.targetSeconds,
+            media.set?.files.some(f => f.narrated) ?? false
+          )
+        ]
+      : [])
+  ].join('\n')
+}
+
+/** The files of a short video, and where each attached picture comes from. */
+function describeSet(set: NonNullable<MediaFacts['set']>): string {
+  const files = set.files.map((file, i) => {
+    const size =
+      file.width && file.height ? `${file.width}x${file.height}` : 'unknown size'
+    return file.kind === 'image'
+      ? `- file ${i + 1}: a photo (${size})`
+      : `- file ${i + 1}: a video clip (${size}${
+          file.durationSeconds ? `, ${clock(file.durationSeconds)} long` : ''
+        }, ${
+          file.narrated
+            ? 'someone speaks over it, which you cannot hear'
+            : file.hasAudio
+              ? 'with sound you cannot hear'
+              : 'no sound'
+        })`
+  })
+  const frames = set.frames
+    .map((frame, i) => {
+      const file = set.files[frame.file - 1]
+      return file?.kind === 'video' && frame.atSeconds !== null
+        ? `frame ${i + 1}: file ${frame.file} at ${clock(frame.atSeconds)}`
+        : `frame ${i + 1}: file ${frame.file}`
+    })
+    .join(', ')
+  return [
+    `The author added ${set.files.length} ${set.files.length === 1 ? 'file' : 'files'} to be edited into one short video, and each post goes out with that video:`,
+    ...files,
+    `They are attached as ${set.frames.length} pictures, in order: ${frames}. A photo is one picture; a clip is shown as frames taken where its picture holds still.`,
+    'Treat them as one piece of media: describe what they show together, and number features by these frames. You see only these pictures: never say what is said or played in a clip unless the author\'s notes tell you.'
+  ].join('\n')
+}
+
+/** What the short video's moments are, asked for with the posts. */
+function reelInstructions(targetSeconds: number, narrated: boolean): string {
+  return [
+    'SHORT VIDEO',
+    `Also fill "reel": the short video edited from these frames, about ${targetSeconds} seconds long, moment by moment, in the order it plays. Each moment is built around one frame you were shown (its number), with 2 to 7 words on screen and how many seconds it stays up.`,
+    '- The first moment is the hook: the frame and words that make a viewer stay (the problem, the result, the most striking picture). Then the moments that carry the main message, the lead features first; end on the payoff or the end result.',
+    '- Words on screen say what changes for the viewer, not what the picture already shows; never a URL, a hashtag, a sample name or price from a demo, or a claim the media and the notes do not make. Each moment\'s words are new: never repeat a caption.',
+    '- Skip frames that add nothing: near-duplicates, blurry or transitional frames.',
+    '- For each moment, say where across its frame the part it is about sits (focusX): a wide frame is cropped to about its middle two thirds around that point in a vertical video, so keep the headline, button or panel the moment shows inside it. Words that run across the frame (a subtitle line, a centred headline) stay whole only near 0.5.',
+    '- Pick the music mood that suits the media and the author\'s voice.',
+    '- Set ownWords: true when the clips show words of their own drawn into the picture (subtitles, headlines, titles).',
+    ...(narrated
+      ? [
+          '- A clip someone speaks over keeps its voice: its moments play in the order they come in it, each the whole sentences spoken around its frame (about 4 to 8 seconds), and no music is added. So pick 3 to 5 frames from it, earliest first, whose part of the clip carries the story: the opening that says what it is about, the strongest points, and the ending.',
+          '- Over such a clip only the first moment gets words on screen: a hook title of 2 to 6 words that does not repeat words the clip shows itself. Leave every other moment\'s caption empty: the voice says the rest.'
+        ]
+      : [])
   ].join('\n')
 }
 

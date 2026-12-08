@@ -23,7 +23,12 @@ import {
   type VideoFormatId,
   type VideoSpec
 } from './formats'
-import { RECORDER_MODEL_ID, RECORDER_PROVIDER, UPLOADED_VIDEO_PROVIDER } from './models'
+import {
+  EDITOR_PROVIDER,
+  RECORDER_MODEL_ID,
+  RECORDER_PROVIDER,
+  UPLOADED_VIDEO_PROVIDER
+} from './models'
 import { recorder } from './providers/recorder'
 import { findFfmpeg, RendererUnavailableError } from './render/binaries'
 import { parsePlan, plannedSeconds, planVideo } from './render/plan'
@@ -40,14 +45,14 @@ import { makeSceneImages, type SceneImage } from './scenes'
  */
 
 /** A video still not recorded after this is given up on. */
-const GENERATION_TIMEOUT_MS = 30 * 60_000
+export const GENERATION_TIMEOUT_MS = 30 * 60_000
 /**
  * A recording claimed this long ago and not finished died with its function
  * (they end at 300 s): another may claim it.
  */
-const RENDER_LEASE_MS = 6 * 60_000
+export const RENDER_LEASE_MS = 6 * 60_000
 /** Recordings of one video started before it is given up on. */
-const MAX_RENDER_ATTEMPTS = 3
+export const MAX_RENDER_ATTEMPTS = 3
 /** The job pass starts no recording this long in, so it ends in its function's time. */
 const RENDER_PASS_BUDGET_MS = 140_000
 /**
@@ -66,7 +71,7 @@ const PASS_SCENES_START_MS = 60_000
  * carry ffmpeg and the browser (next.config.ts). Elsewhere (drafting) a
  * video is left for them before anything is spent on it.
  */
-async function canRecordHere(): Promise<boolean> {
+export async function canRecordHere(): Promise<boolean> {
   if (!onVercel()) return true
   try {
     await findFfmpeg()
@@ -164,7 +169,7 @@ async function loadVideoDraft(
  * Runs work after the response, where Vercel keeps the function alive for
  * it (`after`); outside a request (the job timers) it simply runs.
  */
-function inBackground(task: () => Promise<void>) {
+export function inBackground(task: () => Promise<void>) {
   const run = () =>
     task().catch(err => console.error('Video recording failed:', err))
   try {
@@ -175,14 +180,14 @@ function inBackground(task: () => Promise<void>) {
 }
 
 /** Why no video can be made now, or null when one can. */
-function unavailableReason(): string | null {
+export function unavailableReason(): string | null {
   if (!env.STORAGE_BUCKET) {
     return 'Videos are kept in object storage; set STORAGE_BUCKET to make them.'
   }
   return null
 }
 
-async function viewOf(row: PostVideo, fileName: string): Promise<VideoView> {
+export async function viewOf(row: PostVideo, fileName: string): Promise<VideoView> {
   const ready = row.status === 'ready' && row.videoUrl
   return {
     id: row.id,
@@ -217,7 +222,7 @@ function fileNameFor(draft: VideoDraft, version: number): string {
   return `${slug || 'video'}-${draft.formatId.replace('.', '-')}-v${version}.mp4`
 }
 
-const fail = (id: string, error: string) =>
+export const fail = (id: string, error: string) =>
   db
     .update(postVideosTable)
     .set({
@@ -234,7 +239,7 @@ const fail = (id: string, error: string) =>
  * Makes a finished video the post's current one: the one before is
  * superseded, in the same transaction.
  */
-async function markReady(
+export async function markReady(
   row: PostVideo,
   draftId: string,
   video: {
@@ -476,6 +481,11 @@ async function advance(
   draft: VideoDraft,
   opts: { startScenesBy?: number } = {}
 ): Promise<void> {
+  // A short video edited from the user's files (./edit): rendered, not recorded.
+  if (row.provider === EDITOR_PROVIDER) {
+    await (await import('./edit/edited-video')).advanceEditedVideo(row)
+    return
+  }
   if (row.provider !== RECORDER_PROVIDER) {
     await fail(
       row.id,
@@ -644,6 +654,11 @@ export async function finishPendingVideos(limit = 20): Promise<number> {
     // A recording takes a minute or two: none starts late in the pass.
     if (Date.now() - passStarted > RENDER_PASS_BUDGET_MS) break
     try {
+      // A short video edited from the user's files, on any post format.
+      if (video.provider === EDITOR_PROVIDER) {
+        await (await import('./edit/edited-video')).advanceEditedVideo(video)
+        continue
+      }
       const draft = await loadVideoDraft(accountId, video.draftId)
       if (!draft) continue
       await withAiSpend(
@@ -669,7 +684,7 @@ export async function publishableVideoOf(draftId: string): Promise<{
   id: string
   mediaType: string
   byteSize: number | null
-  /** Recorded by the app; false for a video the user uploaded. */
+  /** Recorded by the app; false for the user's own footage (uploaded or edited). */
   aiGenerated: boolean
 } | null> {
   const [video] = await db
@@ -694,7 +709,10 @@ export async function publishableVideoOf(draftId: string): Promise<{
     id: video.id,
     mediaType: video.mediaType ?? 'video/mp4',
     byteSize: video.byteSize,
-    aiGenerated: video.provider !== UPLOADED_VIDEO_PROVIDER
+    // The user's own footage, uploaded as it is or edited from their files.
+    aiGenerated:
+      video.provider !== UPLOADED_VIDEO_PROVIDER &&
+      video.provider !== EDITOR_PROVIDER
   }
 }
 

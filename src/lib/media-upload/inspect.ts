@@ -109,6 +109,15 @@ export interface VideoFacts {
   hasAudio: boolean
   /** Each frame and where in the video it was taken. */
   frames: Array<{ atSeconds: number; picture: ModelImage }>
+  /** Where the picture holds still; empty when that could not be read. */
+  holds: Hold[]
+  /**
+   * Where its sound pauses (between sentences, when someone speaks); empty
+   * when it has no sound or that could not be read.
+   */
+  pauses: Hold[]
+  /** Someone speaks over it (a voice-over, a talk): its sound has a speaker's pauses. */
+  narrated: boolean
 }
 
 /** Runs ffmpeg; its stdout as bytes and stderr as text, whatever its exit code. */
@@ -419,11 +428,125 @@ async function readHolds(
   return findHolds(motion, fps)
 }
 
+/** The sound's loudness is read in steps this long. */
+const SOUND_STEP_S = 0.05
+const SOUND_RATE = 8000
+/** Only this much of a long video's sound is read for its pauses. */
+const SOUND_MAX_S = 600
+/** A pause: this long, and this far below the voice's usual loudness. */
+const PAUSE_MIN_S = 0.25
+const PAUSE_DROP_DB = 15
+
+/**
+ * Where a sound pauses, from its loudness in dB every `step` seconds: a
+ * stretch at least PAUSE_MIN_S long and PAUSE_DROP_DB under its usual
+ * loud level (or under -30 dB, whichever is lower). Measured against the
+ * sound's own level, so a voice over quiet music still shows its pauses.
+ * Exported for tests.
+ */
+export function findPauses(levels: readonly number[], step: number): Hold[] {
+  const active = levels.filter(l => l > -50).sort((a, b) => a - b)
+  if (active.length === 0) return []
+  const loud = active[Math.floor(active.length * 0.7)]!
+  const quiet = Math.min(loud - PAUSE_DROP_DB, -30)
+  const minSteps = Math.round(PAUSE_MIN_S / step)
+  const pauses: Hold[] = []
+  let from = -1
+  for (let i = 0; i <= levels.length; i++) {
+    const still = i < levels.length && levels[i]! < quiet
+    if (still && from < 0) from = i
+    if (!still && from >= 0) {
+      if (i - from >= minSteps) pauses.push({ start: from * step, end: i * step })
+      from = -1
+    }
+  }
+  return pauses
+}
+
+/**
+ * Whether someone speaks over a video, from its sound's pauses: speech
+ * stops every few seconds between phrases, music and room noise hardly
+ * ever. Exported for tests.
+ */
+export function isNarrated(pauses: readonly Hold[], durationSeconds: number): boolean {
+  if (durationSeconds < 5 || pauses.length < 3) return false
+  const quiet = pauses.reduce((sum, p) => sum + (p.end - p.start), 0)
+  const perMinute = (pauses.length * 60) / durationSeconds
+  return perMinute >= 6 && quiet / durationSeconds <= 0.6
+}
+
+/**
+ * Where a video's sound pauses, read from its sound at a low rate (no
+ * picture is decoded, so it is quick). Null when it could not be read.
+ */
+export async function readPauses(
+  ffmpeg: string,
+  file: string,
+  signal?: AbortSignal
+): Promise<Hold[] | null> {
+  const run = await runFfmpeg(
+    ffmpeg,
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-t',
+      String(SOUND_MAX_S),
+      '-i',
+      file,
+      '-vn',
+      '-ac',
+      '1',
+      '-ar',
+      String(SOUND_RATE),
+      '-f',
+      's16le',
+      'pipe:1'
+    ],
+    signal,
+    MOTION_TIMEOUT_MS
+  )
+  signal?.throwIfAborted()
+  if (run.killedBy || run.stdout.length < 2) return null
+  const bytes = run.stdout
+  const samples = new Int16Array(
+    bytes.buffer,
+    bytes.byteOffset,
+    Math.floor(bytes.length / 2)
+  )
+  const window = Math.round(SOUND_RATE * SOUND_STEP_S)
+  const levels: number[] = []
+  for (let i = 0; i + window <= samples.length; i += window) {
+    let sum = 0
+    for (let j = i; j < i + window; j++) sum += samples[j]! * samples[j]!
+    const rms = Math.sqrt(sum / window) / 32768
+    levels.push(rms > 0 ? Math.max(-90, 20 * Math.log10(rms)) : -90)
+  }
+  return findPauses(levels, SOUND_STEP_S)
+}
+
+/**
+ * Whether someone speaks over a video on disk, and where its sound pauses.
+ * Null when its sound could not be read.
+ */
+export async function readSpeech(
+  file: string,
+  durationSeconds: number,
+  signal?: AbortSignal
+): Promise<{ pauses: Hold[]; narrated: boolean } | null> {
+  const pauses = await readPauses(await findFfmpeg(), file, signal)
+  if (!pauses) return null
+  return {
+    pauses,
+    narrated: isNarrated(pauses, Math.min(durationSeconds, SOUND_MAX_S))
+  }
+}
+
 /** A video's length, size and sound, from a file on disk. Throws for a file that is no video. */
 export async function probeVideo(
   file: string,
   signal?: AbortSignal
-): Promise<Omit<VideoFacts, 'frames'>> {
+): Promise<Omit<VideoFacts, 'frames' | 'holds' | 'pauses' | 'narrated'>> {
   const ffmpeg = await findFfmpeg()
   // No output: ffmpeg describes the input, then stops with an error.
   const described = await runFfmpeg(ffmpeg, ['-hide_banner', '-i', file], signal)
@@ -455,12 +578,20 @@ export class UnreadableMediaError extends Error {}
  */
 export async function inspectVideo(
   file: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** How many frames to show: several files share one budget (Short video). */
+  options: {
+    frames?: number
+    /** Also read where its sound pauses (Short video cuts between sentences). */
+    pauses?: boolean
+  } = {}
 ): Promise<VideoFacts> {
   const ffmpeg = await findFfmpeg()
   const info = await probeVideo(file, signal)
 
-  const count = frameCountFor(info.durationSeconds)
+  const count = options.frames
+    ? Math.max(1, Math.round(options.frames))
+    : frameCountFor(info.durationSeconds)
   let holds: Hold[] | null = null
   if (info.durationSeconds) {
     try {
@@ -532,5 +663,23 @@ export async function inspectVideo(
       'No frames could be read from the video. Upload an MP4 or MOV file.'
     )
   }
-  return { ...info, frames }
+  let pauses: Hold[] = []
+  if (options.pauses && info.hasAudio && info.durationSeconds) {
+    try {
+      pauses = (await readPauses(ffmpeg, file, signal)) ?? []
+    } catch (err) {
+      signal?.throwIfAborted()
+      // Only shapes the edit: without it, moments are cut as for silent clips.
+      console.warn('Reading where the video\'s sound pauses failed:', err)
+    }
+  }
+  return {
+    ...info,
+    frames,
+    holds: holds ?? [],
+    pauses,
+    narrated: info.durationSeconds
+      ? isNarrated(pauses, Math.min(info.durationSeconds, SOUND_MAX_S))
+      : false
+  }
 }

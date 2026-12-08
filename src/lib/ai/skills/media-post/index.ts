@@ -16,7 +16,13 @@ import {
   type MediaFacts
 } from './prompt'
 import { mediaPostProblems, verifiedAnalysis } from './quality'
-import { FixSchema, MediaPostSchema, type MediaAnalysis } from './schema'
+import {
+  FixSchema,
+  MediaPostSchema,
+  MediaReelPostSchema,
+  type MediaAnalysis,
+  type Reel
+} from './schema'
 
 export type { MediaFacts } from './prompt'
 export type { MediaAnalysis } from './schema'
@@ -32,6 +38,8 @@ const FIX_TIMEOUT_MS = 75_000
 export interface MediaPostResult {
   analysis: MediaAnalysis
   posts: MediaPostDraft[]
+  /** A short video's moments, when media.reel asked for them. */
+  reel: Reel | null
   usage: CallUsage
 }
 
@@ -77,7 +85,8 @@ export async function writeMediaPosts(input: {
       notes: input.notes
     }),
     images: input.pictures,
-    schema: MediaPostSchema,
+    // A short video's moments come in the same answer, when asked for.
+    schema: input.media.reel ? MediaReelPostSchema : MediaPostSchema,
     timeoutMs: WRITE_TIMEOUT_MS,
     maxRetries: 1,
     abortSignal: input.abortSignal
@@ -149,5 +158,7 @@ export async function writeMediaPosts(input: {
     }
   }
 
-  return { analysis, posts, usage: usage ?? EMPTY_USAGE }
+  const reel =
+    'reel' in written.output ? ((written.output as { reel?: Reel }).reel ?? null) : null
+  return { analysis, posts, reel, usage: usage ?? EMPTY_USAGE }
 }
