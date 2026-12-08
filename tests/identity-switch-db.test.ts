@@ -12,6 +12,7 @@ import {
   switchPreview,
   type SwitchPlan
 } from '../src/lib/identity-switch'
+import { insertKnowledgeSource } from './support/knowledge-fixtures'
 
 // Runs against the local development database. Everything it makes hangs off
 // one test user, removed at the end (accounts cascade from it).
@@ -131,6 +132,7 @@ describe('switching an identity to another company', { skip: !url }, () => {
       .values([
         {
           accountId,
+          sourceId: await insertKnowledgeSource(db, accountId, { url: 'https://www.zomato.com' }),
           title: 'Zomato - India’s #1 Food delivery app',
           sourceType: 'url',
           sourceUrl: 'https://www.zomato.com',
@@ -138,6 +140,7 @@ describe('switching an identity to another company', { skip: !url }, () => {
         },
         {
           accountId,
+          sourceId: await insertKnowledgeSource(db, accountId),
           title: 'Our pricing notes',
           sourceType: 'text',
           content: 'Written by hand'

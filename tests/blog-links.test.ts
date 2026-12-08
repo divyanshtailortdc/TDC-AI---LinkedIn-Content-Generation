@@ -226,4 +226,44 @@ describe('gathering link candidates', () => {
     assert.ok(asked.includes('https://tdccommerce.com/page-sitemap.xml'))
     assert.ok(!asked.includes('https://tdccommerce.com/post-sitemap.xml'))
   })
+
+  it("uses the own website's crawled pages instead of reading the site live", async () => {
+    const asked: string[] = []
+    const result = await gatherLinkCandidatesWith(
+      {
+        fetchText: async url => {
+          asked.push(url)
+          return null
+        },
+        loadBlogs: async () => [],
+        loadCrawledPages: async () => [
+          { url: 'https://www.tdccommerce.com/pricing', title: 'Pricing', description: 'Plans from $19 a month.' },
+          { url: 'https://other.example/page', title: 'Elsewhere', description: null }
+        ]
+      },
+      ctx,
+      { blogId: 'current' }
+    )
+    assert.deepStrictEqual(asked, [])
+    assert.deepStrictEqual(result.candidates, [
+      { url: 'https://www.tdccommerce.com/pricing', title: 'Pricing', description: 'Plans from $19 a month.', kind: 'page' }
+    ])
+  })
+
+  it('reads the site live when no crawled page is on it', async () => {
+    const asked: string[] = []
+    await gatherLinkCandidatesWith(
+      {
+        fetchText: async url => {
+          asked.push(url)
+          return null
+        },
+        loadBlogs: async () => [],
+        loadCrawledPages: async () => [{ url: 'https://other.example/page', title: 'Elsewhere', description: null }]
+      },
+      ctx,
+      { blogId: 'current' }
+    )
+    assert.ok(asked.includes('https://tdccommerce.com/sitemap.xml'))
+  })
 })

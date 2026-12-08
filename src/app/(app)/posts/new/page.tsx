@@ -2,7 +2,8 @@ import { NoIdentity } from '@/components/no-identity'
 import { loadChannels } from '@/lib/channels'
 import { getIdentity } from '@/lib/identity'
 import { PLATFORMS, type PlatformId } from '@/lib/platforms'
-import { publishConfigs } from '@/lib/publishing/config'
+import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
+import { requireUser } from '@/lib/session'
 import { getCurrentConnections } from '@/lib/publishing/current-connection'
 import { uploadPlatforms } from '~/lib/media-upload/rules'
 import { canStoreUploads } from '~/lib/media/image-store'
@@ -19,7 +20,9 @@ export default async function CreateFromMediaPage() {
   const identity = await getIdentity()
   if (!identity) return <NoIdentity title="Create from media" />
 
-  const configured = Object.keys(publishConfigs()) as PlatformId[]
+  // Through the user's active provider (Buffer unless they chose Postiz).
+  const user = await requireUser()
+  const configured: PlatformId[] = configuredPlatformsFor(await activeProviderOf(user.id))
   const [channels, connections] = await Promise.all([
     loadChannels(identity.id),
     configured.length > 0 ? getCurrentConnections(identity.id) : []

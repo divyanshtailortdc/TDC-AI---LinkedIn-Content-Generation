@@ -28,6 +28,15 @@ const VIDEO_RECORDING_FILES = [
   './src/lib/media/canvas/fonts/**'
 ]
 
+// Short videos edited from the user's own files (src/lib/video/edit) are
+// rendered with ffmpeg alone: no browser, but the typefaces for their words
+// on screen and the music library they may play over.
+const VIDEO_EDITING_FILES = [
+  `${packageDir('ffmpeg-static')}/ffmpeg`,
+  './src/lib/media/canvas/fonts/**',
+  './public/music/**'
+]
+
 const nextConfig: NextConfig = {
   allowedDevOrigins: ['192.168.2.62'],
   // Loaded by Node as they are: the IMAP client opens raw TLS sockets and logs
@@ -46,7 +55,10 @@ const nextConfig: NextConfig = {
     '/docs/**': ['./src/docs/content/**/*.mdx'],
     '/api/docs/**': ['./src/docs/content/**/*.mdx'],
     '/api/posts/\\[id\\]/video': VIDEO_RECORDING_FILES,
-    '/api/cron/jobs': VIDEO_RECORDING_FILES,
+    '/api/cron/jobs': [...VIDEO_RECORDING_FILES, './public/music/**'],
+    '/api/posts/\\[id\\]/edited-video': VIDEO_EDITING_FILES,
+    // Short video reads every clip's frames with ffmpeg alone.
+    '/api/media-posts/short-video': [`${packageDir('ffmpeg-static')}/ffmpeg`],
     // Create from media reads an uploaded video's frames with ffmpeg alone.
     '/api/media-posts/analyze': [`${packageDir('ffmpeg-static')}/ffmpeg`],
     // A blog from a video: its frames and its sound, with ffmpeg alone.

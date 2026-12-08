@@ -17,9 +17,15 @@
  *   analysis, profile insights, knowledge documents, goal suggestions;
  * - help: searching the help pages by meaning (a question asked in the docs
  *   search, see src/docs/semantic-search.ts);
- * - agent: the in-app AI Copilot chat, removed on 2026-12-04. Kept for the
- *   ledger rows it wrote before then (ai_usage_source_check allows it, and
- *   the usage cards still label that spend);
+ * - knowledge: keeping the knowledge base up to date: summarising and
+ *   embedding the pages a crawl reads (src/lib/knowledge). Scheduled crawls
+ *   run without anyone asking, so it has limits of its own (see
+ *   KNOWLEDGE_SHARE_OF_USER_LIMITS);
+ * - agent: Robin, the content assistant (src/lib/assistant/agent.ts): its
+ *   own model calls and the searches its tools make. The runs, posts and
+ *   rewrites it starts are charged as runs and posts, as from the app's
+ *   pages. The in-app AI Copilot, removed on 2026-12-04, and the knowledge
+ *   chat Robin grew out of wrote their rows under this source too;
  * - unscoped: a call made outside any of those. Something to fix: every
  *   caller should say what it spends for (see withAiSpend).
  */
@@ -31,6 +37,7 @@ export const AI_SPEND_SOURCES = [
   'inbox',
   'identity',
   'help',
+  'knowledge',
   'agent',
   'unscoped'
 ] as const
@@ -45,7 +52,8 @@ export const AI_SPEND_SOURCE_LABELS: Record<AiSpendSource, string> = {
   inbox: 'Inbox',
   identity: 'Identity & goals',
   help: 'Docs search',
-  agent: 'Agent assistant',
+  knowledge: 'Knowledge base',
+  agent: 'Robin',
   unscoped: 'Other'
 }
 
@@ -64,3 +72,12 @@ export const DAILY_LIMIT_WINDOW_HOURS = 24
  * (AI_INBOX_DAILY_LIMIT_USD).
  */
 export const INBOX_SHARE_OF_USER_LIMITS = 0.8
+
+/**
+ * Scheduled crawls refresh the knowledge base without anyone asking, so
+ * knowledge work stops when its owner has spent this share of their 30-day
+ * or daily limit, and each identity's knowledge work also has a daily limit
+ * of its own (AI_KNOWLEDGE_DAILY_LIMIT_USD). Pages read past it are kept
+ * with a summary written without AI, and are embedded the next day.
+ */
+export const KNOWLEDGE_SHARE_OF_USER_LIMITS = 0.5

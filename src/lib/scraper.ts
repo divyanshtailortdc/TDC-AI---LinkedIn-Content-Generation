@@ -117,7 +117,7 @@ export const BROWSER_HEADERS = {
 /** A homepage with its scripts inlined can run to a few megabytes; menus come early. */
 const MAX_HTML_CHARS = 3_000_000
 /** Pages are downloaded no further; UTF-8 never has fewer bytes than characters. */
-const MAX_HTML_BYTES = MAX_HTML_CHARS
+export const MAX_HTML_BYTES = MAX_HTML_CHARS
 /** Jina's JSON reply, which holds the page's whole text; only 50k characters are kept. */
 const MAX_READER_BYTES = 5_000_000
 
@@ -192,12 +192,22 @@ export async function scrapeHtml(url: string): Promise<{
  * Jina Reader renders the page first, so it reads sites built in the browser
  * and many behind Cloudflare. Null when it cannot read the page.
  */
-async function readWithJina(validUrl: string): Promise<ScrapedContent | null> {
+/**
+ * A page read through Jina Reader, which runs its scripts: for pages built in
+ * the browser. With JINA_API_KEY set it is sent as a bearer token, which
+ * lifts Jina's rate limit (read from process.env so this module stays free
+ * of the env schema).
+ */
+export async function readWithJina(
+  validUrl: string
+): Promise<ScrapedContent | null> {
   try {
+    const key = process.env.JINA_API_KEY?.trim()
     const jinaResponse = await fetch(`https://r.jina.ai/${validUrl}`, {
       headers: {
         Accept: 'application/json',
         'X-No-Cache': 'true',
+        ...(key ? { Authorization: `Bearer ${key}` } : {})
       },
       signal: AbortSignal.timeout(12000),
     })

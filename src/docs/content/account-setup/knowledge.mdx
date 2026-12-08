@@ -1,8 +1,8 @@
 # Knowledge
 
-Knowledge is the material your posts stand on: documents you add yourself, and the stories your newsletters bring in. Ideas cite facts from it, so posts are grounded in things you can stand behind.
+Knowledge is the material your posts stand on: documents you add yourself, websites read page by page, and the stories your newsletters bring in. Ideas cite facts from it, so posts are grounded in things you can stand behind.
 
-The page has two views, each with a count: **Your documents** and **From newsletters**.
+The page has three views, each with a count: **Your documents**, **Websites** (the pages read) and **From newsletters**.
 
 <Eyebrow href="/identity/knowledge">Knowledge</Eyebrow>
 
@@ -20,10 +20,12 @@ Paste the address of an article or case study and click **Fetch**; the engine re
 ## How knowledge is used
 
 - **Your documents** are read by every run. For each goal the run serves, the run looks for the passages in your documents closest to that goal, and those documents' summaries and claims come first among the evidence its ideas can cite.
+- **Websites** are searched, not read whole. For each goal, the run looks for the passages on your websites closest to it, and only those passages and the facts quoted in them reach the evidence. A page your own website dates within your freshness window (a new post, a launch, a case study) is shown to the run's ideas even when no goal matched it, so a new page can become an idea without anyone pasting it in.
+- Blogs search the same way, by their topic, keywords and the questions people ask, and link to pages of your own website that were read.
 - **Stories from newsletters** are used while they are recent and relevant to one of the run's goals. A story about something else is not used, whatever its status says.
 - An approved idea keeps its evidence, and its posts are drafted from it.
 
-Knowledge belongs to the active identity. Each identity has its own documents and its own newsletter stories.
+Knowledge belongs to the active identity. Each identity has its own documents, websites and newsletter stories, and a search never finds another identity's.
 
 ## Your documents
 
@@ -37,6 +39,8 @@ Once you have documents, the page opens read-only. Click **Edit** in the header 
 4. Click **Save**.
 
 If the page cannot be read, you see "That URL returned an error or placeholder page rather than an article." Paste the text in as an artifact instead.
+
+A page added this way is kept as you saved it, edits included, and is not read again. To keep a site up to date as it changes, add it under [Websites](#websites) instead.
 
 ### Add text as an artifact
 
@@ -71,6 +75,100 @@ If you used the AI setup, a box titled **Suggested for you** may appear at the t
 - **Save facts** saves the facts it found, each checked against its source, as one document called "Facts from your AI setup".
 - Under **Worth adding**, **Add** starts an artifact with that title for you to fill in.
 - **Dismiss** clears the box.
+
+## Websites
+
+Add a website and its pages are read in the background, the most important first: the home page, products, pricing, about, case studies and docs, then the newest blog posts. Each page is split into passages by its headings, and the AI writes a summary and picks out its key claims with their quotes. When a post or blog uses a fact from a page, it cites the page.
+
+### Your own website
+
+When the [AI setup](/docs/account-setup/profile) finds your website, it is added here as **Your website** and read straight away. If it is not here, the view offers **Add my website** for the website in your profile.
+
+Your own website gets more pages than other sites (100 instead of 50), and when two passages match a question equally well, the one from your own product or pricing page comes first.
+
+### Add a website
+
+1. Under **Add a website**, type its address, for example `https://example.com`.
+2. Tick **This is our own website** if it is.
+3. Click **Add**.
+
+The site's card shows **Starting**, then **Reading pages** with how many pages have been checked so far. Pages appear as they are read; the first read covers up to 50 pages.
+
+To read only part of a site, give the address with a path, for example `https://example.com/blog`. Each identity can have up to 10 websites.
+
+### What is read
+
+- The pages listed in the site's sitemap, or linked from its pages when it has no sitemap.
+- Pages its robots.txt asks crawlers to leave alone are never read, and neither are sign-in, cart, legal, careers and tag pages.
+- Only the page's main text: menus, footers, cookie banners and text repeated on most pages are left out.
+- Up to the site's page limit, and 2,000 pages for each identity in all.
+
+### Statuses
+
+| Status | What it means |
+| --- | --- |
+| Starting | You added or refreshed it; reading begins within a minute. |
+| Reading pages | Its pages are being read. |
+| Up to date | The last read finished. The card says when it was read and when it is read next. |
+| Not read yet | Nothing has been read from it yet. |
+| Paused | It is kept and searched, but not read again until you resume it. |
+| Can't be read | Several reads in a row failed. The reason is shown under the card. |
+
+Under the status, a line sums up the last read, for example "Last read: 2 new, 1 changed, 40 unchanged, 1 removed".
+
+### Keeping it up to date
+
+Each website is read again on a schedule, every week unless you change it. A re-read costs little when nothing changed:
+
+- A page the site says has not changed, or whose text is the same, is not read again by the AI.
+- A page that rarely changes is checked less often, up to four times the interval.
+- When a page changes, only its new or changed passages are indexed again. A small edit keeps the page's summary and claims as long as their quotes are still on the page.
+- A page that has disappeared from the site is taken out of searches and shows **Removed from the site** for 30 days.
+- When a page a draft post or a draft blog quoted changes or disappears, the draft gets a warning, so an old price or figure is not published by mistake.
+
+Click **Refresh now** to read a site again straight away, for example after you publish a new product page. A site can be refreshed once every 10 minutes, and you can refresh up to 20 times a day.
+
+### Pages
+
+Click **Show pages** on a card to see what was read: each page's title, address, kind (such as Pricing or Blog post), how many facts were found and when it last changed. Filter by status with the chips at the top. When some pages could not be read, a link on the card opens them directly.
+
+- **Read again** reads one page again within a minute or two.
+- **Leave out** takes a page out of searches and stops reading it, for example an outdated announcement. Its passages are removed.
+- **Put back** brings a page you left out back; it is read again within a minute or two.
+
+### Settings
+
+Click the settings icon on a card to change:
+
+- **Name**: what the card is called.
+- **Pages to keep**: up to 500. The most important pages are kept first.
+- **Read again**: every day, every 3 days, every week, every 2 weeks, every month, or only when you refresh it.
+- **Only these sections** and **Never these sections**: paths, one per line, such as `/products` or `/careers`.
+- **Blog posts to keep**: the newest ones.
+- **Pause**: keep what was read and keep searching it, but read nothing new.
+
+Settings apply from the next read.
+
+### Remove a website
+
+Click the bin icon on its card, then **Remove**. Its pages and everything read from them leave the knowledge base. Posts and blogs already written keep their text.
+
+### Try a search
+
+Under **Try a search**, type a question such as "How much does the Pro plan cost?" and click **Search**. You see the passages the AI would find in your knowledge base, from your websites and your documents, with how closely each matches. If nothing comes back, runs write without your knowledge base on that subject.
+
+### What reading websites costs
+
+Summaries, claims and the indexing of passages use AI, and count toward your [AI usage](/docs/help/ai-usage) under **Knowledge base**. Unchanged pages cost nothing. Each identity's knowledge base has its own daily limit. Past it, or once half of either of your own limits is used, pages are still read, but summarised without AI and found by their words only until the limit frees up.
+
+## Ask Robin about it
+
+[Robin](/docs/publishing/robin), the content assistant, answers questions about your identity from its knowledge base, and links the pages each answer used. When the knowledge base does not cover a question, Robin says so instead of guessing.
+
+1. Click the **?** button in the corner of any page, then **Robin**.
+2. Type a question, for example "What does the Pro plan cost?", and press <Kbd>Enter</Kbd>.
+
+You can also ask Robin to add a website, read one again, change how one is read or leave a page out. Removing a website always asks you first, with **Remove** and **Keep it**.
 
 ## From newsletters
 

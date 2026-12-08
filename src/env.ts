@@ -14,7 +14,7 @@ export const env = createEnv({
     DATABASE_URL: z
       .string()
       .default(
-        'postgresql://postgres:postgres@localhost:5432/tdc_linkedin_engine'
+        'postgresql://postgres:postgres@192.168.3.33:5432/tdc-linkedin'
       ),
     ANTHROPIC_API_KEY: z.string().optional(),
     SERPER_API_KEY: z.string().optional(),
@@ -37,6 +37,20 @@ export const env = createEnv({
     // received email and the articles it links to, which anyone who knows
     // the address can start. Past it, email is read without AI summaries.
     AI_INBOX_DAILY_LIMIT_USD: z.coerce.number().positive().default(2),
+    // What one identity's knowledge base may spend on AI over any 24 hours:
+    // summarising and embedding the pages its crawls read (a 500-page first
+    // crawl costs about $0.30). Past it, pages are kept with a summary written
+    // without AI and embedded later (src/lib/knowledge).
+    AI_KNOWLEDGE_DAILY_LIMIT_USD: z.coerce.number().positive().default(1),
+    // 'off' stops the knowledge pass: no website is discovered or refreshed.
+    // Pasted text and saved pages stay searchable.
+    KNOWLEDGE_CRAWL: z.enum(['on', 'off']).default('on'),
+    // A gateway reranking model for knowledge search, e.g.
+    // voyage/rerank-2.5-lite. Unset: results keep their hybrid (RRF) order.
+    KNOWLEDGE_RERANK_MODEL: z.string().optional(),
+    // Jina Reader key, sent as a bearer token: without one, Jina rate-limits
+    // reads, which crawls of pages built in the browser need.
+    JINA_API_KEY: z.string().optional(),
     CRON_SECRET: z.string().optional(),
 
     // Authentication (see docs/AUTHENTICATION.md). Better Auth refuses to
@@ -112,6 +126,18 @@ export const env = createEnv({
     BUFFER_SCOPES: z
       .string()
       .default('account:read posts:read posts:write offline_access'),
+    // Postiz, self-hosted, as a second publishing provider (docs/POSTIZ.md).
+    // Both must be set for it to show; each user then gets their own Postiz
+    // organization, whose API key is stored encrypted. Server-only: never
+    // NEXT_PUBLIC_.
+    /** Postiz's backend, e.g. https://postiz.example.com/api (HTTPS in production). */
+    POSTIZ_BASE_URL: z.url().optional(),
+    /**
+     * Postiz's own JWT_SECRET: signs the request that creates a user's Postiz
+     * organization (POST /enterprise/create-user). Whoever holds it can sign
+     * in to Postiz as anyone, so keep it in server env only.
+     */
+    POSTIZ_JWT_SECRET: z.string().min(16).optional(),
     // Inbox: our own mail server (mailserver/README.md). Every address at
     // INBOUND_EMAIL_DOMAIN (inbox.tdcai.com in production) delivers into one
     // IMAP mailbox the app reads. Unset, the inbox is off. Production refuses
@@ -167,6 +193,10 @@ export const env = createEnv({
     AI_SPEND_LIMIT_USD: process.env.AI_SPEND_LIMIT_USD,
     AI_DAILY_SPEND_LIMIT_USD: process.env.AI_DAILY_SPEND_LIMIT_USD,
     AI_INBOX_DAILY_LIMIT_USD: process.env.AI_INBOX_DAILY_LIMIT_USD,
+    AI_KNOWLEDGE_DAILY_LIMIT_USD: process.env.AI_KNOWLEDGE_DAILY_LIMIT_USD,
+    KNOWLEDGE_CRAWL: process.env.KNOWLEDGE_CRAWL,
+    KNOWLEDGE_RERANK_MODEL: process.env.KNOWLEDGE_RERANK_MODEL,
+    JINA_API_KEY: process.env.JINA_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
@@ -184,6 +214,8 @@ export const env = createEnv({
     BUFFER_CLIENT_SECRET: process.env.BUFFER_CLIENT_SECRET,
     BUFFER_REDIRECT_URI: process.env.BUFFER_REDIRECT_URI,
     BUFFER_SCOPES: process.env.BUFFER_SCOPES,
+    POSTIZ_BASE_URL: process.env.POSTIZ_BASE_URL || undefined,
+    POSTIZ_JWT_SECRET: process.env.POSTIZ_JWT_SECRET || undefined,
     // Empty counts as unset, so TOKEN_ENCRYPTION_KEY stands in.
     BUFFER_TOKEN_ENCRYPTION_KEY: process.env.BUFFER_TOKEN_ENCRYPTION_KEY || undefined,
     // LINKEDIN_TOKEN_ENCRYPTION_KEY is its old name, still read so existing

@@ -15,6 +15,7 @@ import {
 import {
   DAILY_LIMIT_WINDOW_HOURS,
   INBOX_SHARE_OF_USER_LIMITS,
+  KNOWLEDGE_SHARE_OF_USER_LIMITS,
   SPEND_LIMIT_WINDOW_DAYS,
   type AiSpendSource
 } from './spend-sources'
@@ -32,7 +33,11 @@ import type { CallUsage } from './usage'
  * - per identity, for work started by received email (source 'inbox'),
  *   which anyone who knows the address can send: AI_INBOX_DAILY_LIMIT_USD
  *   over any 24 hours. Inbox work also stops at INBOX_SHARE_OF_USER_LIMITS
- *   of the user's limits, so a flood of email never locks its owner out.
+ *   of the user's limits, so a flood of email never locks its owner out;
+ * - per identity, for keeping its knowledge base up to date (source
+ *   'knowledge'), which scheduled crawls do unasked:
+ *   AI_KNOWLEDGE_DAILY_LIMIT_USD over any 24 hours, and at most
+ *   KNOWLEDGE_SHARE_OF_USER_LIMITS of the user's limits.
  *
  * They do not know who the work is for. The code that starts the work does,
  * and says so once with withAiSpend: the run worker, the drafting queue, the
@@ -114,7 +119,8 @@ export function spendLimits(): SpendLimits {
   return {
     windowUsd: env.AI_SPEND_LIMIT_USD,
     dayUsd: env.AI_DAILY_SPEND_LIMIT_USD,
-    inboxDayUsd: env.AI_INBOX_DAILY_LIMIT_USD
+    inboxDayUsd: env.AI_INBOX_DAILY_LIMIT_USD,
+    knowledgeDayUsd: env.AI_KNOWLEDGE_DAILY_LIMIT_USD
   }
 }
 
@@ -125,11 +131,18 @@ function limitMessage(source: AiSpendSource, reached: ReachedSpendLimit) {
   if (reached.kind === 'inbox_day') {
     return `This identity's inbox has used ${spent} of AI over ${day}, its daily limit. Received newsletters are still read, without AI summaries, until that spending leaves the ${DAILY_LIMIT_WINDOW_HOURS} hours; an admin can raise AI_INBOX_DAILY_LIMIT_USD.`
   }
+  if (reached.kind === 'knowledge_day') {
+    return `This identity's knowledge base has used ${spent} of AI over ${day}, its daily limit. Pages are still read and searchable by keyword, with summaries written without AI, until that spending leaves the ${DAILY_LIMIT_WINDOW_HOURS} hours; an admin can raise AI_KNOWLEDGE_DAILY_LIMIT_USD.`
+  }
   const period =
     reached.kind === 'window' ? `the last ${SPEND_LIMIT_WINDOW_DAYS} days` : day
   if (source === 'inbox') {
     const share = Math.round(INBOX_SHARE_OF_USER_LIMITS * 100)
     return `Received newsletters are read without AI summaries once ${share}% of a spending limit is used, so the rest is kept for work you start: ${spent} used over ${period}.`
+  }
+  if (source === 'knowledge') {
+    const share = Math.round(KNOWLEDGE_SHARE_OF_USER_LIMITS * 100)
+    return `Website pages are read without AI summaries once ${share}% of a spending limit is used, so the rest is kept for work you start: ${spent} used over ${period}.`
   }
   const [name, variable] =
     reached.kind === 'window'

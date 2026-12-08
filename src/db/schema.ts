@@ -10,6 +10,8 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
+  smallint,
   text,
   type AnyPgColumn,
   timestamp,
@@ -39,13 +41,16 @@ import {
 } from '../lib/intel/status'
 import {
   CONNECTION_STATUSES,
+  DEFAULT_PUBLISHING_PROVIDER,
   LIVE_PUBLICATION_STATUSES,
+  PUBLISHING_PROVIDERS,
   PUBLICATION_STATUSES,
   PUBLICATION_TRIGGERS,
   type ConnectionStatus,
   type PublicationErrorCode,
   type PublicationStatus,
-  type PublicationTrigger
+  type PublicationTrigger,
+  type PublishingProviderId
 } from '../lib/publishing/status'
 import { DEFAULT_PLATFORM_ID, type PlatformId } from '../lib/platforms'
 import {
@@ -93,6 +98,24 @@ import {
 import type { LintFinding } from '../lib/lint/run-linter'
 import type { CallUsage } from '../lib/ai/usage'
 import type { SignalKind, SourceRating } from '../lib/research/source-credibility'
+import {
+  CRAWL_STATUSES,
+  CRAWL_TRIGGERS,
+  KNOWLEDGE_DOCUMENT_STATUSES,
+  KNOWLEDGE_SOURCE_KINDS,
+  KNOWLEDGE_SOURCE_STATUSES,
+  type ChunkKind,
+  type CrawlStatus,
+  type CrawlTrigger,
+  type KnowledgeCrawlState,
+  type KnowledgeCrawlStats,
+  type KnowledgeDocumentStatus,
+  type KnowledgeSourceKind,
+  type KnowledgeSourceSettings,
+  type KnowledgeSourceStatus,
+  type PageStructuredData,
+  type PageType
+} from '../lib/knowledge/types'
 import { authUsersTable } from './auth-schema'
 
 export * from './auth-schema'
@@ -127,6 +150,10 @@ export const commonFieldDefs = {
 const tsvector = customType<{ data: string }>({
   dataType: () => 'tsvector'
 })
+
+/** `values` as a SQL list for a check constraint; they are constants, not input. */
+const sqlList = (values: readonly string[]) =>
+  sql.raw(values.map(v => `'${v}'`).join(', '))
 
 // ---------------------------------------------------------------------------
 // 1. Accounts — persona/profile identity
@@ -304,21 +331,106 @@ export const audiencesTable = pgTable('audiences', {
 )
 
 // ---------------------------------------------------------------------------
-// 6. Knowledge Documents (1:N with Account) — grounded fact base
+// 6. Knowledge Sources (1:N with Account) — where knowledge comes from
 // ---------------------------------------------------------------------------
 
+/**
+ * A website, a page, pasted text or a newsletter archive. A website source
+ * owns many documents (its pages); every other kind owns one. The knowledge
+ * pass (src/lib/knowledge/refresh) discovers and refreshes the crawled kinds.
+ * Design: docs/KNOWLEDGE_BASE_RAG.md.
+ */
+export const knowledgeSourcesTable = pgTable(
+  'knowledge_sources',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 20 }).$type<KnowledgeSourceKind>().notNull(),
+    // The site's root or the page's address; null for pasted text.
+    url: text('url'),
+    // Bare host (no www): politeness per host, the own-site check.
+    host: text('host'),
+    label: text('label').notNull(),
+    // The identity's own site: its pages rate as official sources.
+    isOwn: boolean('is_own').default(false).notNull(),
+    settings: jsonb('settings').$type<KnowledgeSourceSettings>().notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<KnowledgeSourceStatus>()
+      .default('active')
+      .notNull(),
+    // Queue fields: due for discovery, and claimed by a pass.
+    nextRefreshAt: commonFieldDefs.date('next_refresh_at'),
+    lockedAt: commonFieldDefs.date('locked_at'),
+    lastRefreshAt: commonFieldDefs.date('last_refresh_at'),
+    lastSuccessAt: commonFieldDefs.date('last_success_at'),
+    consecutiveFailures: integer('consecutive_failures').default(0).notNull(),
+    lastError: text('last_error'),
+    crawlState: jsonb('crawl_state')
+      .$type<KnowledgeCrawlState>()
+      .default({})
+      .notNull(),
+    pageCount: integer('page_count').default(0).notNull(),
+    chunkCount: integer('chunk_count').default(0).notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('knowledge_sources_account_idx').on(table.accountId),
+    index('knowledge_sources_due_idx').on(table.status, table.nextRefreshAt),
+    uniqueIndex('knowledge_sources_account_url_uq')
+      .on(table.accountId, table.kind, table.url)
+      .where(sql`url is not null`),
+    check(
+      'knowledge_sources_kind_check',
+      sql`${table.kind} in (${sqlList(KNOWLEDGE_SOURCE_KINDS)})`
+    ),
+    check(
+      'knowledge_sources_status_check',
+      sql`${table.status} in (${sqlList(KNOWLEDGE_SOURCE_STATUSES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 6a. Knowledge Documents (1:N with Knowledge Sources) — grounded fact base
+// ---------------------------------------------------------------------------
+
+/**
+ * One page or one pasted text, and for crawled pages also a queue item (as
+ * an intel_articles row is). Only active documents have chunks.
+ */
 export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
   id: commonFieldDefs.id(),
   accountId: uuid('account_id')
     .notNull()
     .references(() => accountsTable.id, { onDelete: 'cascade' }),
+  sourceId: uuid('source_id')
+    .notNull()
+    .references(() => knowledgeSourcesTable.id, { onDelete: 'cascade' }),
   title: text('title').notNull(),
+  // url | artifact | newsletter | site (a crawled page). Superseded by the
+  // source's kind; kept so older readers keep working.
   sourceType: varchar('source_type', { length: 20 }).notNull(),
   sourceUrl: text('source_url'),
+  // The page's key within its source: tracking parameters and fragment
+  // removed; rel=canonical folds duplicate addresses into one row.
+  canonicalUrl: text('canonical_url'),
+  status: varchar('status', { length: 20 })
+    .$type<KnowledgeDocumentStatus>()
+    .default('active')
+    .notNull(),
+  pageType: varchar('page_type', { length: 20 }).$type<PageType>(),
+  language: varchar('language', { length: 12 }),
+  structured: jsonb('structured').$type<PageStructuredData>(),
+  // Cleaned main text as markdown; '' for a page not read yet.
   content: text('content').notNull(),
+  // sha256 of the cleaned text: the change detector.
   contentHash: varchar('content_hash', { length: 64 }),
   author: text('author'),
   publishedAt: commonFieldDefs.date('published_at'),
+  // The page's own dateModified.
+  modifiedAt: commonFieldDefs.date('modified_at'),
   wordCount: integer('word_count').default(0).notNull(),
   summary: text('summary'),
   topics: jsonb('topics').$type<string[]>().default([]),
@@ -327,10 +439,43 @@ export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
   keyClaims: jsonb('key_claims')
     .$type<Array<{ claim: string; quote: string; confidence?: number }>>()
     .default([]),
+  // Crawl validators and history.
+  etag: text('etag'),
+  lastModified: text('last_modified'),
+  sitemapLastmod: commonFieldDefs.date('sitemap_lastmod'),
+  // Last read that got an answer; last time the text changed; last crawl
+  // that found the address in a sitemap or a link.
+  fetchedAt: commonFieldDefs.date('fetched_at'),
+  changedAt: commonFieldDefs.date('changed_at'),
+  lastSeenAt: commonFieldDefs.date('last_seen_at'),
+  goneAt: commonFieldDefs.date('gone_at'),
+  redirectedTo: text('redirected_to'),
+  // Discovery: 100 home, 80 navigation, 60 key pages, 40 posts, 20 the rest.
+  priority: smallint('priority').default(0).notNull(),
+  // Links followed from the homepage to reach it (sites without a sitemap).
+  depth: smallint('depth').default(0).notNull(),
+  // Refreshes in a row that found no change: later refreshes come less often.
+  unchangedStreak: integer('unchanged_streak').default(0).notNull(),
+  // Queue: when the pass next reads the page, and its claim.
+  refreshDueAt: commonFieldDefs.date('refresh_due_at'),
+  attempts: integer('attempts').default(0).notNull(),
+  lockedAt: commonFieldDefs.date('locked_at'),
+  lastError: text('last_error'),
   ...commonFieldDefs.dates
 },
   table => [
-    index('knowledge_documents_account_idx').on(table.accountId)
+    index('knowledge_documents_account_idx').on(table.accountId),
+    index('knowledge_documents_source_idx').on(table.sourceId, table.status),
+    index('knowledge_documents_due_idx')
+      .on(table.refreshDueAt)
+      .where(sql`status in ('pending', 'active', 'failed')`),
+    uniqueIndex('knowledge_documents_source_url_uq')
+      .on(table.sourceId, table.canonicalUrl)
+      .where(sql`canonical_url is not null`),
+    check(
+      'knowledge_documents_status_check',
+      sql`${table.status} in (${sqlList(KNOWLEDGE_DOCUMENT_STATUSES)})`
+    )
   ]
 )
 
@@ -341,6 +486,13 @@ export const knowledgeDocumentsTable = pgTable('knowledge_documents', {
 /** Must match the output size of `EMBEDDING_MODEL_ID` in `~/lib/ai`. */
 export const EMBEDDING_DIMENSIONS = 1536
 
+/**
+ * A searchable piece of an active document. Searches are scoped to one
+ * identity and exact (filter first, then distance), so there is no vector
+ * index: see docs/KNOWLEDGE_BASE_RAG.md §7. The embedding is null until it
+ * is made (no model configured, or the spend limit reached); such a chunk is
+ * found by keyword only until the knowledge pass embeds it.
+ */
 export const documentChunksTable = pgTable(
   'document_chunks',
   {
@@ -351,27 +503,91 @@ export const documentChunksTable = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // Copied from the document, for filters without a join.
+    sourceId: uuid('source_id'),
+    pageType: varchar('page_type', { length: 20 }).$type<PageType>(),
+    kind: varchar('kind', { length: 12 })
+      .$type<ChunkKind>()
+      .default('section')
+      .notNull(),
+    // "Pricing › Enterprise"
+    headingPath: text('heading_path'),
     chunkIndex: integer('chunk_index').notNull(),
     content: text('content').notNull(),
+    // sha256 of the embedding input: a re-index reuses the vector.
+    contentHash: varchar('content_hash', { length: 64 }),
+    tokenCount: integer('token_count'),
+    // The page's published or modified date, for freshness.
+    docDate: commonFieldDefs.date('doc_date'),
     embedding: vector('embedding', {
       dimensions: EMBEDDING_DIMENSIONS
-    }).notNull(),
-    embeddingModel: varchar('embedding_model', { length: 100 }).notNull(),
+    }),
+    embeddingModel: varchar('embedding_model', { length: 100 }),
+    // Headings count more than body text in keyword search.
     searchVector: tsvector('search_vector').generatedAlwaysAs(
-      sql`to_tsvector('simple', coalesce(content, ''))`
+      sql`setweight(to_tsvector('simple', coalesce(heading_path, '')), 'A') || setweight(to_tsvector('simple', coalesce(content, '')), 'B')`
     ),
     createdAt: commonFieldDefs.dates.createdAt
   },
   table => [
-    index('document_chunks_embedding_idx').using(
-      'hnsw',
-      table.embedding.op('vector_cosine_ops')
-    ),
     index('document_chunks_search_idx').using('gin', table.searchVector),
     index('document_chunks_account_idx').on(table.accountId),
+    index('document_chunks_account_doc_idx').on(
+      table.accountId,
+      table.documentId
+    ),
     uniqueIndex('document_chunks_document_chunk_uq').on(
       table.documentId,
       table.chunkIndex
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 6c. Knowledge Crawls (1:N with Knowledge Sources) — one refresh of a source
+// ---------------------------------------------------------------------------
+
+/** When a source was last read and what changed; a crawl spans several passes. */
+export const knowledgeCrawlsTable = pgTable(
+  'knowledge_crawls',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    sourceId: uuid('source_id')
+      .notNull()
+      .references(() => knowledgeSourcesTable.id, { onDelete: 'cascade' }),
+    trigger: varchar('trigger', { length: 20 }).$type<CrawlTrigger>().notNull(),
+    // The user, for manual and agent refreshes.
+    requestedBy: uuid('requested_by').references(() => authUsersTable.id, {
+      onDelete: 'set null'
+    }),
+    status: varchar('status', { length: 20 }).$type<CrawlStatus>().notNull(),
+    stats: jsonb('stats').$type<KnowledgeCrawlStats>().notNull(),
+    // The identity's knowledge spend while the crawl ran.
+    costUsd: numeric('cost_usd', { precision: 14, scale: 8 })
+      .default('0')
+      .notNull(),
+    error: text('error'),
+    startedAt: commonFieldDefs
+      .date('started_at')
+      .defaultNow()
+      .notNull(),
+    finishedAt: commonFieldDefs.date('finished_at')
+  },
+  table => [
+    index('knowledge_crawls_source_idx').on(table.sourceId, table.startedAt),
+    index('knowledge_crawls_open_idx')
+      .on(table.sourceId)
+      .where(sql`status = 'fetching'`),
+    check(
+      'knowledge_crawls_trigger_check',
+      sql`${table.trigger} in (${sqlList(CRAWL_TRIGGERS)})`
+    ),
+    check(
+      'knowledge_crawls_status_check',
+      sql`${table.status} in (${sqlList(CRAWL_STATUSES)})`
     )
   ]
 )
@@ -1135,10 +1351,6 @@ export const brandThemesTable = pgTable('brand_themes', {
 // 18. Newsletters (1:N with Account) — publications found by discovery
 // ---------------------------------------------------------------------------
 
-/** `values` as a SQL list for a check constraint; they are constants, not input. */
-const sqlList = (values: readonly string[]) =>
-  sql.raw(values.map(v => `'${v}'`).join(', '))
-
 export const newslettersTable = pgTable(
   'newsletters',
   {
@@ -1611,6 +1823,138 @@ export const bufferChannelsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// 23c. Publishing settings (1 per user) — which provider publishes
+// ---------------------------------------------------------------------------
+
+// The publishing provider a user's posts go out through: Buffer or Postiz,
+// never both. No row means Buffer, so users from before Postiz change nothing.
+// Switched only by switchPublishingProvider, under a row lock with the
+// expected current provider, so two requests cannot both win.
+export const publishingSettingsTable = pgTable(
+  'publishing_settings',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    activeProvider: varchar('active_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .default(DEFAULT_PUBLISHING_PROVIDER)
+      .notNull(),
+    // Bumped on every switch.
+    version: integer('version').default(0).notNull(),
+    switchedAt: commonFieldDefs.date('switched_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    check(
+      'publishing_settings_active_provider_check',
+      sql`${table.activeProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 23d. Postiz Connections (1 per user) — the user's own Postiz organization
+// ---------------------------------------------------------------------------
+
+// Each user gets their own organization on the self-hosted Postiz
+// (docs/POSTIZ.md): Postiz API keys see a whole organization, so one per user
+// is what keeps one user's channels away from another's. The key is
+// encrypted (TOKEN_ENCRYPTION_KEY, bound to user_id) and never leaves the
+// server. Disconnecting keeps the row and the key ('disconnected'), so
+// connecting again finds the same organization and its channels.
+export const postizConnectionsTable = pgTable(
+  'postiz_connections',
+  {
+    id: commonFieldDefs.id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    // Postiz's Organization.id, as provisioning returned it.
+    postizOrgId: text('postiz_org_id'),
+    // Encrypted; null until provisioned.
+    apiKey: text('api_key'),
+    status: varchar('status', { length: 20 })
+      .$type<ConnectionStatus>()
+      .default('connected')
+      .notNull(),
+    lastError: text('last_error'),
+    connectedAt: commonFieldDefs.date('connected_at').notNull().defaultNow(),
+    // The last time its channels were read from Postiz without an error.
+    lastSyncedAt: commonFieldDefs.date('last_synced_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('postiz_connections_user_unique').on(table.userId),
+    check(
+      'postiz_connections_status_check',
+      sql`${table.status} in (${sqlList(CONNECTION_STATUSES)})`
+    )
+  ]
+)
+
+// The channels (Postiz "integrations") in a user's Postiz organization, as
+// last listed. A channel Postiz stops listing stays, with removed_at set, so
+// its identity mappings and exclusions come back when it is reconnected
+// (Postiz revives the same id).
+export const postizChannelsTable = pgTable(
+  'postiz_channels',
+  {
+    id: commonFieldDefs.id(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => postizConnectionsTable.id, { onDelete: 'cascade' }),
+    // Copied from the connection, so every query can filter on the owner.
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    integrationId: text('integration_id').notNull(),
+    // Postiz's provider identifier: linkedin, linkedin-page, x, instagram, …
+    identifier: varchar('identifier', { length: 40 }).notNull(),
+    name: text('name').notNull(),
+    avatarUrl: text('avatar_url'),
+    // The account's handle on the network, when Postiz has one.
+    profile: text('profile'),
+    // Disabled in Postiz: cannot post.
+    disabled: boolean('disabled').default(false).notNull(),
+    removedAt: commonFieldDefs.date('removed_at'),
+    lastSyncedAt: commonFieldDefs.date('last_synced_at').notNull().defaultNow(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('postiz_channels_connection_integration_unique').on(
+      table.connectionId,
+      table.integrationId
+    ),
+    index('postiz_channels_user_idx').on(table.userId)
+  ]
+)
+
+// Channels an identity must never be matched to automatically (the user
+// marked them "not this identity's"). Keyed by Postiz's channel id, which
+// survives a reconnect, so the choice is remembered.
+export const postizChannelExclusionsTable = pgTable(
+  'postiz_channel_exclusions',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    integrationId: text('integration_id').notNull(),
+    createdAt: commonFieldDefs.date('created_at').notNull().defaultNow()
+  },
+  table => [
+    primaryKey({
+      name: 'postiz_channel_exclusions_pk',
+      columns: [table.accountId, table.integrationId]
+    }),
+    index('postiz_channel_exclusions_user_idx').on(table.userId)
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // 24. Platform Connections (1 per user and platform) — authorization to publish
 // ---------------------------------------------------------------------------
 
@@ -1654,6 +1998,16 @@ export const platformConnectionsTable = pgTable(
     // one connection per user (each with its own token or pasted API key).
     // (Its foreign key is below, named to fit Postgres' 63 characters.)
     bufferConnectionId: uuid('buffer_connection_id'),
+    // The provider it publishes through. A Buffer row and a Postiz row for the
+    // same identity and network live side by side; only the user's active
+    // provider's is used. Rows from before Postiz are Buffer's.
+    publishingProvider: varchar('publishing_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .default(DEFAULT_PUBLISHING_PROVIDER)
+      .notNull(),
+    // Through Postiz: the owner's Postiz connection, whose key it publishes
+    // with; member_id is the Postiz channel (integration) id.
+    postizConnectionId: uuid('postiz_connection_id'),
     // Encrypted (an OAuth access token, or a Buffer API key); null once
     // disconnected, and for a connection through bufferConnectionId.
     accessToken: text('access_token'),
@@ -1680,11 +2034,24 @@ export const platformConnectionsTable = pgTable(
     ...commonFieldDefs.dates
   },
   table => [
-    unique('linkedin_connections_account_platform_unique').on(
+    unique('linkedin_connections_account_platform_provider_unique').on(
       table.accountId,
-      table.platform
+      table.platform,
+      table.publishingProvider
     ),
     index('linkedin_connections_user_idx').on(table.userId),
+    check(
+      'linkedin_connections_publishing_provider_check',
+      sql`${table.publishingProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
+    ),
+    foreignKey({
+      name: 'linkedin_connections_postiz_connection_fk',
+      columns: [table.postizConnectionId],
+      foreignColumns: [postizConnectionsTable.id]
+    }).onDelete('set null'),
+    index('linkedin_connections_postiz_connection_idx')
+      .on(table.postizConnectionId)
+      .where(sql`${table.postizConnectionId} is not null`),
     foreignKey({
       name: 'linkedin_connections_buffer_connection_fk',
       columns: [table.bufferConnectionId],
@@ -1732,6 +2099,12 @@ export const publicationsTable = pgTable(
     platform: varchar('platform', { length: 30 })
       .$type<PlatformId>()
       .default(DEFAULT_PLATFORM_ID)
+      .notNull(),
+    // The provider it was queued for: only that provider sends or confirms
+    // it. A switch of provider cancels what has not been sent yet.
+    publishingProvider: varchar('publishing_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .default(DEFAULT_PUBLISHING_PROVIDER)
       .notNull(),
     // The connection used, set when it is published; kept for history.
     connectionId: uuid('connection_id').references(
@@ -1794,6 +2167,10 @@ export const publicationsTable = pgTable(
     check(
       'linkedin_publications_trigger_check',
       sql`${table.trigger} in (${sqlList(PUBLICATION_TRIGGERS)})`
+    ),
+    check(
+      'linkedin_publications_publishing_provider_check',
+      sql`${table.publishingProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
     ),
     // A post can be waiting, in flight or published once: what stops a
     // second click, tab or worker from publishing it twice. One deleted from
@@ -2155,11 +2532,12 @@ export const blogRevisionsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// 28. AI Copilot chats (threads, messages, tool approvals)
+// 28. Assistant chats (threads, messages, tool approvals)
 // ---------------------------------------------------------------------------
-// Unused since 2026-12-04, when the in-app AI Copilot was removed: nothing
-// reads or writes these tables. They stay so no migration drops the chats
-// saved in them; drop all three with a migration once that data can go.
+// Made for the in-app AI Copilot (removed 2026-12-04). Since 2026-12-07 Robin,
+// the content assistant, saves its chats in agent_threads and agent_messages
+// (src/lib/assistant/chats.ts); its approvals are signed instead of stored,
+// so agent_approvals is unused: drop it with a migration once its rows can go.
 
 const AGENT_MESSAGE_ROLES = ['user', 'assistant', 'system'] as const
 
@@ -2171,7 +2549,7 @@ const AGENT_APPROVAL_STATUSES = [
   'expired'
 ] as const
 
-/** A chat thread with the Copilot, for one user and identity. */
+/** A chat with the assistant, for one user and identity. */
 export const agentThreadsTable = pgTable(
   'agent_threads',
   {
@@ -2203,7 +2581,7 @@ export const agentThreadsTable = pgTable(
   ]
 )
 
-/** One message in a Copilot thread, as AI SDK UIMessage parts. */
+/** One message in an assistant chat, as AI SDK UIMessage parts. */
 export const agentMessagesTable = pgTable(
   'agent_messages',
   {
@@ -2233,7 +2611,7 @@ export const agentMessagesTable = pgTable(
   ]
 )
 
-/** The approvals the Copilot asked for before a critical tool ran. */
+/** The approvals the Copilot asked for before a critical tool ran (unused). */
 export const agentApprovalsTable = pgTable(
   'agent_approvals',
   {
@@ -2337,6 +2715,11 @@ export type NewKnowledgeDocument = typeof knowledgeDocumentsTable.$inferInsert
 export type DocumentChunk = typeof documentChunksTable.$inferSelect
 export type NewDocumentChunk = typeof documentChunksTable.$inferInsert
 
+export type KnowledgeSource = typeof knowledgeSourcesTable.$inferSelect
+export type NewKnowledgeSource = typeof knowledgeSourcesTable.$inferInsert
+
+export type KnowledgeCrawl = typeof knowledgeCrawlsTable.$inferSelect
+
 export type Goal = typeof goalsTable.$inferSelect
 export type NewGoal = typeof goalsTable.$inferInsert
 
@@ -2396,6 +2779,9 @@ export type IntelMention = typeof intelMentionsTable.$inferSelect
 export type PlatformConnection = typeof platformConnectionsTable.$inferSelect
 export type BufferConnection = typeof bufferConnectionsTable.$inferSelect
 export type BufferChannelRow = typeof bufferChannelsTable.$inferSelect
+export type PublishingSettings = typeof publishingSettingsTable.$inferSelect
+export type PostizConnection = typeof postizConnectionsTable.$inferSelect
+export type PostizChannelRow = typeof postizChannelsTable.$inferSelect
 export type Publication = typeof publicationsTable.$inferSelect
 export type PlatformInsightRow = typeof platformInsightsTable.$inferSelect
 export type AiUsageRow = typeof aiUsageTable.$inferSelect

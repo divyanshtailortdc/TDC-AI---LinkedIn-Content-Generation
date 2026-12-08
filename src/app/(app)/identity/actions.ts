@@ -57,6 +57,7 @@ import {
   type ProfileLinks
 } from '@/lib/profile-links'
 import { requireUser } from '@/lib/session'
+import { MAX_STARTER_GOALS } from '@/lib/ai/skills/profile-setup/schema'
 import { hasGoalTitle } from '@/lib/goal-titles'
 import { toGoalColumns } from '@/lib/services/goals'
 import { AccountIdSchema, GoalPayloadSchema } from '@/lib/setup-payloads'
@@ -80,13 +81,10 @@ function profileFromFormData(formData: FormData) {
   }
 }
 
-/** A JSON form field, or null when it is missing or not JSON. */
-/** At most as many as setup suggests; see profile-setup/starter-goals.ts. */
-const MAX_STARTER_GOALS = 3
-
 /**
- * The goals the create page shows from the AI's analysis, each checked as
- * the Goals page checks one. One that fails, or repeats a title, is left out
+ * The goals the create page saves with the identity from the AI's analysis,
+ * at most MAX_STARTER_GOALS, each checked as the Goals step checks one. One
+ * that fails, or repeats a title, is left out
  * rather than failing the identity.
  */
 function starterGoalsFromFormData(formData: FormData) {
@@ -104,6 +102,7 @@ function starterGoalsFromFormData(formData: FormData) {
   return kept
 }
 
+/** A JSON form field, or null when it is missing or not JSON. */
 function jsonField(formData: FormData, key: string): unknown {
   const raw = formData.get(key)
   if (typeof raw !== 'string' || !raw) return null

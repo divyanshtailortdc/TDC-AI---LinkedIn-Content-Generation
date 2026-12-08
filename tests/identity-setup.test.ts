@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   applyGuidance,
   sanitizeIdentitySetup,
+  sectionModelAnswer,
   tidyIndustry,
   tidyProfileList,
   type SanitizeContext
@@ -11,9 +12,12 @@ import { buildPrompt } from '../src/lib/ai/skills/profile-setup/prompt'
 import {
   AnalysisGuidanceSchema,
   AnalyzeIdentityInputSchema,
+  FIELD_SECTION,
+  FIELD_SPECS,
   fieldLabel,
   getSectionStatus,
   hasAnySuggestion,
+  IdentitySetupModelSchema,
   IdentitySetupSuggestionsSchema,
   KnowledgeUrlsSchema,
   MAX_KNOWLEDGE_SOURCES
@@ -62,7 +66,7 @@ const entry = (
   source = ''
 ) => ({ field, value, kind, source, confidence: 'high' })
 
-/** A well-formed response in the shape IdentitySetupModelSchema describes. */
+/** A well-formed response, sorted into sections as sectionModelAnswer does. */
 function fullModelOutput() {
   return {
     profile: {
@@ -356,6 +360,82 @@ describe('sanitizeIdentitySetup: partial and incorrect output', () => {
       IdentitySetupSuggestionsSchema.safeParse(tampered).success,
       false
     )
+  })
+})
+
+/** The same response as the model writes it: IdentitySetupModelSchema. */
+function flatModelOutput() {
+  const sectioned = fullModelOutput()
+  const sections = ['profile', 'voice', 'goals', 'preferences'] as const
+  const { missing: _missing, ...knowledge } = sectioned.knowledge
+  return {
+    identityType: 'person',
+    fields: sections.flatMap(section => sectioned[section].fields),
+    styles: [],
+    knowledge,
+    missing: [...sections, 'knowledge' as const].flatMap(section =>
+      sectioned[section].missing.map(text => ({ section, text }))
+    )
+  }
+}
+
+describe('sectionModelAnswer: the flat answer the model writes', () => {
+  it('names every field once across sections, so a name gives its section', () => {
+    const names = Object.values(FIELD_SPECS).flatMap(specs => Object.keys(specs))
+    assert.strictEqual(FIELD_SECTION.size, names.length)
+  })
+
+  it('reads the same suggestions as the per-section shape', () => {
+    const flat = flatModelOutput()
+    assert.ok(IdentitySetupModelSchema.safeParse(flat).success)
+    const fromFlat = sanitizeIdentitySetup(sectionModelAnswer(flat), context)
+    const fromSections = sanitizeIdentitySetup(fullModelOutput(), context)
+    assert.deepStrictEqual(fromFlat.suggestions, fromSections.suggestions)
+    assert.deepStrictEqual(fromFlat.suggestions.goals.missing, ['Booking link'])
+  })
+
+  it('sorts fields and missing items by section and keeps the rest', () => {
+    const sectioned = sectionModelAnswer({
+      identityType: 'company',
+      fields: [
+        entry('keyMessage', 'Close in days'),
+        entry('tone', 'analytical'),
+        entry('slogan', 'Not a field'),
+        'not an entry'
+      ],
+      styles: [{ platform: 'x', style: 'casual' }],
+      knowledge: { facts: [] },
+      missing: [
+        { section: 'Knowledge', text: 'A case study' },
+        { section: 'elsewhere', text: 'Founding year' },
+        'A plain line'
+      ]
+    }) as any
+    assert.strictEqual(sectioned.profile.identityType, 'company')
+    assert.deepStrictEqual(
+      sectioned.goals.fields.map((e: any) => e.field),
+      ['keyMessage']
+    )
+    assert.deepStrictEqual(
+      sectioned.voice.fields.map((e: any) => e.field),
+      ['tone']
+    )
+    assert.strictEqual(sectioned.profile.fields.length, 0)
+    assert.deepStrictEqual(sectioned.knowledge, {
+      facts: [],
+      missing: ['A case study']
+    })
+    assert.deepStrictEqual(sectioned.profile.missing, [
+      'Founding year',
+      'A plain line'
+    ])
+    assert.deepStrictEqual(sectioned.styles, [{ platform: 'x', style: 'casual' }])
+  })
+
+  it('passes anything that is not an object through', () => {
+    for (const bad of [null, 'text', 42, []]) {
+      assert.deepStrictEqual(sectionModelAnswer(bad), bad)
+    }
   })
 })
 

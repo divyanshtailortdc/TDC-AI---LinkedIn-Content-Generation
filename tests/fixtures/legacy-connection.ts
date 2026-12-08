@@ -37,7 +37,13 @@ export async function insertLegacyConnection(
     .insert(platformConnectionsTable)
     .values({ userId: owner.userId, accountId: owner.accountId, platform, ...columns })
     .onConflictDoUpdate({
-      target: [platformConnectionsTable.accountId, platformConnectionsTable.platform],
+      // One connection per identity, network and provider (migration 0072);
+      // these older rows are Buffer's, the column default.
+      target: [
+        platformConnectionsTable.accountId,
+        platformConnectionsTable.platform,
+        platformConnectionsTable.publishingProvider
+      ],
       set: columns
     })
     .returning()

@@ -1,6 +1,6 @@
 'use server'
 
-import { IDENTITY_PATH } from '@/lib/identity'
+import { GOALS_PATH, IDENTITY_PATH } from '@/lib/identity-path'
 import { requireUser } from '@/lib/session'
 import { setupAction } from '@/lib/setup-action'
 import {
@@ -17,7 +17,7 @@ import { revalidatePath } from 'next/cache'
 export type { GoalPayload }
 
 function revalidateGoals() {
-  revalidatePath('/goals')
+  revalidatePath(GOALS_PATH)
   revalidatePath('/runs')
   revalidatePath(`${IDENTITY_PATH}/runs`)
   revalidatePath('/schedule')

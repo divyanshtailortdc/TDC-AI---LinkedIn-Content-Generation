@@ -1,3 +1,4 @@
+import { AssistantDrawer } from '@/components/assistant/assistant-drawer'
 import { MobileNavProvider } from '@/components/mobile-nav'
 import { GettingStartedTour } from '@/components/onboarding/getting-started-tour'
 import { OnboardingProvider } from '@/components/onboarding/onboarding-provider'
@@ -8,11 +9,11 @@ import { ToastContainer } from '@/components/toast-notification'
 import { db } from '@/db'
 import { ideasTable } from '@/db/schema'
 import { HelpButton } from '@/docs/components/help-button'
+import { isAICapable } from '@/lib/ai'
 import { getIdentity, listIdentities } from '@/lib/identity'
 import { loadOnboardingView } from '@/lib/onboarding/view'
-import { publishConfigs } from '@/lib/publishing/config'
+import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
 import { getCurrentConnections } from '@/lib/publishing/current-connection'
-import { PUBLISHING_PLATFORM_IDS } from '@/lib/publishing/platform'
 import { providerFor } from '@/lib/publishing/provider'
 import { requireUser } from '@/lib/session'
 import { SIDEBAR_COLLAPSED_COOKIE } from '@/lib/sidebar-pref'
@@ -36,11 +37,10 @@ export default async function AppLayout({
   // Everything under this layout is signed-in only. The proxy already sent
   // visitors without a session cookie to /login; this is the real check.
   const user = await requireUser()
-  const configs = publishConfigs()
-  const configuredPlatforms = PUBLISHING_PLATFORM_IDS.flatMap(id => {
-    const config = configs[id]
-    return config ? [{ id, config }] : []
-  })
+  // Through the user's active provider: Buffer's networks, unless they
+  // chose Postiz (no database read when Postiz is not set up).
+  const via = await activeProviderOf(user.id)
+  const configuredPlatforms = configuredPlatformsFor(via).map(id => ({ id }))
   // The identity being worked on; the user may own several.
   const [identity, identities] = await Promise.all([
     getIdentity(),
@@ -81,7 +81,7 @@ export default async function AppLayout({
         <PublishingStatusProvider
           value={{
             platforms: configuredPlatforms.map(({ id }) => {
-              const provider = providerFor(id)
+              const provider = providerFor(id, via)
               const connection = connections.find(c => c.platform === id)
               return {
                 platform: provider.platform,
@@ -120,7 +120,15 @@ export default async function AppLayout({
               </RefreshOnBack>
             </main>
             <ToastContainer />
-            <HelpButton />
+            <HelpButton assistant={Boolean(identity) && isAICapable} />
+            {/* Robin, the content assistant, opened from the help button;
+              keyed so switching identity opens the other identity's chats. */}
+            {identity && isAICapable ? (
+              <AssistantDrawer
+                key={identity.id}
+                identity={{ id: identity.id, name: identity.name }}
+              />
+            ) : null}
             <GettingStartedTour userId={user.id} />
           </div>
         </PublishingStatusProvider>

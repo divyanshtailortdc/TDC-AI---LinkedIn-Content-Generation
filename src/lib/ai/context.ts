@@ -128,7 +128,12 @@ export async function loadGenerationContext(
       ? db.query.knowledgeDocumentsTable.findMany({
           // See ContextKnowledgeDocument.
           columns: { content: false, contentHash: false },
-          where: eq(knowledgeDocumentsTable.accountId, accountId)
+          // Only documents in use: a crawled page not read yet, removed from
+          // its site, excluded or failing is not knowledge.
+          where: and(
+            eq(knowledgeDocumentsTable.accountId, accountId),
+            eq(knowledgeDocumentsTable.status, 'active')
+          )
         })
       : [],
     db.query.samplePostsTable.findMany({

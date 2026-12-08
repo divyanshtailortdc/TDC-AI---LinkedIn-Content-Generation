@@ -11,6 +11,7 @@ import {
   AI_SPEND_SOURCES,
   DAILY_LIMIT_WINDOW_HOURS,
   INBOX_SHARE_OF_USER_LIMITS,
+  KNOWLEDGE_SHARE_OF_USER_LIMITS,
   SPEND_LIMIT_WINDOW_DAYS,
   type AiSpendSource
 } from './spend-sources'
@@ -132,6 +133,11 @@ export interface SpendCounters {
    * null for work with no identity.
    */
   inboxDayUsd: number | null
+  /**
+   * What the identity's knowledge base (source 'knowledge') spent over the
+   * last 24 hours; null for work with no identity.
+   */
+  knowledgeDayUsd: number | null
 }
 
 /**
@@ -145,12 +151,15 @@ export async function spendCountersIn(
 ): Promise<SpendCounters | null> {
   const whose = limitedBy(charge)
   if (!whose) return null
-  const inbox = charge.accountId
-    ? and(
-        eq(aiUsageTable.accountId, charge.accountId),
-        eq(aiUsageTable.source, 'inbox')
-      )!
-    : null
+  const ofSource = (source: AiSpendSource) =>
+    charge.accountId
+      ? and(
+          eq(aiUsageTable.accountId, charge.accountId),
+          eq(aiUsageTable.source, source)
+        )!
+      : null
+  const inbox = ofSource('inbox')
+  const knowledge = ofSource('knowledge')
   const sumWhere = (filter: SQL) =>
     sql<number>`coalesce(sum(${aiUsageTable.costUsd}) filter (where ${filter}), 0)`.mapWith(
       Number
@@ -159,14 +168,20 @@ export async function spendCountersIn(
     .select({
       windowUsd: sumWhere(whose),
       dayUsd: sumWhere(and(whose, inDay)!),
-      inboxDayUsd: sumWhere(inbox ? and(inbox, inDay)! : sql`false`)
+      inboxDayUsd: sumWhere(inbox ? and(inbox, inDay)! : sql`false`),
+      knowledgeDayUsd: sumWhere(
+        knowledge ? and(knowledge, inDay)! : sql`false`
+      )
     })
     .from(aiUsageTable)
-    .where(and(inbox ? or(whose, inbox) : whose, inWindow))
+    .where(
+      and(inbox && knowledge ? or(whose, inbox, knowledge) : whose, inWindow)
+    )
   return {
     windowUsd: row?.windowUsd ?? 0,
     dayUsd: row?.dayUsd ?? 0,
-    inboxDayUsd: inbox ? (row?.inboxDayUsd ?? 0) : null
+    inboxDayUsd: inbox ? (row?.inboxDayUsd ?? 0) : null,
+    knowledgeDayUsd: knowledge ? (row?.knowledgeDayUsd ?? 0) : null
   }
 }
 
@@ -178,9 +193,11 @@ export interface SpendLimits {
   dayUsd: number
   /** Per identity, for its inbox only, over any 24 hours. */
   inboxDayUsd: number
+  /** Per identity, for its knowledge base only, over any 24 hours. */
+  knowledgeDayUsd: number
 }
 
-export type SpendLimitKind = 'window' | 'day' | 'inbox_day'
+export type SpendLimitKind = 'window' | 'day' | 'inbox_day' | 'knowledge_day'
 
 /** A limit that refuses the next call. */
 export interface ReachedSpendLimit {
@@ -189,24 +206,30 @@ export interface ReachedSpendLimit {
   /** The limit as configured. */
   limitUsd: number
   /**
-   * What this work may spend up to: the limit, or for inbox work the share
-   * of the user's limits it may use (INBOX_SHARE_OF_USER_LIMITS).
+   * What this work may spend up to: the limit, or for inbox and knowledge
+   * work the share of the user's limits it may use
+   * (INBOX_SHARE_OF_USER_LIMITS, KNOWLEDGE_SHARE_OF_USER_LIMITS).
    */
   capUsd: number
 }
 
 /**
  * The first limit that refuses a call of this source, longest-lasting first,
- * or null when none does. Inbox work stops at a share of the user's limits
- * and also at its identity's own daily limit; everything else at the full
- * user limits.
+ * or null when none does. Inbox and knowledge work stop at a share of the
+ * user's limits and also at their identity's own daily limit; everything
+ * else at the full user limits.
  */
 export function reachedSpendLimit(
   source: AiSpendSource,
   counters: SpendCounters,
   limits: SpendLimits
 ): ReachedSpendLimit | null {
-  const share = source === 'inbox' ? INBOX_SHARE_OF_USER_LIMITS : 1
+  const share =
+    source === 'inbox'
+      ? INBOX_SHARE_OF_USER_LIMITS
+      : source === 'knowledge'
+        ? KNOWLEDGE_SHARE_OF_USER_LIMITS
+        : 1
   const checks: ReachedSpendLimit[] = [
     {
       kind: 'window',
@@ -227,6 +250,14 @@ export function reachedSpendLimit(
       spentUsd: counters.inboxDayUsd,
       limitUsd: limits.inboxDayUsd,
       capUsd: limits.inboxDayUsd
+    })
+  }
+  if (source === 'knowledge' && counters.knowledgeDayUsd !== null) {
+    checks.push({
+      kind: 'knowledge_day',
+      spentUsd: counters.knowledgeDayUsd,
+      limitUsd: limits.knowledgeDayUsd,
+      capUsd: limits.knowledgeDayUsd
     })
   }
   return checks.find(check => check.spentUsd >= check.capUsd) ?? null

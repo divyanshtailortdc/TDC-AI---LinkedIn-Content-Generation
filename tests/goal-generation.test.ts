@@ -38,6 +38,7 @@ import type { IdeaGenerationItem } from '../src/lib/ai/skills/ideation/schema'
 import * as draftingPrompt from '../src/lib/ai/skills/post-drafting/prompt'
 import { buildSearchQueries, searchCountFor } from '../src/lib/research/findings'
 import { checkRunGoals, GoalSelectionError } from '../src/jobs/run-goals'
+import { KNOWLEDGE_DOCUMENT_DEFAULTS } from './support/knowledge-fixtures'
 
 /**
  * Picking goals for a run has to change what is generated, not just what the
@@ -298,6 +299,7 @@ describe('research and the knowledge base look for the picked goals', () => {
         id,
         accountId: 'acc',
         title: id,
+        ...KNOWLEDGE_DOCUMENT_DEFAULTS,
         sourceType: 'artifact',
         sourceUrl: null,
         content: summary,

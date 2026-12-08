@@ -4,7 +4,8 @@ import type { LinkCandidate, RelatedDraft } from './types'
 
 /**
  * The pages a new blog could link to: the company's own site (its offerings,
- * its menu, its knowledge-base pages, its sitemap) and the identity's
+ * the pages read from it into the knowledge base, or else its menu and
+ * sitemap; its saved knowledge pages) and the identity's
  * published blogs. The planner picks a few of them; this only gathers and
  * cleans the list. Pure: ../ai/pipeline/blog-links.ts fetches the inputs.
  */
@@ -148,6 +149,8 @@ export function buildLinkCandidates(input: {
   website: string | null
   homeLinks: SiteLink[]
   sitemapUrls: string[]
+  /** Pages of the own website read into the knowledge base, most important first. */
+  crawledPages?: Array<{ url: string; title: string; description?: string | null }>
   offerings: Array<{ name: string; url: string | null; description?: string | null }>
   knowledgeDocs: Array<{ title: string; sourceUrl: string | null }>
   blogs: Array<{ id: string; title: string; status: string; publishedUrl: string | null }>
@@ -194,6 +197,9 @@ export function buildLinkCandidates(input: {
       if (isHttp(offering.url) && isLinkablePage(offering.url.trim(), host)) {
         add(offering.url, offering.name, 'offering', offering.description)
       }
+    }
+    for (const page of input.crawledPages ?? []) {
+      if (isLinkablePage(page.url, host)) add(page.url, page.title, 'page', page.description)
     }
     for (const link of input.homeLinks) {
       if (isLinkablePage(link.url, host)) {

@@ -222,7 +222,8 @@ export async function gatherBlogSources(
           queries: [brief.topic, brief.primaryKeyword, ...brief.secondaryKeywords],
           // More passages than sources: cleaning drops menus, and one
           // document's passages become one source.
-          limit: MAX_KNOWLEDGE_SOURCES * 2
+          limit: MAX_KNOWLEDGE_SOURCES * 2,
+          purpose: 'blog'
         })
       : null
   knowledgeJob?.catch(() => {})

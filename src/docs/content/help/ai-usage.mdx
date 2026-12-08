@@ -26,6 +26,8 @@ The app groups AI work by feature. These are the names you see under **By featur
 | **Newsletter discovery** | Finding newsletters for your identity with **Discover Newsletters**.                                                                 |
 | **Inbox**                | Reading the emails your identity's inbox receives, and the articles they link to.                                                    |
 | **Identity & goals**     | Setting up an identity with AI, analysing your voice and style, profile insights, reading knowledge documents, and goal suggestions. |
+| **Knowledge base**       | Reading the websites in your knowledge base: summaries, claims and indexing of new or changed pages.                                 |
+| **Robin**                | Robin's own answers and the searches it makes. The runs, posts and rewrites it starts count under Runs and Post editing.             |
 | **Docs search**          | Questions typed into the search of these help pages, which are matched by meaning when you are signed in.                            |
 
 You may also see **Other** for the odd call that does not belong to any of these.
@@ -68,13 +70,14 @@ A Reel's or Short's video costs a fixed amount per clip, shown before it is made
 
 ## Spending limits
 
-Your administrator sets three spending limits. The **Spending limits** box on the dashboard shows each one as a bar, with what has been spent against it:
+Your administrator sets these spending limits. The **Spending limits** box on the dashboard shows each one as a bar, with what has been spent against it:
 
 | Bar                                      | What it limits                                                                   |
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
 | **Last 30 days, all your identities**    | Your total AI spending over any 30 days.                                         |
 | **Last 24 hours, all your identities**   | Your total AI spending over any 24 hours, so a busy day cannot use up the month. |
 | **This identity's inbox, last 24 hours** | AI spending on reading the email this identity receives.                         |
+| **This identity's knowledge base, last 24 hours** | AI spending on reading this identity's websites. Shown once it has spent anything. |
 
 The windows are rolling, not calendar periods: "last 24 hours" means the 24 hours up to now. As older spending drops out of the window, room frees up again by itself.
 
@@ -87,9 +90,13 @@ Anyone who knows an inbox address can send email to it, and reading email uses A
 - Each identity's inbox has its **own daily limit**, the third bar.
 - Inbox work also stops once **80%** of either of your own limits is used. The last 20% is kept for work you start yourself.
 
+### The knowledge base's own limits
+
+Websites are read again on a schedule, without you starting anything, so their reading has the same kind of rules: each identity's knowledge base has its own daily limit, and its AI work also stops once **half** of either of your own limits is used. Past either, pages are still read, but summarised without AI and found by their words only.
+
 ## When a limit is reached
 
-**Your 30-day or daily limit.** New AI work is refused until older spending leaves the window. Runs, post editing, newsletter discovery and identity setup show a message such as:
+**Your 30-day or daily limit.** New AI work is refused until older spending leaves the window. Runs, post editing, newsletter discovery, identity setup and Robin show a message such as:
 
 - "AI spending limit reached: … used over the last 30 days, across all your identities. New AI work can start again as older spending leaves that window…"
 - "Daily AI spending limit reached: … used over the last 24 hours, across all your identities…"

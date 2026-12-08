@@ -199,3 +199,41 @@ describe('newsletter stories in the corpus', () => {
     assert.equal(items.find(c => c.claim === 'Summary of article 2.')!.publishedAt, '2026-11-02')
   })
 })
+
+describe('new on the own website', () => {
+  const now = new Date('2026-12-05T10:00:00Z')
+  const page = (id: string, url: string, publishedAt: string | null, summary = `What ${id} says.`) => ({
+    id,
+    title: `Page ${id}`,
+    sourceType: 'site',
+    sourceUrl: url,
+    summary,
+    keyClaims: [{ claim: `Claim of ${id}`, quote: `Quote of ${id}` }],
+    publishedAt: publishedAt ? new Date(publishedAt) : null
+  })
+  const ctx = {
+    account: { name: 'Acme', headline: 'Widgets', websiteUrl: 'https://www.acme.test' },
+    offerings: [],
+    knowledgeDocs: [
+      page('launch', 'https://acme.test/blog/launch', '2026-12-01'),
+      page('old', 'https://acme.test/blog/old', '2025-01-10'),
+      page('undated', 'https://acme.test/pricing', null),
+      page('theirs', 'https://other.test/blog/news', '2026-12-02')
+    ],
+    selectedGoals: [],
+    prefs: { research: { freshness_days: 30 } }
+  } as unknown as GenerationContext
+
+  it('shows recently dated own pages even when retrieval did not match them', () => {
+    const result = buildGroundingCorpus(ctx, [], [], now)
+    assert.equal(result.sources.newOnSite, 1)
+    const item = result.verifiedClaims.find(c => c.sourceId === 'launch')!
+    assert.equal(item.origin, 'own')
+    assert.equal(item.isFresh, true)
+    assert.equal(item.claim, 'What launch says.')
+    // Old, undated and other sites' crawled pages wait for retrieval.
+    for (const id of ['old', 'undated', 'theirs']) {
+      assert.ok(!result.verifiedClaims.some(c => c.sourceId === id), id)
+    }
+  })
+})

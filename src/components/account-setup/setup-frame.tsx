@@ -114,7 +114,7 @@ export function StepFields({
       className={`m-0 min-w-0 border-0 p-0 ${
         editing
           ? ''
-          : '[&_:is(input,textarea,select):disabled]:bg-transparent [&_:is(input,textarea,select):disabled]:border-transparent [&_:is(input,textarea,select):disabled]:px-0 [&_:is(input,textarea,select):disabled]:shadow-none [&_:is(input,textarea,select):disabled]:appearance-none [&_:is(input,textarea,select):disabled]:text-foreground [&_:is(input,textarea,select):disabled]:cursor-default [&_:is(input,textarea,select):disabled]:opacity-100 [&_[data-edit-only]]:hidden [&_button:disabled]:cursor-default [&_button:disabled]:opacity-100 [&_button[role=radio][aria-checked=false]:disabled]:opacity-35 [&_[role=radiogroup]]:pointer-events-none'
+          : '[&_:is(input,textarea,select):disabled]:text-foreground [&_:is(input,textarea,select):disabled]:cursor-default [&_:is(input,textarea,select):disabled]:appearance-none [&_:is(input,textarea,select):disabled]:border-transparent [&_:is(input,textarea,select):disabled]:bg-transparent [&_:is(input,textarea,select):disabled]:px-0 [&_:is(input,textarea,select):disabled]:opacity-100 [&_:is(input,textarea,select):disabled]:shadow-none [&_[data-edit-only]]:hidden [&_[role=radiogroup]]:pointer-events-none [&_button:disabled]:cursor-default [&_button:disabled]:opacity-100 [&_button[role=radio][aria-checked=false]:disabled]:opacity-35'
       } ${className}`}
     >
       {children}
@@ -199,6 +199,7 @@ export function SetupStepper({
           return (
             <li
               key={step.key}
+              data-tour={step.tour}
               className={`relative flex flex-col items-center ${
                 index > 0
                   ? 'before:bg-border before:absolute before:top-3.5 before:right-[calc(50%+20px)] before:left-[calc(-50%+20px)] before:h-px'
@@ -404,7 +405,9 @@ export function SetupFrame({
                       disabled={saving}
                       className="bg-accent hover:bg-accent-hover text-background inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold whitespace-nowrap shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {saving && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
                       {saving ? 'Saving…' : 'Save'}
                     </button>
                   ) : viewable && !hasUnsaved ? (

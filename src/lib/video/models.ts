@@ -16,3 +16,12 @@ export const RECORDER_MODEL_ID = 'product-video/recorder'
  */
 export const UPLOADED_VIDEO_PROVIDER = 'upload'
 export const UPLOADED_VIDEO_MODEL_ID = 'user-upload'
+
+/**
+ * A short video edited from the user's own clips and photos (Create from
+ * media → Short video, src/lib/video/edit): rendered with ffmpeg from the
+ * edit plan in the row's prompt. Their own footage, so never disclosed as
+ * AI-made.
+ */
+export const EDITOR_PROVIDER = 'editor'
+export const EDITOR_MODEL_ID = 'ffmpeg/editor'

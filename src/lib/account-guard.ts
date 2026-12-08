@@ -14,7 +14,9 @@ import { findOwnedAccount, findOwnedIdea, findOwnedRun } from './ownership'
  */
 
 export class NotFoundError extends Error {
-  constructor(resource: 'Identity' | 'Run' | 'Idea') {
+  constructor(
+    resource: 'Identity' | 'Run' | 'Idea' | 'Knowledge source' | 'Knowledge document'
+  ) {
     super(`${resource} not found`)
     this.name = 'NotFoundError'
   }

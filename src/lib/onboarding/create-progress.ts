@@ -7,7 +7,10 @@ import {
   type PlatformId
 } from '@/lib/formats'
 import { isGoalObjective } from '@/lib/goal-objectives'
-import type { StarterGoal } from '@/lib/ai/skills/profile-setup/schema'
+import {
+  MAX_STARTER_GOALS,
+  type StarterGoal
+} from '@/lib/ai/skills/profile-setup/schema'
 import {
   ACCOUNT_TYPES,
   EMPTY_PROFILE,
@@ -140,7 +143,7 @@ export function parseCreateProgress(raw: string | null): CreateProgress | null {
 /** Each kept goal still needs a title, an objective and a key message. */
 function goalsOf(value: unknown): StarterGoal[] {
   if (!Array.isArray(value)) return []
-  return value.slice(0, 3).flatMap(item => {
+  return value.slice(0, MAX_STARTER_GOALS).flatMap(item => {
     const goal = record(item)
     const title = text(goal.title).trim()
     const keyMessage = text(goal.keyMessage).trim()

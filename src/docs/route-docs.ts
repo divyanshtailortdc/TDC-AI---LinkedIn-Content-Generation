@@ -15,7 +15,7 @@ const ROUTE_DOCS: Array<{ path: string; slug: string; exact?: boolean }> = [
   { path: '/identity/preferences', slug: 'account-setup/preferences' },
   { path: '/identity/runs', slug: 'account-setup/runs' },
   { path: '/identity', slug: 'account-setup/profile' },
-  { path: '/goals', slug: 'account-setup/goals' },
+  { path: '/identity/goals', slug: 'account-setup/goals' },
   { path: '/ideas', slug: 'account-setup/ideas' },
   { path: '/brand', slug: 'account-setup/brand-theme' },
   { path: '/newsletters/inbox', slug: 'publishing/newsletters/inbox' },

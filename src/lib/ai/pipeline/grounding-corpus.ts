@@ -100,6 +100,8 @@ export function buildRetrievalQueries(ctx: GenerationContext): string[] {
 
 export interface CorpusSources {
   offeringFacts: number
+  /** Pages of the own website that it dates within the freshness window. */
+  newOnSite: number
   knowledgePassages: number
   newsletterItems: number
   webFindings: number
@@ -108,6 +110,9 @@ export interface CorpusSources {
   documentSummaries: number
   knowledgeClaims: number
 }
+
+/** The most "new on your website" pages a run is shown. */
+const MAX_NEW_ON_SITE = 4
 
 /** Findings the trend scan made, rather than research for a fact. */
 const isSignal = (f: Finding) =>
@@ -297,9 +302,52 @@ export function buildGroundingCorpus(
       .sort((a, b) => Number(!!b.isFresh) - Number(!!a.isFresh))
   const trends = interleave([byKind('news'), byKind('trend'), byKind('conversation')])
 
+  // Pages crawled from a website (source type 'site') can number in the
+  // hundreds: their summaries and claims count only when retrieval matched
+  // them, and then only the claims inside the passages it found. Documents
+  // added one by one keep giving all of theirs.
+  const crawled = (doc: (typeof docs)[number]) => doc.sourceType === 'site'
+
+  // New on the identity's own website: pages it dates within the freshness
+  // window (a post, a launch, a case study), shown even when no goal's
+  // retrieval matched them, so a new page can become an idea without anyone
+  // pasting it in. Newest first, a few at most.
+  const onOwnSite = (url: string | null) => {
+    const host = url ? ownHosts([url])[0] : undefined
+    return !!host && accountHosts.some(own => host === own || host.endsWith(`.${own}`))
+  }
+  const newOnSite: Claim[] = docs
+    .filter(
+      doc =>
+        crawled(doc) &&
+        doc.summary &&
+        !closeness.has(doc.id) &&
+        onOwnSite(doc.sourceUrl) &&
+        fresh(doc.sourceUrl || undefined, docDate(doc))
+    )
+    .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0))
+    .slice(0, MAX_NEW_ON_SITE)
+    .map(doc => ({
+      claim: doc.summary!,
+      sourceUrl: doc.sourceUrl || undefined,
+      sourceTitle: doc.title,
+      sourceId: doc.id,
+      publishedAt: docDate(doc),
+      isFresh: true,
+      origin: 'own' as const,
+      credibility: rate(doc.sourceUrl || undefined, 'own')
+    }))
+  const retrievedClaims = new Map<string, Array<{ claim: string; quote: string }>>()
+  for (const p of passages) {
+    if (!p.claims?.length) continue
+    retrievedClaims.set(p.documentId, [...(retrievedClaims.get(p.documentId) ?? []), ...p.claims])
+  }
+  const claimsOf = (doc: (typeof docs)[number]) =>
+    crawled(doc) ? (retrievedClaims.get(doc.id) ?? []) : (doc.keyClaims ?? [])
+
   // The summary grounds each document's overall thesis.
   const summaries: Claim[] = docs
-    .filter(doc => doc.summary)
+    .filter(doc => doc.summary && (!crawled(doc) || closeness.has(doc.id)))
     .map(doc => ({
       claim: doc.summary!,
       sourceUrl: doc.sourceUrl || undefined,
@@ -314,7 +362,7 @@ export function buildGroundingCorpus(
   // Taken across documents in turn, so one long document cannot crowd out the rest.
   const keyClaims = interleave(
     docs.map(doc =>
-      (doc.keyClaims || [])
+      claimsOf(doc)
         .filter(c => c.claim)
         .map(c => ({
           claim: c.claim,
@@ -332,6 +380,7 @@ export function buildGroundingCorpus(
 
   const verifiedClaims = interleave([
     own,
+    newOnSite,
     retrieved,
     newsletter,
     trends,
@@ -346,6 +395,7 @@ export function buildGroundingCorpus(
     productLines: productLinesOf(ctx),
     sources: {
       offeringFacts: own.length,
+      newOnSite: newOnSite.length,
       knowledgePassages: retrieved.length,
       newsletterItems: newsletter.length,
       webFindings: web.length,

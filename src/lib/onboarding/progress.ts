@@ -1,5 +1,5 @@
 import { BRAND_THEME_PATH } from '@/lib/brand/theme-path'
-import { IDENTITY_PATH } from '@/lib/identity-path'
+import { GOALS_PATH, IDENTITY_PATH } from '@/lib/identity-path'
 import type { PlatformId } from '@/lib/platforms'
 import type {
   ConnectionStatus,
@@ -145,12 +145,12 @@ const STEP_PATHS: Record<OnboardingStepKey, string> = {
   profile: IDENTITY_PATH,
   voice: `${IDENTITY_PATH}/voice`,
   knowledge: `${IDENTITY_PATH}/knowledge`,
-  goals: '/goals',
+  goals: GOALS_PATH,
   preferences: `${IDENTITY_PATH}/preferences`,
   brandTheme: BRAND_THEME_PATH,
   buffer: INTEGRATIONS_SETTINGS_PATH,
   channels: INTEGRATIONS_SETTINGS_PATH,
-  ideas: '/goals',
+  ideas: GOALS_PATH,
   post: '/ideas',
   review: '/posts',
   publish: '/posts'

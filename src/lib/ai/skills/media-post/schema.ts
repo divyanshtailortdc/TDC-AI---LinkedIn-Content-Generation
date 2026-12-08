@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MUSIC_MOODS } from '~/lib/video/edit/music'
 
 /**
  * What the model returns for uploaded media: first what it sees, then what
@@ -174,6 +175,57 @@ export const MediaPostSchema = z.object({
   posts: z.array(MediaPostItemSchema)
 })
 
+/**
+ * A short video edited from the media (Create from media → Short video):
+ * which of the frames shown its moments are built around, in the order it
+ * plays them, with the few words on screen for each, and the music's mood.
+ * Asked for in the same call as the posts, so it costs a few hundred output
+ * tokens and no call of its own; src/lib/video/edit/moments.ts turns it
+ * into the first edit, which the user changes as they like.
+ */
+export const ReelSchema = z.object({
+  moments: z
+    .array(
+      z.object({
+        frame: z
+          .number()
+          .describe(
+            'The number of the frame this moment is built around (frame 1 is the first attached).'
+          ),
+        caption: z
+          .string()
+          .describe(
+            'The words on screen during it: 2 to 7 plain words that move the story on (the hook first, then what changes for the viewer). Never a URL, a hashtag, or demo sample data.'
+          ),
+        seconds: z
+          .number()
+          .describe(
+            'How long it stays on screen: 1.5 to 5 seconds; long enough to read its words.'
+          ),
+        focusX: z
+          .number()
+          .describe(
+            'Where across the frame the part this moment is about sits, from 0 (left edge) to 1 (right edge); 0.5 is the middle. A wide frame is cropped to about its middle two thirds around this point in a vertical video, so point at the words, button or panel that matters.'
+          )
+      })
+    )
+    .describe(
+      'The short video, moment by moment, in the order it plays (not necessarily the order of the frames): 3 to 8 moments, the first a hook that earns the next second, the last a payoff or the end result. Pick frames that show the point clearly; skip near-duplicates, blurry frames and frames of only text the caption already says.'
+    ),
+  music: z
+    .enum(MUSIC_MOODS)
+    .describe('The mood of background music that suits it.'),
+  ownWords: z
+    .boolean()
+    .describe(
+      'True when the clips show words of their own drawn into the picture: subtitles, headlines or titles (not words on a screen being demonstrated).'
+    )
+})
+
+/** The posts and, for a short video, its moments. */
+export const MediaReelPostSchema = MediaPostSchema.extend({ reel: ReelSchema })
+
+export type Reel = z.infer<typeof ReelSchema>
 export type MediaFeature = z.infer<typeof MediaFeatureSchema>
 export type MediaMessage = z.infer<typeof MediaMessageSchema>
 export type MediaAnalysis = z.infer<typeof MediaAnalysisSchema>

@@ -18,6 +18,7 @@ import { idSchema } from '@/lib/ids'
 import { normalizeUrlForCompare } from '@/lib/urls'
 import { z } from 'zod'
 import { VoiceAnalysisSchema, WRITING_STYLES } from '../voice-analysis/schema'
+import type { GoalPayload } from '@/app/(app)/identity/goals/actions'
 
 /**
  * AI Account Setup: one natural-language description in, suggestions for the
@@ -25,10 +26,12 @@ import { VoiceAnalysisSchema, WRITING_STYLES } from '../voice-analysis/schema'
  *
  * There are two shapes here:
  *
- * - `IdentitySetupModelSchema` is what the model writes. Every section is a
- *   list of `{ field, value, kind, source, confidence }` entries with no
- *   optional properties, which keeps the schema inside what native structured
- *   output handles and lets one bad entry be dropped without losing the rest.
+ * - `IdentitySetupModelSchema` is what the model writes: one list of
+ *   `{ field, value, kind, source, confidence }` entries for every section,
+ *   with no optional properties, which keeps the schema inside what native
+ *   structured output handles (see its comment) and lets one bad entry be
+ *   dropped without losing the rest. sectionModelAnswer (./guard) sorts it
+ *   into one object per section.
  * - `IdentitySetupSuggestionsSchema` is the canonical, strictly validated
  *   result. Its keys match the database columns and form state, and it is
  *   re-validated whenever suggestions come back from the browser.
@@ -150,17 +153,17 @@ export const GoalSuggestionsSchema = z.object({
   missing
 })
 
-/** A goal saved with a new identity; matches GoalPayload. */
-export type StarterGoal = {
-  title: string
-  objectiveType: (typeof GOAL_OBJECTIVES)[number]
-  keyMessage: string
-  desiredAction?: string
-  targetUrl?: string
-  linkStrategy: (typeof LINK_PLACEMENTS)[number]
-  /** Empty for every platform they post on. */
-  platforms?: string[]
-}
+/**
+ * A goal saved with a new identity: the same payload the Goals step saves.
+ * Its `platforms` are empty for every platform the identity posts on.
+ */
+export type StarterGoal = GoalPayload
+
+/**
+ * The most goals a new identity is created with from the AI's analysis: as
+ * many as "Suggest goals" offers at once.
+ */
+export const MAX_STARTER_GOALS = 3
 
 /** What to write about comes from goals now; content pillars are gone. */
 export const PreferencesSuggestionsSchema = z.object({
@@ -397,13 +400,21 @@ export function fieldLabel(
 // What the model writes
 // ---------------------------------------------------------------------------
 
-function fieldNames<S extends EntrySection>(section: S) {
-  return Object.keys(FIELD_SPECS[section]) as [string, ...string[]]
-}
+const ENTRY_SECTIONS = Object.keys(FIELD_SPECS) as EntrySection[]
 
-function entrySchema(section: EntrySection) {
+/**
+ * The section each field the model writes belongs to. No two sections share
+ * a field name, so the model's one list of fields can be sorted back by name.
+ */
+export const FIELD_SECTION: ReadonlyMap<string, EntrySection> = new Map(
+  ENTRY_SECTIONS.flatMap(section =>
+    Object.keys(FIELD_SPECS[section]).map(field => [field, section] as const)
+  )
+)
+
+function entrySchema() {
   return z.object({
-    field: z.enum(fieldNames(section)),
+    field: z.enum([...FIELD_SECTION.keys()] as [string, ...string[]]),
     value: z
       .string()
       .describe(
@@ -423,22 +434,28 @@ function entrySchema(section: EntrySection) {
   })
 }
 
-const modelMissing = z
-  .array(z.string())
-  .describe(
-    'Information the user would need to supply to complete this section.'
-  )
-
+/**
+ * Flat on purpose: one `fields` list for the Profile, Voice, Goals and
+ * Preferences sections, and one `missing` list. With a fields list and a
+ * missing list in each section, the schema compiled to a grammar larger than
+ * the API accepts once `moreGoals` was added ("The compiled grammar is too
+ * large"); merging them left room for about one more list of that size, and
+ * `moreGoals` has since moved to a call of its own (StarterGoalsModelSchema).
+ * Measured with debug/setup-grammar/probe.mts (2026-12-07); rerun it after
+ * adding to this schema. sectionModelAnswer (./guard) sorts the answer back
+ * into one object per section.
+ */
 export const IdentitySetupModelSchema = z.object({
-  profile: z.object({
-    identityType: z
-      .enum(['person', 'company'])
-      .describe(
-        'The identity every field is written for: the identity type in <choices>, or the one decided from the input.'
-      ),
-    fields: z.array(entrySchema('profile')),
-    missing: modelMissing
-  }),
+  identityType: z
+    .enum(['person', 'company'])
+    .describe(
+      'The identity every field is written for: the identity type in <choices>, or the one decided from the input.'
+    ),
+  fields: z
+    .array(entrySchema())
+    .describe(
+      'Every profile, voice, goals and preferences value, one entry per field.'
+    ),
   styles: z
     .array(
       z.object({
@@ -460,14 +477,49 @@ export const IdentitySetupModelSchema = z.object({
     .describe(
       'One entry for each platform under "Where they post" in <choices>: how their posts there should sound. Empty when none are given.'
     ),
-  voice: z.object({
-    fields: z.array(entrySchema('voice')),
-    missing: modelMissing
+  knowledge: z.object({
+    sources: z.array(
+      z.object({
+        url: z
+          .string()
+          .describe(
+            'A URL from the user input only. Empty string for a document.'
+          ),
+        title: z.string(),
+        reason: z.string()
+      })
+    ),
+    facts: z.array(
+      z.object({
+        statement: z.string(),
+        quote: z
+          .string()
+          .describe('Copied character-for-character from the cited source.'),
+        source: z.string().describe('"description" or the fetched page URL.')
+      })
+    ),
+    suggestedAdditions: z.array(z.string())
   }),
-  goals: z.object({
-    fields: z.array(entrySchema('goals')),
-    missing: modelMissing
-  }),
+  missing: z
+    .array(
+      z.object({
+        section: z.enum(['profile', 'voice', 'goals', 'preferences', 'knowledge']),
+        text: z.string()
+      })
+    )
+    .describe(
+      'Information the user would need to supply, each item with the section it would complete.'
+    )
+})
+
+/**
+ * What the starter-goals call writes (starter-goals.ts), made alongside the
+ * setup call while an identity is created. Not a part of
+ * IdentitySetupModelSchema: with these goals in it, that schema compiled to
+ * a grammar larger than structured output accepts and every analysis failed
+ * ("The compiled grammar is too large"), and it is still near the limit.
+ */
+export const StarterGoalsModelSchema = z.object({
   moreGoals: z
     .array(
       z.object({
@@ -490,36 +542,8 @@ export const IdentitySetupModelSchema = z.object({
       })
     )
     .describe(
-      'Only when <starter_goals> asks for them: goals besides the main one. Otherwise empty.'
-    ),
-  preferences: z.object({
-    fields: z.array(entrySchema('preferences')),
-    missing: modelMissing
-  }),
-  knowledge: z.object({
-    sources: z.array(
-      z.object({
-        url: z
-          .string()
-          .describe(
-            'A URL from the user input only. Empty string for a document.'
-          ),
-        title: z.string(),
-        reason: z.string()
-      })
-    ),
-    facts: z.array(
-      z.object({
-        statement: z.string(),
-        quote: z
-          .string()
-          .describe('Copied character-for-character from the cited source.'),
-        source: z.string().describe('"description" or the fetched page URL.')
-      })
-    ),
-    suggestedAdditions: z.array(z.string()),
-    missing: modelMissing
-  })
+      'The most important goal first; empty when the input supports none.'
+    )
 })
 
 // ---------------------------------------------------------------------------
@@ -728,7 +752,7 @@ export type IdentitySetupAnalysis = {
   suggestions: IdentitySetupSuggestions
   /**
    * The goals a new identity is created with (the main goal first), written
-   * by the same call; only for an analysis made before the identity exists.
+   * by the same analysis; only for one made before the identity exists.
    */
   starterGoals?: StarterGoal[]
   warnings: string[]

@@ -2,7 +2,11 @@ import { publicationsTable } from '@/db/schema'
 import type { PlatformId } from '@/lib/platforms'
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import type { PublishingDb } from './connection'
-import type { PublicationErrorCode, PublicationStatus } from './status'
+import type {
+  PublicationErrorCode,
+  PublicationStatus,
+  PublishingProviderId
+} from './status'
 
 /**
  * Small publication queries shared by connection.ts, rejectDraft and the
@@ -26,7 +30,13 @@ export const postRequested = sql`${publicationsTable.metadata} ? 'postRequestedA
  */
 export async function cancelPendingPublications(
   database: PublishingDb,
-  scope: { accountId?: string; draftId?: string; platform?: PlatformId },
+  scope: {
+    accountId?: string
+    draftId?: string
+    platform?: PlatformId
+    /** Only rows queued for this provider (a disconnect of one leaves the other's). */
+    publishingProvider?: PublishingProviderId
+  },
   reason: { message: string; code: PublicationErrorCode },
   options: { includeUnsentInFlight?: boolean; now?: Date } = {}
 ): Promise<number> {
@@ -36,6 +46,9 @@ export async function cancelPendingPublications(
   if (filters.length === 0) throw new Error('cancelPendingPublications needs a scope.')
   // Narrows an identity's scope to one platform (a disconnect of X leaves LinkedIn's).
   if (scope.platform) filters.push(eq(publicationsTable.platform, scope.platform))
+  if (scope.publishingProvider) {
+    filters.push(eq(publicationsTable.publishingProvider, scope.publishingProvider))
+  }
 
   const pending = options.includeUnsentInFlight
     ? sql`(${publicationsTable.status} = 'scheduled' or (${publicationsTable.status} = 'publishing' and not (${postRequested})))`

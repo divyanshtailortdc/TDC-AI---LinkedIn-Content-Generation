@@ -61,6 +61,7 @@ import {
   type FetchFn,
   PlatformApiError,
   type PlatformConfig,
+  type PostizConfig,
   type PostImage,
   PostImageError,
   type PostSlideImage,
@@ -69,11 +70,14 @@ import {
   providerFor,
   type PublishConfigs
 } from './provider'
+import { activeProviderSql, getActiveProvider, PROVIDER_NAMES } from './provider-settings'
 import { postRequested as postRequestedSql } from './publication-queries'
-import type {
-  PublicationErrorCode,
-  PublicationStatus,
-  PublicationTrigger
+import {
+  DEFAULT_PUBLISHING_PROVIDER,
+  type PublicationErrorCode,
+  type PublicationStatus,
+  type PublicationTrigger,
+  type PublishingProviderId
 } from './status'
 
 /**
@@ -105,8 +109,13 @@ import type {
 
 export type PublishDeps = {
   database: PublishingDb
-  /** The config of each platform publishing is set up for. */
+  /** The config of each platform publishing is set up for (through Buffer). */
   configs: PublishConfigs
+  /**
+   * Postiz's config when Postiz is set up on this server: every platform can
+   * then publish through it, for users whose active provider it is.
+   */
+  postiz?: PostizConfig
   /** For the platforms' APIs and OAuth; a stub in tests. */
   fetchFn?: FetchFn
   /** The post's image, or null for none. */
@@ -188,9 +197,17 @@ const nowOf = (deps: Pick<PublishDeps, 'now'>) => deps.now?.() ?? new Date()
 /** A platform's name, for messages. */
 const nameOf = (platform: string | null | undefined) => getPlatform(platform).name
 
-/** The config for `platform`, or a refusal when it is not set up here. */
-function configFor(deps: PublishDeps, platform: PlatformId): PlatformConfig {
-  const config = canPublishTo(platform) ? deps.configs[platform] : undefined
+/** The config for `platform` through `via`, or a refusal when it is not set up here. */
+function configFor(
+  deps: PublishDeps,
+  platform: PlatformId,
+  via: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
+): PlatformConfig {
+  const config = !canPublishTo(platform)
+    ? undefined
+    : via === 'postiz'
+      ? deps.postiz
+      : deps.configs[platform]
   if (!config) {
     throw new PublishRequestError(
       `Publishing to ${nameOf(platform)} is not set up on this server.`,
@@ -205,7 +222,7 @@ async function contextFor(
   deps: PublishDeps,
   connection: PlatformConnection
 ): Promise<ProviderContext> {
-  const config = configFor(deps, connection.platform)
+  const config = configFor(deps, connection.platform, connection.publishingProvider)
   return {
     accessToken: await usableAccessToken(
       deps.database,
@@ -263,7 +280,8 @@ async function findOwnedDraft(
  * of a thread in order, then the first comment as the last reply.
  */
 function assertPublishable(
-  draft: NonNullable<Awaited<ReturnType<typeof findOwnedDraft>>>
+  draft: NonNullable<Awaited<ReturnType<typeof findOwnedDraft>>>,
+  via: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
 ): string[] {
   const name = nameOf(draft.platform)
   if (!canPublishTo(draft.platform)) {
@@ -272,7 +290,7 @@ function assertPublishable(
       'wrong_platform'
     )
   }
-  const provider = providerFor(draft.platform)
+  const provider = providerFor(draft.platform, via)
   const format = formatOf(draft.formatId)
   if (!provider.formats.includes(format)) {
     throw new PublishRequestError(
@@ -379,10 +397,11 @@ async function mediaFormatOf(database: PublishingDb, draft: OwnedDraft): Promise
  */
 async function assertCarouselPublishable(
   database: PublishingDb,
-  draft: OwnedDraft
+  draft: OwnedDraft,
+  via: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
 ): Promise<{ title: string }> {
   const name = nameOf(draft.platform)
-  const provider = providerFor(draft.platform)
+  const provider = providerFor(draft.platform, via)
   if (!provider.carousel || !provider.prepareCarousel) {
     throw new PublishRequestError(
       `${name} carousels cannot be published from here yet: download the slides and post them on ${name}.`,
@@ -496,12 +515,21 @@ export async function requestPublication(
      * any other is refused. Absent: not checked here (the worker refuses it).
      */
     configuredPlatforms?: readonly string[]
+    /**
+     * Whether Postiz is set up on this server (PublishDeps.postiz); a user
+     * whose active provider is Postiz is refused without it. Absent: not
+     * checked here (the worker refuses it).
+     */
+    postizConfigured?: boolean
   },
   now = new Date()
 ): Promise<Publication> {
   const draft = await findOwnedDraft(database, input.userId, input.draftId)
   if (!draft) throw new PublishRequestError('Post not found.', 'not_found')
-  assertPublishable(draft)
+  // It goes out through the provider active now, and only that one: the row
+  // records it, and a switch of provider cancels it until it is sent.
+  const via = await getActiveProvider(database, input.userId)
+  assertPublishable(draft, via)
   const name = nameOf(draft.platform)
   const media = await mediaFormatOf(database, draft)
   if (media === 'video') {
@@ -512,17 +540,19 @@ export async function requestPublication(
       )
     }
   } else if (media === 'carousel') {
-    await assertCarouselPublishable(database, draft)
+    await assertCarouselPublishable(database, draft, via)
   } else if (
-    providerFor(draft.platform).requiresImage &&
+    providerFor(draft.platform, via).requiresImage &&
     (media !== 'image' ||
       (await activeImageOf(database, draft.id).limit(1)).length === 0)
   ) {
     throw new PublishRequestError(needsImageMessage(name), 'needs_image')
   }
   if (
-    input.configuredPlatforms &&
-    !input.configuredPlatforms.includes(draft.platform)
+    via === 'buffer'
+      ? input.configuredPlatforms &&
+        !input.configuredPlatforms.includes(draft.platform)
+      : input.postizConfigured === false
   ) {
     throw new PublishRequestError(
       `Publishing to ${name} is not set up on this server.`,
@@ -563,7 +593,7 @@ export async function requestPublication(
   }
   try {
     assertCanPublish(
-      await getConnection(database, draft.accountId, draft.platform),
+      await getConnection(database, draft.accountId, draft.platform, via),
       draft.platform
     )
   } catch (err) {
@@ -579,6 +609,7 @@ export async function requestPublication(
         accountId: draft.accountId,
         draftId: draft.id,
         platform: draft.platform,
+        publishingProvider: via,
         trigger: input.trigger,
         status: 'scheduled',
         scheduledAt: input.scheduledAt,
@@ -608,10 +639,13 @@ export async function requestPublication(
  */
 async function connectionFor(
   database: PublishingDb,
-  publication: Pick<Publication, 'accountId' | 'userId' | 'platform'>
+  publication: Pick<Publication, 'accountId' | 'userId' | 'platform'> &
+    Partial<Pick<Publication, 'publishingProvider'>>
 ) {
+  // Through the provider it was queued for, never the other one's.
+  const via = publication.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER
   if (publication.accountId) {
-    return getConnection(database, publication.accountId, publication.platform)
+    return getConnection(database, publication.accountId, publication.platform, via)
   }
   const rows = await database
     .select()
@@ -619,7 +653,8 @@ async function connectionFor(
     .where(
       and(
         eq(platformConnectionsTable.userId, publication.userId),
-        eq(platformConnectionsTable.platform, publication.platform)
+        eq(platformConnectionsTable.platform, publication.platform),
+        eq(platformConnectionsTable.publishingProvider, via)
       )
     )
     .limit(2)
@@ -696,7 +731,7 @@ export async function deletePublishedPost(
   if (publication.deletedAt) return publication
 
   const name = nameOf(publication.platform)
-  const provider = providerFor(publication.platform)
+  const provider = providerFor(publication.platform, publication.publishingProvider)
   const { deletePost } = provider
   if (!deletePost) {
     throw new PublishRequestError(
@@ -993,10 +1028,21 @@ async function prepare(deps: PublishDeps, publication: Publication) {
   if (!draft) {
     throw new PublishRequestError('The post no longer exists.', 'not_approved')
   }
-  const [text = '', ...replies] = assertPublishable(draft)
+  const via = publication.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER
+  // Queued through one provider, it goes out through that one or not at all:
+  // never through the other after the user switched (the switch cancels it;
+  // this catches a row claimed while the switch ran).
+  const active = await getActiveProvider(database, publication.userId)
+  if (active !== via) {
+    throw new PublishRequestError(
+      `Publishing moved from ${PROVIDER_NAMES[via]} to ${PROVIDER_NAMES[active]}, so this post was not sent. Publish it again.`,
+      'not_connected'
+    )
+  }
+  const [text = '', ...replies] = assertPublishable(draft, via)
   const media = await mediaFormatOf(database, draft)
   const carouselTitle =
-    media === 'carousel' ? (await assertCarouselPublishable(database, draft)).title : ''
+    media === 'carousel' ? (await assertCarouselPublishable(database, draft, via)).title : ''
   // Queued for one platform, it goes out there or not at all.
   if (draft.platform !== publication.platform) {
     throw new PublishRequestError(
@@ -1004,11 +1050,12 @@ async function prepare(deps: PublishDeps, publication: Publication) {
       'wrong_platform'
     )
   }
-  const provider = providerFor(publication.platform)
+  const provider = providerFor(publication.platform, via)
   const connection = await getConnection(
     database,
     draft.accountId,
-    publication.platform
+    publication.platform,
+    via
   )
   assertCanPublish(connection, publication.platform)
   const ctx = await contextFor(deps, connection)
@@ -1503,13 +1550,15 @@ export async function confirmPendingPublications(
       now.getTime() - (publication.lockedAt ?? now).getTime() >
       CONFIRM_TIMEOUT_MS
     try {
-      const provider = providerFor(publication.platform)
+      const provider = providerFor(publication.platform, publication.publishingProvider)
       const connection = await connectionFor(database, publication)
       const check = provider.checkPost
-      // A credential of its own, or (most connections) its owner's Buffer
-      // connection's: either can follow the post.
+      // A credential of its own, or (most connections) its owner's Buffer or
+      // Postiz connection's: any can follow the post.
       const hasCredential = Boolean(
-        connection?.accessToken || connection?.bufferConnectionId
+        connection?.accessToken ||
+          connection?.bufferConnectionId ||
+          connection?.postizConnectionId
       )
       if (!check || !connection || !hasCredential || connection.status !== 'connected') {
         await giveUp(
@@ -1542,7 +1591,7 @@ export async function confirmPendingPublications(
         )
       } else if (timedOut) {
         await giveUp(
-          `${name} did not confirm the post within ${CONFIRM_TIMEOUT_MS / 3_600_000} hours. Check your ${name} profile and Buffer queue before trying again.`,
+          `${name} did not confirm the post within ${CONFIRM_TIMEOUT_MS / 3_600_000} hours. Check your ${name} profile and ${PROVIDER_NAMES[publication.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER]} queue before trying again.`,
           'unknown_outcome'
         )
       }
@@ -1686,7 +1735,9 @@ export async function queueAutoPublications(
    * nothing: its posts would fail as not_configured, and a post with a
    * failed publication is never auto-published again.
    */
-  configuredPlatforms?: readonly string[]
+  configuredPlatforms?: readonly string[],
+  /** Whether Postiz is set up on this server; without it, Postiz connections queue nothing. */
+  postizConfigured?: boolean
 ): Promise<number> {
   const connections = await database
     .select()
@@ -1694,7 +1745,12 @@ export async function queueAutoPublications(
     .where(
       and(
         eq(platformConnectionsTable.autoPublish, true),
-        eq(platformConnectionsTable.status, 'connected')
+        eq(platformConnectionsTable.status, 'connected'),
+        // Only through the owner's active provider.
+        eq(
+          platformConnectionsTable.publishingProvider,
+          activeProviderSql(platformConnectionsTable.userId)
+        )
       )
     )
   let queued = 0
@@ -1702,9 +1758,12 @@ export async function queueAutoPublications(
     // One made before its owner had an identity publishes nothing yet.
     const accountId = connection.accountId
     if (!accountId) continue
+    const via = connection.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER
     if (
-      configuredPlatforms &&
-      !configuredPlatforms.includes(connection.platform)
+      via === 'buffer'
+        ? configuredPlatforms &&
+          !configuredPlatforms.includes(connection.platform)
+        : postizConfigured === false
     ) {
       continue
     }
@@ -1727,7 +1786,7 @@ export async function queueAutoPublications(
           eq(postDraftsTable.platform, connection.platform),
           inArray(
             postDraftsTable.formatId,
-            providerFor(connection.platform).formats
+            providerFor(connection.platform, via).formats
           ),
           // A Reel or a Short goes out only once its video is made.
           or(
@@ -1736,7 +1795,7 @@ export async function queueAutoPublications(
           ),
           // Instagram: a post without an image (or a carousel's slides, or
           // a Reel's video) would only fail.
-          providerFor(connection.platform).requiresImage
+          providerFor(connection.platform, via).requiresImage
             ? or(
                 exists(readyVideoOf(database, postDraftsTable.id)),
                 exists(activeImageOf(database, postDraftsTable.id)),
@@ -1781,6 +1840,7 @@ export async function queueAutoPublications(
             accountId,
             draftId: draft.id,
             platform: connection.platform,
+            publishingProvider: via,
             trigger: 'auto' as const,
             status: 'scheduled' as const,
             scheduledAt: slot,
@@ -1818,7 +1878,8 @@ export async function runDuePublications(
   const queued = await queueAutoPublications(
     database,
     nowOf(deps),
-    PUBLISHING_PLATFORM_IDS.filter(p => Boolean(deps.configs[p]))
+    PUBLISHING_PLATFORM_IDS.filter(p => Boolean(deps.configs[p])),
+    Boolean(deps.postiz)
   )
   const due = await database
     .select({ id: publicationsTable.id })
@@ -1862,6 +1923,8 @@ export async function runDuePublications(
 export type PublicationSummary = {
   id: string
   platform: PlatformId
+  /** The service it went (or goes) out through. */
+  provider: PublishingProviderId
   status: PublicationStatus
   trigger: PublicationTrigger
   scheduledAt: string
@@ -1881,10 +1944,12 @@ export type PublicationSummary = {
 export function toPublicationSummary(
   row: Publication
 ): PublicationSummary {
-  const provider = canPublishTo(row.platform) ? providerFor(row.platform) : null
+  const via = row.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER
+  const provider = canPublishTo(row.platform) ? providerFor(row.platform, via) : null
   return {
     id: row.id,
     platform: row.platform,
+    provider: via,
     status: row.status,
     trigger: row.trigger,
     scheduledAt: row.scheduledAt.toISOString(),

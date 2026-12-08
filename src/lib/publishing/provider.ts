@@ -10,6 +10,11 @@ import {
   bufferYouTubeProvider
 } from './buffer/provider'
 import { canPublishTo, type PublishingPlatformId } from './platform'
+import { POSTIZ_PROVIDERS } from './postiz/provider'
+import {
+  DEFAULT_PUBLISHING_PROVIDER,
+  type PublishingProviderId
+} from './status'
 
 /**
  * The publishing providers, one per platform the app publishes to, behind
@@ -58,8 +63,24 @@ export type BufferConfig = BaseConfig & {
   inlineWaitMs?: number
 }
 
-/** Every platform publishes through Buffer, so every config is Buffer's. */
-export type PlatformConfig = BufferConfig
+/**
+ * Every network through the user's own Postiz organization (./postiz): where
+ * Postiz's backend is, how to create a user's organization, and where Postiz
+ * fetches videos from.
+ */
+export type PostizConfig = BaseConfig & {
+  /** Postiz's backend, e.g. https://postiz.example.com/api. */
+  baseUrl: string
+  /** Postiz's JWT_SECRET: signs organization creation only. */
+  jwtSecret: string
+  /** The app's public origin, for the signed video links Postiz fetches. */
+  appUrl: string
+  /** How long Publish now waits for Postiz to send the post (default 6 s; tests 0). */
+  inlineWaitMs?: number
+}
+
+/** A platform's config: Buffer's, or Postiz's for a connection through Postiz. */
+export type PlatformConfig = BufferConfig | PostizConfig
 
 /** What an OAuth token request gives: Buffer's tokens. */
 export type TokenSet = {
@@ -250,7 +271,7 @@ export type PublishingProvider<C extends BaseConfig = PlatformConfig> = {
   ) => Promise<TokenSet>
 }
 
-const PROVIDERS: Record<PublishingPlatformId, PublishingProvider<any>> = {
+const BUFFER_PROVIDERS: Record<PublishingPlatformId, PublishingProvider<any>> = {
   linkedin: bufferLinkedInProvider,
   x: bufferXProvider,
   threads: bufferThreadsProvider,
@@ -259,12 +280,18 @@ const PROVIDERS: Record<PublishingPlatformId, PublishingProvider<any>> = {
   youtube: bufferYouTubeProvider
 }
 
-/** The provider for `platform`; throws for one that has none. */
-export function providerFor(platform: string): PublishingProvider<any> {
+/**
+ * The provider for `platform` through `via` (Buffer unless told otherwise, as
+ * every row made before Postiz is); throws for a platform that has none.
+ */
+export function providerFor(
+  platform: string,
+  via: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
+): PublishingProvider<any> {
   if (!canPublishTo(platform)) {
     throw new Error(`No publishing provider for platform "${platform}".`)
   }
-  return PROVIDERS[platform]
+  return via === 'postiz' ? POSTIZ_PROVIDERS[platform] : BUFFER_PROVIDERS[platform]
 }
 
 export { PlatformApiError, PlatformOAuthError, PostImageError } from './errors'

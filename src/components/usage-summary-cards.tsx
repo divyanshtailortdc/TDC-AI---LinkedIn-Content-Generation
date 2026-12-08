@@ -2,6 +2,7 @@ import {
   AI_SPEND_SOURCE_LABELS,
   DAILY_LIMIT_WINDOW_HOURS,
   INBOX_SHARE_OF_USER_LIMITS,
+  KNOWLEDGE_SHARE_OF_USER_LIMITS,
   SPEND_LIMIT_WINDOW_DAYS
 } from '@/lib/ai/spend-sources'
 import type { AccountUsageSummary, SpendAgainstLimit } from '@/lib/run-spend'
@@ -114,14 +115,17 @@ function limitState({ spentUsd, limitUsd }: SpendAgainstLimit, nearAt = 0.8): Li
 }
 
 const INBOX_SHARE = formatPercent(INBOX_SHARE_OF_USER_LIMITS)
+const KNOWLEDGE_SHARE = formatPercent(KNOWLEDGE_SHARE_OF_USER_LIMITS)
 
 /**
  * The spending limits (src/lib/ai/spend.ts): the owner's over 30 days and
- * 24 hours on every identity they own, and this identity's inbox's over 24
- * hours. Past the owner's, new model calls are refused; received email is
- * read without AI summaries past its inbox's limit or a share of the owner's.
+ * 24 hours on every identity they own, and this identity's inbox's and
+ * knowledge base's over 24 hours. Past the owner's, new model calls are
+ * refused; received email is read without AI summaries past its inbox's
+ * limit or a share of the owner's, and website pages likewise past the
+ * knowledge base's. The knowledge bar shows once it has spent anything.
  */
-function SpendLimits({ window: month, day, inboxDay }: AccountUsageSummary['limits']) {
+function SpendLimits({ window: month, day, inboxDay, knowledgeDay }: AccountUsageSummary['limits']) {
   const windowState = limitState(month)
   const dayState = limitState(day)
   // Received email stops using AI at a share of the owner's limits.
@@ -129,6 +133,11 @@ function SpendLimits({ window: month, day, inboxDay }: AccountUsageSummary['limi
     limitState(month, INBOX_SHARE_OF_USER_LIMITS) !== 'ok' ||
     limitState(day, INBOX_SHARE_OF_USER_LIMITS) !== 'ok'
   const inboxState = limitState(inboxDay)
+  const knowledgeHeldBack =
+    limitState(month, KNOWLEDGE_SHARE_OF_USER_LIMITS) !== 'ok' ||
+    limitState(day, KNOWLEDGE_SHARE_OF_USER_LIMITS) !== 'ok'
+  const knowledgeState = limitState(knowledgeDay)
+  const showKnowledge = knowledgeDay.spentUsd > 0
 
   const notes: Array<{ tone: 'red' | 'amber'; text: string }> = []
   if (windowState === 'reached' || dayState === 'reached') {
@@ -153,6 +162,15 @@ function SpendLimits({ window: month, day, inboxDay }: AccountUsageSummary['limi
           : `Received newsletters are read without AI summaries once ${INBOX_SHARE} of a limit is used, so the rest is kept for work you start.`
     })
   }
+  if (showKnowledge && (knowledgeState === 'reached' || knowledgeHeldBack)) {
+    notes.push({
+      tone: 'amber',
+      text:
+        knowledgeState === 'reached'
+          ? "This identity's daily knowledge base limit is reached: website pages are still read, summarised without AI and found by their words only, until older spending leaves the 24 hours."
+          : `Website pages are summarised without AI once ${KNOWLEDGE_SHARE} of a limit is used, so the rest is kept for work you start.`
+    })
+  }
 
   return (
     <div className="mt-3 rounded-xl border border-border bg-surface px-4 py-3">
@@ -175,6 +193,13 @@ function SpendLimits({ window: month, day, inboxDay }: AccountUsageSummary['limi
           state={inboxState}
           {...inboxDay}
         />
+        {showKnowledge && (
+          <LimitMeter
+            label={`This identity's knowledge base, last ${DAILY_LIMIT_WINDOW_HOURS} hours`}
+            state={knowledgeState}
+            {...knowledgeDay}
+          />
+        )}
       </div>
       {notes.map(note => (
         <p

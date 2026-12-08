@@ -19,6 +19,7 @@ import {
   isBufferPlatform,
   PUBLISHING_PLATFORM_IDS
 } from '@/lib/publishing/platform'
+import { PUBLISHING_PROVIDERS } from '@/lib/publishing/status'
 import { isValidTimeZone, parseTimeOfDay } from '@/lib/schedule-time'
 import { getIdentity, requireIdentityId } from '@/lib/identity'
 import { requireUser } from '@/lib/session'
@@ -64,7 +65,9 @@ const AutoPublishSchema = z.object({
   time: z
     .string()
     .refine(v => parseTimeOfDay(v) !== null, 'Pick a valid time.'),
-  timezone: z.string().refine(isValidTimeZone, 'Pick a valid time zone.')
+  timezone: z.string().refine(isValidTimeZone, 'Pick a valid time zone.'),
+  // Whose connection: Buffer's unless the Postiz card says otherwise.
+  provider: z.enum(PUBLISHING_PROVIDERS).default('buffer')
 })
 
 /**
@@ -78,6 +81,7 @@ export async function saveAutoPublish(input: {
   enabled: boolean
   time: string
   timezone: string
+  provider?: string
 }) {
   const user = await requireUser()
   try {
@@ -88,7 +92,7 @@ export async function saveAutoPublish(input: {
         error: parsed.error.issues[0]?.message ?? 'Invalid settings.'
       }
     }
-    const { platform, enabled, time, timezone } = parsed.data
+    const { platform, enabled, time, timezone, provider } = parsed.data
     const accountId = await requireIdentityId()
     const now = new Date()
     const [row] = await db
@@ -104,6 +108,7 @@ export async function saveAutoPublish(input: {
         and(
           eq(platformConnectionsTable.accountId, accountId),
           eq(platformConnectionsTable.platform, platform),
+          eq(platformConnectionsTable.publishingProvider, provider),
           // Only a working connection can be set to publish by itself.
           enabled ? eq(platformConnectionsTable.status, 'connected') : undefined
         )

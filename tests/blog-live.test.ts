@@ -13,6 +13,7 @@ import { docLinks, docOutline } from '../src/lib/blogs/doc'
 import { seoSummary } from '../src/lib/blogs/seo'
 import type { BlogBrief } from '../src/lib/blogs/types'
 import { normalizeUrlForCompare } from '../src/lib/urls'
+import { insertKnowledgeSource } from './support/knowledge-fixtures'
 
 // A real blog, written by the model with web research: costs about
 // $0.20-0.45. Runs only with BLOG_LIVE_TEST=1 and the keys in .env:
@@ -85,6 +86,7 @@ describe('writing a real blog', { skip: !live || !url }, () => {
     })
     await database.insert(schema.knowledgeDocumentsTable).values({
       accountId,
+      sourceId: await insertKnowledgeSource(database, accountId),
       title: 'Our checkout guide',
       sourceType: 'text',
       content:

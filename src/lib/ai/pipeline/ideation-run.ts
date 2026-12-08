@@ -516,6 +516,7 @@ async function researchAndIdeate(
           newsletterItems: corpus.sources.newsletterItems,
           documentSummaries: corpus.sources.documentSummaries,
           offeringFacts: corpus.sources.offeringFacts,
+          newOnSite: corpus.sources.newOnSite,
           totalEvidence: corpus.verifiedClaims.length,
           ...research.details,
           usage: research.usage

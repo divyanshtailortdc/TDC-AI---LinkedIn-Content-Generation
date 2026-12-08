@@ -247,6 +247,9 @@ async function reconcileNetworkConnections(
     .where(
       and(
         eq(platformConnectionsTable.userId, connection.userId),
+        // Buffer's rows only: a Postiz row (no buffer_connection_id either)
+        // is never Buffer's to take over.
+        eq(platformConnectionsTable.publishingProvider, 'buffer'),
         inArray(platformConnectionsTable.platform, [...BUFFER_PLATFORM_IDS]),
         ne(platformConnectionsTable.status, 'disconnected'),
         or(
@@ -280,7 +283,8 @@ async function reconcileNetworkConnections(
       .where(
         and(
           eq(platformConnectionsTable.accountId, options.identityId),
-          eq(platformConnectionsTable.platform, platform)
+          eq(platformConnectionsTable.platform, platform),
+          eq(platformConnectionsTable.publishingProvider, 'buffer')
         )
       )
       .limit(1)
@@ -307,7 +311,8 @@ async function reconcileNetworkConnections(
       .onConflictDoUpdate({
         target: [
           platformConnectionsTable.accountId,
-          platformConnectionsTable.platform
+          platformConnectionsTable.platform,
+          platformConnectionsTable.publishingProvider
         ],
         set: columns
       })
@@ -535,7 +540,8 @@ export async function linkBufferChannel(
       .where(
         and(
           eq(platformConnectionsTable.accountId, owner.identityId),
-          eq(platformConnectionsTable.platform, platform)
+          eq(platformConnectionsTable.platform, platform),
+          eq(platformConnectionsTable.publishingProvider, 'buffer')
         )
       )
       .for('update')
@@ -576,7 +582,8 @@ export async function linkBufferChannel(
       .onConflictDoUpdate({
         target: [
           platformConnectionsTable.accountId,
-          platformConnectionsTable.platform
+          platformConnectionsTable.platform,
+          platformConnectionsTable.publishingProvider
         ],
         set: columns
       })
@@ -584,7 +591,7 @@ export async function linkBufferChannel(
     if (switched) {
       await cancelPendingPublications(
         tx,
-        { accountId: owner.identityId, platform },
+        { accountId: owner.identityId, platform, publishingProvider: 'buffer' },
         {
           message: `Cancelled because a different ${name} account was chosen.`,
           code: 'not_connected'
@@ -641,6 +648,7 @@ export async function disconnectBuffer(
       .where(
         and(
           eq(platformConnectionsTable.userId, userId),
+          eq(platformConnectionsTable.publishingProvider, 'buffer'),
           inArray(platformConnectionsTable.platform, [...BUFFER_PLATFORM_IDS]),
           ne(platformConnectionsTable.status, 'disconnected')
         )

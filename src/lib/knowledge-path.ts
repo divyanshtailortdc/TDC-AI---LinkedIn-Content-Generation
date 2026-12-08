@@ -8,3 +8,6 @@ export const NEWSLETTER_KNOWLEDGE_PATH = `${KNOWLEDGE_PATH}?view=newsletters`
 
 /** The longest newsletter search kept, in the box and from ?q=. */
 export const MAX_NEWSLETTER_QUERY_LENGTH = 200
+
+/** Its "Websites" view: the sites read into the knowledge base, page by page. */
+export const WEBSITE_KNOWLEDGE_PATH = `${KNOWLEDGE_PATH}?view=websites`

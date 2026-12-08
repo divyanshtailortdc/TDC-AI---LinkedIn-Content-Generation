@@ -23,11 +23,17 @@ import {
 } from '../src/lib/ai/usage'
 
 describe('the spending limits', () => {
-  const limits: SpendLimits = { windowUsd: 100, dayUsd: 20, inboxDayUsd: 2 }
+  const limits: SpendLimits = {
+    windowUsd: 100,
+    dayUsd: 20,
+    inboxDayUsd: 2,
+    knowledgeDayUsd: 1
+  }
   const spent = (c: Partial<SpendCounters> = {}): SpendCounters => ({
     windowUsd: 0,
     dayUsd: 0,
     inboxDayUsd: 0,
+    knowledgeDayUsd: 0,
     ...c
   })
   const kind = (...args: Parameters<typeof reachedSpendLimit>) =>
@@ -73,6 +79,26 @@ describe('the spending limits', () => {
       limitUsd: 20,
       capUsd: 16
     })
+  })
+
+  it('stops knowledge work at its identity limit and at half of its owner limits', () => {
+    assert.strictEqual(
+      kind('knowledge', spent({ knowledgeDayUsd: 0.99 }), limits),
+      null
+    )
+    assert.strictEqual(
+      kind('knowledge', spent({ knowledgeDayUsd: 1 }), limits),
+      'knowledge_day'
+    )
+    assert.strictEqual(kind('knowledge', spent({ dayUsd: 9.99 }), limits), null)
+    assert.strictEqual(kind('knowledge', spent({ dayUsd: 10 }), limits), 'day')
+    assert.strictEqual(
+      kind('knowledge', spent({ windowUsd: 50 }), limits),
+      'window'
+    )
+    // A knowledge base that spent its own limit holds back nothing else.
+    assert.strictEqual(kind('runs', spent({ knowledgeDayUsd: 5 }), limits), null)
+    assert.strictEqual(kind('inbox', spent({ knowledgeDayUsd: 5 }), limits), null)
   })
 
   it('has no inbox limit for inbox work with no identity, such as shared embeddings', () => {
@@ -134,9 +160,9 @@ const ddl = [
   ...statementsOf('0057_ai_usage_draft.sql')
 ]
 // 0054 re-adds its source constraint, which rows of a source added later
-// ('help' from 0055, 'blogs' from 0062, 'agent') would break: they are set aside
+// ('help' from 0055, 'blogs' from 0062, 'agent', 'knowledge' from 0071) would break: they are set aside
 // first, inside the transaction that is rolled back.
-const LATER_SOURCES = sql`delete from ai_usage where source in ('help', 'blogs', 'agent')`
+const LATER_SOURCES = sql`delete from ai_usage where source in ('help', 'blogs', 'agent', 'knowledge')`
 
 const usage = (costUsd: number, more: Partial<CallUsage> = {}): CallUsage => ({
   ...EMPTY_USAGE,
@@ -409,20 +435,20 @@ describe('the usage ledger', { skip: !url }, () => {
 
       assert.deepStrictEqual(
         await spendCountersIn(tx, { userId: owner, accountId: first }),
-        { windowUsd: 16, dayUsd: 3, inboxDayUsd: 0.75 }
+        { windowUsd: 16, dayUsd: 3, inboxDayUsd: 0.75, knowledgeDayUsd: 0 }
       )
       assert.deepStrictEqual(
         await spendCountersIn(tx, { userId: owner, accountId: second }),
-        { windowUsd: 16, dayUsd: 3, inboxDayUsd: 0.5 }
+        { windowUsd: 16, dayUsd: 3, inboxDayUsd: 0.5, knowledgeDayUsd: 0 }
       )
       // Work before an identity exists has no inbox.
       assert.deepStrictEqual(
         await spendCountersIn(tx, { userId: owner, accountId: null }),
-        { windowUsd: 16, dayUsd: 3, inboxDayUsd: null }
+        { windowUsd: 16, dayUsd: 3, inboxDayUsd: null, knowledgeDayUsd: null }
       )
       assert.deepStrictEqual(
         await spendCountersIn(tx, { userId: someoneElse, accountId: theirs }),
-        { windowUsd: 4, dayUsd: 4, inboxDayUsd: 4 }
+        { windowUsd: 4, dayUsd: 4, inboxDayUsd: 4, knowledgeDayUsd: 0 }
       )
     }))
 

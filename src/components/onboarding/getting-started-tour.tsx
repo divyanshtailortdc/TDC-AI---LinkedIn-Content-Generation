@@ -1,7 +1,7 @@
 'use client'
 
 import { cn } from '@/lib/cn'
-import { IDENTITY_PATH } from '@/lib/identity-path'
+import { GOALS_PATH, IDENTITY_PATH } from '@/lib/identity-path'
 import { ArrowRight, Check, Compass, X } from 'lucide-react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -28,7 +28,8 @@ import { useOnboarding } from './onboarding-provider'
  * - create-identity: the dashboard's Create your identity button,
  * - identity-steps: the create-identity wizard's step bar (Start tour),
  * - platforms: the platform picker of the create-identity wizard,
- * - nav-goals: the sidebar's Goals link (only while its group is open),
+ * - nav-goals: the sidebar's Goals link (only while its group is open) or
+ *   the Goals step in the account setup stepper,
  * - suggest-goals: the Goals page's Suggest Goals button,
  * - nav-ideas: the sidebar's Ideas link,
  * - generate-ideas: Generate ideas on the Goals page or the Ideas page.
@@ -301,7 +302,7 @@ export function GettingStartedTour({ userId }: { userId: string }) {
   const replay = useSyncExternalStore(subscribe, readReplay, () => null)
 
   const onIdeas = pathname === '/ideas' || pathname.startsWith('/ideas/')
-  const onGoals = pathname === '/goals'
+  const onGoals = pathname === GOALS_PATH
   const onDashboard = pathname === '/'
   const onCreate =
     (!hasIdentity && pathname === IDENTITY_PATH) ||
@@ -418,7 +419,7 @@ export function GettingStartedTour({ userId }: { userId: string }) {
             target: goalsTarget,
             primary: onGoals
               ? null
-              : { label: 'Go to Goals', run: go('/goals'), arrow: true }
+              : { label: 'Go to Goals', run: go(GOALS_PATH), arrow: true }
           }
   } else {
     step = {
