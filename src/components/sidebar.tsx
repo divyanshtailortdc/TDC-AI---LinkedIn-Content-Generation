@@ -60,10 +60,26 @@ type SubNavItem = {
   tour?: string
 }
 
-function isSubNavActive(pathname: string, { href, exact }: SubNavItem) {
+function matchesSubNav(pathname: string, { href, exact }: SubNavItem) {
   if (pathname === href) return true
   // Whole segments only: /identities is not a page under /identity.
   return !exact && pathname.startsWith(`${href}/`)
+}
+
+function isSubNavActive(
+  pathname: string,
+  item: SubNavItem,
+  siblings: readonly SubNavItem[]
+) {
+  if (!matchesSubNav(pathname, item)) return false
+  // When a more specific sibling in the same group matches (e.g. /identity/goals
+  // under /identity), only that specific entry is active.
+  return !siblings.some(
+    other =>
+      other !== item &&
+      other.href.length > item.href.length &&
+      matchesSubNav(pathname, other)
+  )
 }
 
 /** A page or a page under it, by whole segments (/posts is not /published). */
@@ -292,7 +308,9 @@ function NavGroup({
   collapsed: boolean
 }) {
   const panelId = useId()
-  const containsActive = items.some(item => isSubNavActive(pathname, item))
+  const containsActive = items.some(item =>
+    isSubNavActive(pathname, item, items)
+  )
   const [expanded, setExpanded] = useState(containsActive)
   // Coming into the group from another page opens it; adjusted while
   // rendering rather than in an effect, so it never paints closed first.
@@ -312,7 +330,7 @@ function NavGroup({
         href={item.href}
         label={item.label}
         icon={item.icon}
-        active={isSubNavActive(pathname, item)}
+        active={isSubNavActive(pathname, item, items)}
         collapsed
         badge={item.badge}
         tour={item.tour}
@@ -387,7 +405,7 @@ function NavGroup({
                 href={item.href}
                 label={item.label}
                 icon={item.icon}
-                active={isSubNavActive(pathname, item)}
+                active={isSubNavActive(pathname, item, items)}
                 collapsed={false}
                 badge={item.badge}
                 tour={item.tour}

@@ -1,9 +1,13 @@
 import 'server-only'
 
+import * as cheerio from 'cheerio'
 import { isAICapable } from '@/lib/ai'
+import { readableText } from '@/lib/html-text'
 import { isWebSearchConfigured, searchWeb } from '@/lib/research/web-search'
-import { UnsafeUrlError } from '@/lib/safe-url'
+import { readTextCapped, safeFetch, UnsafeUrlError } from '@/lib/safe-url'
 import {
+  BROWSER_HEADERS,
+  looksLikeMissingProfilePage,
   looksLikePlaceholderPage,
   scrapeHtml,
   scrapeUrl,
@@ -31,10 +35,13 @@ import {
   type SourceFetchStatus
 } from '../skills/profile-setup/schema'
 import {
+  profileCheckOf,
   profilesOnSite,
   researchIdentity,
+  type ProfileCheck,
   type ResearchResult
 } from './identity-research'
+import type { VerifiedLink } from '../skills/profile-setup/research'
 import { readSitePages } from './site-pages'
 
 /**
@@ -52,6 +59,9 @@ const SOURCE_PROMPT_CHARS = 8000
 const SITE_HOME_PROMPT_CHARS = 16_000
 /** A slow website should not hold up the analysis; the description is enough. */
 const SOURCE_FETCH_TIMEOUT_MS = 8000
+/** Quick check that a profile link found for them is a live account. */
+const PROFILE_CHECK_TIMEOUT_MS = 5000
+const PROFILE_CHECK_MAX_BYTES = 64_000
 /** A single search that hangs must not hold up the analysis. */
 const SEARCH_TIMEOUT_MS = 8000
 /**
@@ -164,7 +174,9 @@ async function fetchSource(
       if (!fallback) throw error
       page = fallback
     }
+    const read = await html
     if (
+      read?.gone ||
       looksLikePlaceholderPage(page.title, page.content) ||
       looksLikeLoginWall(url, page.title, page.content)
     ) {
@@ -188,7 +200,6 @@ async function fetchSource(
     }
 
     const text = page.content.slice(0, SITE_HOME_PROMPT_CHARS)
-    const read = await html
     const fromHtml = read?.links ?? []
     // When the HTML could not be read, the links in the reader's text remain.
     const links =
@@ -237,6 +248,70 @@ async function searchWithTimeout(query: string) {
 }
 
 /**
+ * Fetches a profile link and says whether the account is there (see
+ * profileCheckOf): live, gone, or unconfirmed when the platform would not say.
+ */
+async function checkProfileLink(url: string): Promise<ProfileCheck> {
+  try {
+    const response = await safeFetch(url, {
+      headers: BROWSER_HEADERS,
+      signal: AbortSignal.timeout(PROFILE_CHECK_TIMEOUT_MS)
+    })
+    const finalUrl = response.url || url
+    let title: string | undefined
+    let missing = false
+    if (
+      response.ok &&
+      /html/i.test(response.headers.get('content-type') ?? '')
+    ) {
+      const { text: html } = await readTextCapped(
+        response,
+        PROFILE_CHECK_MAX_BYTES
+      )
+      const $ = cheerio.load(html)
+      title =
+        $('meta[property="og:title"]').attr('content')?.trim() ||
+        $('title').text().trim()
+      missing = looksLikeMissingProfilePage(title, readableText($))
+    } else {
+      await response.body?.cancel().catch(() => {})
+    }
+    return profileCheckOf({
+      requestedUrl: url,
+      status: response.status,
+      finalUrl,
+      title,
+      missing
+    })
+  } catch (error) {
+    // A link that may not be fetched at all is no one's profile; a timeout
+    // or a refused connection says nothing about the account.
+    return error instanceof UnsafeUrlError ? 'gone' : 'unconfirmed'
+  }
+}
+
+/**
+ * The accounts a website links to, less any that are gone. The site vouches
+ * for them, so one the platform would not confirm is kept.
+ */
+async function liveProfilesOnSite(
+  profiles: Partial<Record<PlatformId, VerifiedLink>>
+): Promise<Partial<Record<PlatformId, VerifiedLink>>> {
+  const checked = await Promise.all(
+    Object.entries(profiles).map(async ([platform, link]) => ({
+      platform,
+      link,
+      check: await checkProfileLink(link!.url)
+    }))
+  )
+  return Object.fromEntries(
+    checked
+      .filter(entry => entry.check !== 'gone')
+      .map(entry => [entry.platform, entry.link])
+  )
+}
+
+/**
  * Looks the person or business up on the web and verifies what it finds
  * (see identity-research.ts). Never fails the analysis: any problem is
  * reported as "not verified" and the user's own details are used.
@@ -278,7 +353,8 @@ async function researchOnline(
             searchConfigured: isWebSearchConfigured,
             search: query => searchWithTimeout(query),
             fetchPage: (url, options) => fetchSource(url, 'web', options),
-            pickLinks: picks => pickLinks(picks, budget.signal)
+            pickLinks: picks => pickLinks(picks, budget.signal),
+            checkProfileUrl: checkProfileLink
           }
         ))(),
       new Promise<ResearchResult>(resolve => {
@@ -405,7 +481,8 @@ export async function analyzeIdentitySetup(
     wantedProfiles,
     'Linked from the website you gave.'
   )
-  const [research, providedSitePages] = await Promise.all([
+  // Checked while research runs; one that is gone is dropped.
+  const [research, providedSitePages, liveOnProvidedSite] = await Promise.all([
     researchOnline(entityLookup, {
       description,
       linkedinUrl,
@@ -414,7 +491,8 @@ export async function analyzeIdentitySetup(
     }),
     providedSite
       ? readOwnSite(description, providedSite, signal)
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    liveProfilesOnSite(onProvidedSite)
   ])
   // A website research found is explored once research has read it.
   const verifiedSite = research.verified.websiteUrl
@@ -491,7 +569,7 @@ export async function analyzeIdentitySetup(
     styles: result.styles,
     channelNotes: result.channelNotes,
     profileLinks: Object.fromEntries(
-      Object.entries({ ...research.profiles, ...onProvidedSite }).map(
+      Object.entries({ ...research.profiles, ...liveOnProvidedSite }).map(
         ([platform, link]) => [platform, link.url]
       )
     ),

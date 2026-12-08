@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
+  profileCheckOf,
   researchIdentity,
   type LinkPickInput,
   type LinkPicks,
@@ -207,6 +208,7 @@ describe('researchIdentity: the AI picks, code checks the picks are copied from 
       provided?: { websiteUrl?: string; linkedinUrl?: string }
       inputs?: LinkPickInput[]
       search?: ResearchDeps['search']
+      checkProfileUrl?: ResearchDeps['checkProfileUrl']
     } = {}
   ) =>
     researchIdentity(
@@ -218,7 +220,8 @@ describe('researchIdentity: the AI picks, code checks the picks are copied from 
         pickLinks: async input => {
           options.inputs?.push(input)
           return picks
-        }
+        },
+        checkProfileUrl: options.checkProfileUrl
       }
     )
 
@@ -286,13 +289,97 @@ describe('researchIdentity: the AI picks, code checks the picks are copied from 
     assert.strictEqual(linkedin.verified.linkedinUrl, undefined)
   })
 
-  it('keeps the website when its page cannot be read, without offering it as a source', async () => {
-    // Big sites often turn readers away; it used to be dropped for that.
+  it('drops an inaccessible website instead of returning it, and notes why', async () => {
     const result = await run(picked(), { fetchable: ['www.forbes.com'] })
-    assert.strictEqual(result.verified.websiteUrl?.url, 'https://www.samsung.com')
+    assert.strictEqual(result.verified.websiteUrl, undefined)
+    assert.ok(result.notes.some(n => n.startsWith('Website: no accessible site')))
     assert.deepStrictEqual(
       result.sources.map(s => s.status.url),
       ['https://www.forbes.com/companies/samsung-electronics/']
+    )
+  })
+
+  it('falls back to the most similar accessible website when the primary pick is unavailable', async () => {
+    const result = await run(
+      picked({
+        website: pick('https://www.samsungmobilepress.com/'),
+        websiteAlternatives: [
+          pick('https://www.samsung.com/us/', 'Fallback official site.', 'medium')
+        ]
+      }),
+      { fetchable: ['www.samsung.com', 'www.forbes.com'] }
+    )
+    assert.strictEqual(result.verified.websiteUrl?.url, 'https://www.samsung.com')
+    assert.strictEqual(result.verified.websiteUrl?.confidence, 'medium')
+    assert.ok(result.sources.some(s => s.status.url === 'https://www.samsung.com'))
+  })
+
+  it('falls back to the exact result path when the host root is unavailable', async () => {
+    const hostedResults = [
+      hit('https://sites.google.com/view/samsung-demo', 'Samsung Demo')
+    ]
+    const result = await researchIdentity(
+      { description: SAMSUNG, entity: samsung, provided: {} },
+      {
+        searchConfigured: true,
+        search: async () => hostedResults,
+        fetchPage: async url =>
+          url === 'https://sites.google.com/view/samsung-demo'
+            ? {
+                status: { url, kind: 'web', status: 'fetched', title: 'Samsung Demo' },
+                content: 'Demo site'
+              }
+            : {
+                status: { url, kind: 'web', status: 'unavailable', reason: '404' }
+              },
+        pickLinks: async () =>
+          picked({
+            website: pick('https://sites.google.com/view/samsung-demo'),
+            linkedin: pick(''),
+            background: []
+          })
+      }
+    )
+    assert.strictEqual(
+      result.verified.websiteUrl?.url,
+      'https://sites.google.com/view/samsung-demo'
+    )
+  })
+
+  it('drops an inaccessible LinkedIn page and falls back to the next accessible LinkedIn candidate', async () => {
+    const linkedinHits = [
+      hit('https://in.linkedin.com/company/samsung-old', 'Samsung Old | LinkedIn'),
+      hit('https://in.linkedin.com/company/samsung-electronics?trk=x', 'Samsung Electronics | LinkedIn')
+    ]
+    const result = await run(
+      picked({
+        linkedin: pick('https://in.linkedin.com/company/samsung-old'),
+        linkedinAlternatives: [
+          pick('https://in.linkedin.com/company/samsung-electronics?trk=x', 'Current company page.')
+        ]
+      }),
+      {
+        search: async query =>
+          query.includes('linkedin.com')
+            ? linkedinHits
+            : query.includes('official website')
+              ? results.website
+              : results.background,
+        checkProfileUrl: async url =>
+          url !== 'https://www.linkedin.com/company/samsung-old' ? 'live' : 'gone'
+      }
+    )
+    assert.strictEqual(
+      result.verified.linkedinUrl?.url,
+      'https://www.linkedin.com/company/samsung-electronics'
+    )
+
+    const noneAccessible = await run(picked(), {
+      checkProfileUrl: async () => 'gone'
+    })
+    assert.strictEqual(noneAccessible.verified.linkedinUrl, undefined)
+    assert.ok(
+      noneAccessible.notes.some(n => n.startsWith('LinkedIn: no accessible company page'))
     )
   })
 
@@ -332,7 +419,7 @@ describe('researchIdentity: the AI picks, code checks the picks are copied from 
     assert.ok(result.notes.some(n => n.includes('likeliest of several')))
   })
 
-  it('reads at most two background pages from the results, never their own site', async () => {
+  it('reads at most two accessible background pages from the results, never their own site', async () => {
     const result = await run(
       picked({
         background: [
@@ -346,11 +433,11 @@ describe('researchIdentity: the AI picks, code checks the picks are copied from 
           }
         ]
       }),
-      { fetchable: ['www.wsj.com', 'www.ft.com', 'www.forbes.com'] }
+      { fetchable: ['www.ft.com', 'www.forbes.com'] }
     )
     assert.deepStrictEqual(
       result.sources.map(s => s.status.url),
-      ['https://www.wsj.com/samsung-profile', 'https://www.ft.com/samsung']
+      ['https://www.ft.com/samsung', 'https://www.forbes.com/companies/samsung-electronics/']
     )
   })
 
@@ -468,6 +555,7 @@ describe('researchIdentity: their accounts on the other platforms', () => {
       queries?: string[]
       inputs?: LinkPickInput[]
       siteLinks?: string[]
+      checkProfileUrl?: ResearchDeps['checkProfileUrl']
     } = {}
   ) =>
     researchIdentity(
@@ -500,7 +588,8 @@ describe('researchIdentity: their accounts on the other platforms', () => {
             background: [],
             ...picks
           }
-        }
+        },
+        checkProfileUrl: options.checkProfileUrl
       }
     )
 
@@ -574,6 +663,168 @@ describe('researchIdentity: their accounts on the other platforms', () => {
     const research = await run({}, { queries, findProfiles: [] })
     assert.strictEqual(queries.length, 2)
     assert.deepStrictEqual(research.profiles, {})
+  })
+
+  it('drops inaccessible social profiles and falls back to the next accessible candidate', async () => {
+    const research = await run(
+      {
+        profiles: [
+          { platform: 'instagram', ...pick('https://www.instagram.com/zomato/p/C1x2y3/') },
+          { platform: 'instagram', ...pick('https://www.instagram.com/zomatofans/', 'medium') },
+          { platform: 'x', ...pick('https://twitter.com/zomato/status/123') }
+        ]
+      },
+      {
+        checkProfileUrl: async url =>
+          url === 'https://www.instagram.com/zomatofans/' ? 'live' : 'gone'
+      }
+    )
+    assert.deepStrictEqual(research.profiles, {
+      instagram: {
+        url: 'https://www.instagram.com/zomatofans/',
+        evidence: 'The official account.',
+        confidence: 'medium'
+      }
+    })
+  })
+
+  it('skips inaccessible profile links found on the website instead of overwriting working search picks', async () => {
+    const research = await run(
+      {
+        website: pick('https://www.zomato.com'),
+        profiles: [
+          { platform: 'instagram', ...pick('https://www.instagram.com/zomato/p/C1x2y3/') }
+        ]
+      },
+      {
+        siteLinks: [
+          'https://twitter.com/zomato_dead',
+          'https://www.instagram.com/zomatofans/'
+        ],
+        checkProfileUrl: async url =>
+          url === 'https://www.instagram.com/zomato/' ? 'live' : 'gone'
+      }
+    )
+    assert.deepStrictEqual(research.profiles, {
+      instagram: {
+        url: 'https://www.instagram.com/zomato/',
+        evidence: 'The official account.',
+        confidence: 'high'
+      }
+    })
+  })
+})
+
+describe('researchIdentity: an account the platform will not confirm', () => {
+  const zomato: Entity = { name: 'Zomato', kind: 'company', location: 'India' }
+  const DESCRIPTION_Z = 'Zomato is a food delivery company in India.'
+  const zomatoHits = [
+    hit('https://www.zomato.com/', 'Zomato: food delivery'),
+    hit('https://www.instagram.com/zomato/', 'Zomato (@zomato) • Instagram photos and videos')
+  ]
+  const research = (siteLinks: string[]) =>
+    researchIdentity(
+      {
+        description: DESCRIPTION_Z,
+        entity: zomato,
+        provided: { linkedinUrl: 'https://www.linkedin.com/company/zomato' },
+        findProfiles: ['instagram']
+      },
+      {
+        searchConfigured: true,
+        search: async () => zomatoHits,
+        fetchPage: async (url, opts) => ({
+          status: { url, kind: 'web', status: 'fetched', title: 'Zomato' },
+          content: 'Zomato home',
+          ...(opts?.links ? { links: [], platformLinks: siteLinks } : {})
+        }),
+        pickLinks: async () => ({
+          website: { url: 'https://www.zomato.com/', reason: 'Their site.', confidence: 'high' },
+          linkedin: { url: '', reason: '', confidence: 'high' },
+          profiles: [
+            {
+              platform: 'instagram',
+              url: 'https://www.instagram.com/zomato/',
+              reason: 'The official account.',
+              confidence: 'high'
+            }
+          ],
+          background: []
+        }),
+        // Logged out, Instagram serves the same page for every handle.
+        checkProfileUrl: async url =>
+          /instagram\.com/.test(url) ? 'unconfirmed' : 'live'
+      }
+    )
+
+  it('does not fill in an account only search found, and says why', async () => {
+    const result = await research([])
+    assert.deepStrictEqual(result.profiles, {})
+    assert.ok(
+      result.notes.some(
+        n =>
+          n.startsWith('Instagram: https://www.instagram.com/zomato/ came up in search') &&
+          n.includes('not filled in')
+      ),
+      result.notes.join('\n')
+    )
+  })
+
+  it('fills it in when their own website links to it', async () => {
+    const result = await research(['https://www.instagram.com/zomato/'])
+    assert.deepStrictEqual(result.profiles.instagram, {
+      url: 'https://www.instagram.com/zomato/',
+      evidence: 'Linked from https://www.zomato.com.',
+      confidence: 'high'
+    })
+    assert.ok(!result.notes.some(n => n.startsWith('Instagram:')))
+  })
+})
+
+describe('profileCheckOf: is the account there', () => {
+  const check = (
+    status: number,
+    title?: string,
+    extra: { finalUrl?: string; missing?: boolean } = {}
+  ) =>
+    profileCheckOf({
+      requestedUrl: 'https://x.com/zomato',
+      finalUrl: extra.finalUrl ?? 'https://x.com/zomato',
+      status,
+      title,
+      missing: extra.missing
+    })
+
+  it("is live when the page names the account", () => {
+    assert.strictEqual(check(200, 'zomato (@zomato) / X'), 'live')
+    assert.strictEqual(check(200, 'Zomato | LinkedIn'), 'live')
+    assert.strictEqual(check(200, 'Zomato - YouTube'), 'live')
+  })
+
+  it('is gone on a 404, a missing-account page, or a redirect to the front page', () => {
+    assert.strictEqual(check(404, 'User Profile Not Found - X | 404 Error'), 'gone')
+    assert.strictEqual(check(410), 'gone')
+    assert.strictEqual(check(200, 'Zomato', { missing: true }), 'gone')
+    assert.strictEqual(check(200, 'X', { finalUrl: 'https://x.com/' }), 'gone')
+  })
+
+  it("is unconfirmed when the platform will not say", () => {
+    // Instagram and Threads serve this for every handle, real or not.
+    assert.strictEqual(check(200, 'Instagram'), 'unconfirmed')
+    assert.strictEqual(check(200, 'Threads'), 'unconfirmed')
+    // Facebook answers logged-out visitors with an error page.
+    assert.strictEqual(check(400, 'Error'), 'unconfirmed')
+    assert.strictEqual(check(429), 'unconfirmed')
+    assert.strictEqual(check(999), 'unconfirmed')
+    assert.strictEqual(check(503), 'unconfirmed')
+    assert.strictEqual(check(200, 'Sign Up | LinkedIn'), 'unconfirmed')
+    assert.strictEqual(check(200, ''), 'unconfirmed')
+    assert.strictEqual(
+      check(200, 'Instagram', {
+        finalUrl: 'https://www.instagram.com/accounts/login/?next=/zomato/'
+      }),
+      'unconfirmed'
+    )
   })
 })
 
