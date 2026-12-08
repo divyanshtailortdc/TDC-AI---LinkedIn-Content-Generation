@@ -2,9 +2,11 @@ import 'server-only'
 
 import { db } from '@/db'
 import { platformConnectionsTable, type PlatformConnection } from '@/db/schema'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { cache } from 'react'
 import { toConnectionSummary, type ConnectionSummary } from './connection'
+import { activeProviderSql } from './provider-settings'
+import type { PublishingProviderId } from './status'
 
 /** The columns toConnectionSummary reads; a token only to say whether there is one. */
 const SUMMARY_COLUMNS = {
@@ -12,6 +14,8 @@ const SUMMARY_COLUMNS = {
   status: platformConnectionsTable.status,
   memberId: platformConnectionsTable.memberId,
   bufferConnectionId: platformConnectionsTable.bufferConnectionId,
+  postizConnectionId: platformConnectionsTable.postizConnectionId,
+  publishingProvider: platformConnectionsTable.publishingProvider,
   name: platformConnectionsTable.name,
   pictureUrl: platformConnectionsTable.pictureUrl,
   connectedAt: platformConnectionsTable.connectedAt,
@@ -27,17 +31,42 @@ const SUMMARY_COLUMNS = {
 
 /**
  * The identity's publishing connections as the browser may see them, one per
- * platform it ever connected. Read once per request: the app layout (for a
- * post's Publish controls) and Settings → Integrations both ask while
- * rendering the same page.
+ * platform it ever connected, through its owner's active provider (Buffer's
+ * when they never chose; the other provider's stay saved, unseen here). Read
+ * once per request: the app layout (for a post's Publish controls) and
+ * Settings → Integrations both ask while rendering the same page.
  */
 export const getCurrentConnections = cache(
   async (accountId: string): Promise<ConnectionSummary[]> => {
     const rows = await db
       .select(SUMMARY_COLUMNS)
       .from(platformConnectionsTable)
-      .where(eq(platformConnectionsTable.accountId, accountId))
+      .where(
+        and(
+          eq(platformConnectionsTable.accountId, accountId),
+          eq(
+            platformConnectionsTable.publishingProvider,
+            activeProviderSql(platformConnectionsTable.userId)
+          )
+        )
+      )
     // Only the selected columns are read from them.
+    return rows.map(row => toConnectionSummary(row as PlatformConnection))
+  }
+)
+
+/** The identity's connections through one provider, active or not (Settings shows both). */
+export const getProviderConnections = cache(
+  async (accountId: string, provider: PublishingProviderId): Promise<ConnectionSummary[]> => {
+    const rows = await db
+      .select(SUMMARY_COLUMNS)
+      .from(platformConnectionsTable)
+      .where(
+        and(
+          eq(platformConnectionsTable.accountId, accountId),
+          eq(platformConnectionsTable.publishingProvider, provider)
+        )
+      )
     return rows.map(row => toConnectionSummary(row as PlatformConnection))
   }
 )

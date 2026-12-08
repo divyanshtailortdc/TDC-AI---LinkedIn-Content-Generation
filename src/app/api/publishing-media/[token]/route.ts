@@ -1,6 +1,6 @@
 import { db } from '@/db'
 import { imageForVariant } from '@/lib/publishing/buffer/image-variant'
-import { anyBufferConfig } from '@/lib/publishing/config'
+import { mediaSigningKey } from '@/lib/publishing/config'
 import { loadPostImage, loadPostSlideImage } from '@/lib/publishing/engine'
 import { PostImageError } from '@/lib/publishing/errors'
 import {
@@ -30,9 +30,9 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ token: string }> }
 ) {
-  const config = anyBufferConfig()
-  const subject = config
-    ? verifyMediaToken(config.encryptionKey, (await params).token)
+  const signingKey = mediaSigningKey()
+  const subject = signingKey
+    ? verifyMediaToken(signingKey, (await params).token)
     : null
   if (!subject) return notFound()
   // A post's image, or one slide of its carousel (a token signed for that slide).

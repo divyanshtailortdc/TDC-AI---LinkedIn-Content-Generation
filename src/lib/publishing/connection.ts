@@ -14,6 +14,11 @@ import {
 } from './provider'
 import { markBufferExpired, usableBufferToken } from './buffer/token'
 import { ConnectionError } from './errors'
+import { markPostizExpired, usablePostizKey } from './postiz/token'
+import {
+  DEFAULT_PUBLISHING_PROVIDER,
+  type PublishingProviderId
+} from './status'
 import { cancelPendingPublications } from './publication-queries'
 import {
   decryptToken,
@@ -54,9 +59,13 @@ function messagesFor(platform: string) {
 
 /** Whether the connection's grant includes posting (a key always does). */
 export const canPublish = (
-  connection: Pick<PlatformConnection, 'scopes' | 'platform'>
+  connection: Pick<PlatformConnection, 'scopes' | 'platform'> &
+    Partial<Pick<PlatformConnection, 'publishingProvider'>>
 ) => {
-  const scope = providerFor(connection.platform).publishScope
+  const scope = providerFor(
+    connection.platform,
+    connection.publishingProvider
+  ).publishScope
   return scope === null || connection.scopes.includes(scope)
 }
 
@@ -74,13 +83,19 @@ export function assertCanPublish(
   if (
     !connection ||
     connection.status === 'disconnected' ||
-    (!connection.accessToken && !connection.bufferConnectionId)
+    (!connection.accessToken &&
+      !connection.bufferConnectionId &&
+      !connection.postizConnectionId)
   ) {
     throw new ConnectionError(say.notConnected, 'not_connected')
   }
   // A direct LinkedIn connection (before LinkedIn went through Buffer, which
   // migration 0050 disconnects) holds a LinkedIn token Buffer would refuse.
-  if (connection.platform === 'linkedin' && !connection.bufferConnectionId) {
+  if (
+    connection.publishingProvider !== 'postiz' &&
+    connection.platform === 'linkedin' &&
+    !connection.bufferConnectionId
+  ) {
     throw new ConnectionError(
       'LinkedIn now publishes through Buffer. Choose your LinkedIn account on the Buffer card in Settings.',
       'not_connected'
@@ -94,11 +109,15 @@ export function assertCanPublish(
   }
 }
 
-/** The identity's connection to `platform`: each identity has its own. */
+/**
+ * The identity's connection to `platform` through `provider` (Buffer unless
+ * told otherwise): each identity has its own, one per provider.
+ */
 export async function getConnection(
   database: PublishingDb,
   accountId: string,
-  platform: PlatformId = DEFAULT_PLATFORM_ID
+  platform: PlatformId = DEFAULT_PLATFORM_ID,
+  provider: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
 ): Promise<PlatformConnection | null> {
   const [row] = await database
     .select()
@@ -106,7 +125,8 @@ export async function getConnection(
     .where(
       and(
         eq(platformConnectionsTable.accountId, accountId),
-        eq(platformConnectionsTable.platform, platform)
+        eq(platformConnectionsTable.platform, platform),
+        eq(platformConnectionsTable.publishingProvider, provider)
       )
     )
     .limit(1)
@@ -125,7 +145,8 @@ export async function disconnect(
   database: PublishingDb,
   accountId: string,
   platform: PlatformId = DEFAULT_PLATFORM_ID,
-  now = new Date()
+  now = new Date(),
+  provider: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
 ): Promise<{ cancelled: number } | null> {
   return database.transaction(async tx => {
     const [row] = await tx
@@ -144,14 +165,15 @@ export async function disconnect(
       .where(
         and(
           eq(platformConnectionsTable.accountId, accountId),
-          eq(platformConnectionsTable.platform, platform)
+          eq(platformConnectionsTable.platform, platform),
+          eq(platformConnectionsTable.publishingProvider, provider)
         )
       )
       .returning({ id: platformConnectionsTable.id })
     if (!row) return null
     const cancelled = await cancelPendingPublications(
       tx,
-      { accountId, platform },
+      { accountId, platform, publishingProvider: provider },
       {
         message: `Cancelled because ${messagesFor(platform).name} was disconnected.`,
         code: 'not_connected'
@@ -170,6 +192,9 @@ export async function disconnect(
  */
 const bufferTokensInUse = new WeakMap<object, string>()
 
+/** Likewise for the Postiz key a connection through Postiz last used. */
+const postizKeysInUse = new WeakMap<object, string>()
+
 /**
  * Marks the connection expired, only while it still holds the credential that
  * failed (`accessToken` as stored, encrypted): a reconnect or refresh in the
@@ -182,10 +207,23 @@ export async function markExpired(
     id: string
     accessToken: string | null
     bufferConnectionId?: string | null
+    postizConnectionId?: string | null
   },
   message: string,
   now = new Date()
 ) {
+  // Postiz refused the organization's key: that Postiz connection, and every
+  // network through it, needs reconnecting.
+  if (connection.postizConnectionId) {
+    await markPostizExpired(
+      database,
+      connection.postizConnectionId,
+      postizKeysInUse.get(connection) ?? null,
+      message,
+      now
+    )
+    return
+  }
   if (connection.bufferConnectionId) {
     await markBufferExpired(
       database,
@@ -233,6 +271,20 @@ export async function usableAccessToken(
   now = new Date()
 ): Promise<string> {
   assertCanPublish(connection)
+  // Through the owner's Postiz organization: its key, decrypted.
+  if (connection.publishingProvider === 'postiz') {
+    if (!connection.postizConnectionId) {
+      throw new ConnectionError(messagesFor(connection.platform).notConnected, 'not_connected')
+    }
+    const { apiKey, stored } = await usablePostizKey(
+      database,
+      config.encryptionKey,
+      { connectionId: connection.postizConnectionId, userId: connection.userId },
+      now
+    )
+    postizKeysInUse.set(connection, stored)
+    return apiKey
+  }
   if (connection.bufferConnectionId) {
     const { accessToken, stored } = await usableBufferToken(
       database,
@@ -350,7 +402,8 @@ export async function changeAccount(
   accountId: string,
   platform: PlatformId,
   member: AccountInfo,
-  now = new Date()
+  now = new Date(),
+  provider: PublishingProviderId = DEFAULT_PUBLISHING_PROVIDER
 ): Promise<PlatformConnection | null> {
   return database.transaction(async tx => {
     const [previous] = await tx
@@ -360,6 +413,7 @@ export async function changeAccount(
         and(
           eq(platformConnectionsTable.accountId, accountId),
           eq(platformConnectionsTable.platform, platform),
+          eq(platformConnectionsTable.publishingProvider, provider),
           eq(platformConnectionsTable.status, 'connected')
         )
       )
@@ -378,14 +432,15 @@ export async function changeAccount(
       .where(
         and(
           eq(platformConnectionsTable.accountId, accountId),
-          eq(platformConnectionsTable.platform, platform)
+          eq(platformConnectionsTable.platform, platform),
+          eq(platformConnectionsTable.publishingProvider, provider)
         )
       )
       .returning()
     if (switched) {
       await cancelPendingPublications(
         tx,
-        { accountId, platform },
+        { accountId, platform, publishingProvider: provider },
         {
           message: `Cancelled because a different ${messagesFor(platform).name} account was chosen.`,
           code: 'not_connected'
@@ -412,6 +467,8 @@ export type ConnectionSummary = {
    * false for LinkedIn and for older Buffer connections with their own token.
    */
   viaBufferConnection: boolean
+  /** The provider it publishes through. */
+  provider: PublishingProviderId
   /** The account's id on the platform: for Buffer, the channel's. */
   memberId: string
   canPublish: boolean
@@ -433,6 +490,7 @@ export function toConnectionSummary(
     expiresAt: connection.accessTokenExpiresAt?.toISOString() ?? null,
     renews: Boolean(connection.refreshToken),
     viaBufferConnection: Boolean(connection.bufferConnectionId),
+    provider: connection.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER,
     memberId: connection.memberId,
     canPublish: canPublish(connection),
     lastError: connection.lastError,

@@ -6,17 +6,25 @@ import type { PublishDeps } from './engine'
 import {
   BUFFER_PLATFORM_IDS,
   type BufferPlatformId,
+  PUBLISHING_PLATFORM_IDS,
   type PublishingPlatformId
 } from './platform'
 import {
   type BufferConfig,
   parseScopes,
+  type PostizConfig,
   type PublishConfigs
 } from './provider'
+import { getActiveProvider } from './provider-settings'
+import {
+  DEFAULT_PUBLISHING_PROVIDER,
+  type PublishingProviderId
+} from './status'
 import { callbackPath } from './routes'
 import { parseEncryptionKey } from './token-crypto'
 
-const appUrl = () => env.BETTER_AUTH_URL ?? env.NEXT_PUBLIC_APP_URL
+/** Where the user's browser reaches the app: OAuth and connect pages return here. */
+export const appUrl = () => env.BETTER_AUTH_URL ?? env.NEXT_PUBLIC_APP_URL
 
 /** LINKEDIN_PUBLISHING, X_PUBLISHING, THREADS_PUBLISHING, FACEBOOK_PUBLISHING or INSTAGRAM_PUBLISHING. */
 const bufferSwitch = (platform: BufferPlatformId) =>
@@ -108,16 +116,64 @@ export function publishConfigs(): PublishConfigs {
 }
 
 /**
+ * Publishing through self-hosted Postiz (docs/POSTIZ.md), or null when it is
+ * not set up: POSTIZ_BASE_URL, POSTIZ_JWT_SECRET and TOKEN_ENCRYPTION_KEY
+ * (which encrypts each user's Postiz key) are all needed. In production the
+ * base must be HTTPS: the organization keys travel in its requests.
+ */
+export function postizConfig(): PostizConfig | null {
+  const baseUrl = env.POSTIZ_BASE_URL
+  if (!baseUrl || !env.POSTIZ_JWT_SECRET || !env.TOKEN_ENCRYPTION_KEY) return null
+  if (process.env.NODE_ENV === 'production' && !baseUrl.startsWith('https://')) {
+    console.error('POSTIZ_BASE_URL must be HTTPS in production; Postiz is off.')
+    return null
+  }
+  return {
+    baseUrl,
+    jwtSecret: env.POSTIZ_JWT_SECRET,
+    appUrl: env.PUBLISHING_MEDIA_URL ?? appUrl(),
+    encryptionKey: parseEncryptionKey(env.TOKEN_ENCRYPTION_KEY)
+  }
+}
+
+/**
+ * The key the signed media links (/api/publishing-media) are signed and
+ * checked with: TOKEN_ENCRYPTION_KEY, whichever provider is set up. Null
+ * when neither is (the links then answer 404, as before Postiz).
+ */
+export function mediaSigningKey(): Buffer | null {
+  return (anyBufferConfig() ?? postizConfig())?.encryptionKey ?? null
+}
+
+/**
+ * The provider the user's posts go out through. Without Postiz on this
+ * server it is always Buffer, and the database is not asked.
+ */
+export async function activeProviderOf(userId: string): Promise<PublishingProviderId> {
+  if (!postizConfig()) return DEFAULT_PUBLISHING_PROVIDER
+  return getActiveProvider(db, userId)
+}
+
+/** The platforms that can be published to through `provider` on this server. */
+export function configuredPlatformsFor(provider: PublishingProviderId): PublishingPlatformId[] {
+  if (provider === 'postiz') return postizConfig() ? [...PUBLISHING_PLATFORM_IDS] : []
+  return Object.keys(publishConfigs()) as PublishingPlatformId[]
+}
+
+/**
  * Whether publishing to `platform` is set up on this server; without one,
  * whether any platform is (then the app reads its publishing tables).
  */
 export function isPublishingConfigured(platform?: PublishingPlatformId): boolean {
   const configs = publishConfigs()
+  if (postizConfig()) return true
   return platform ? Boolean(configs[platform]) : Object.keys(configs).length > 0
 }
 
 /** Everything publishing needs, against the app's database; null when nothing is set up. */
 export function publishDeps(): PublishDeps | null {
   const configs = publishConfigs()
-  return Object.keys(configs).length > 0 ? { database: db, configs } : null
+  const postiz = postizConfig()
+  if (Object.keys(configs).length === 0 && !postiz) return null
+  return { database: db, configs, ...(postiz && { postiz }) }
 }

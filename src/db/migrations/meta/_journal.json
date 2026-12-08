@@ -505,6 +505,13 @@
       "when": 1796442410623,
       "tag": "0071_knowledge_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796706387002,
+      "tag": "0072_postiz_provider",
+      "breakpoints": true
     }
   ]
 }

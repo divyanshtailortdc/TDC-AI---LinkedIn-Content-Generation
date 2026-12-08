@@ -41,6 +41,7 @@ import {
 } from '@/lib/profile-links'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
+import { activeProviderSql } from '@/lib/publishing/provider-settings'
 
 /**
  * Switching an identity to another company: Zomato rewritten as TDCCommerce.
@@ -322,7 +323,16 @@ export async function switchPreview(
         autoPublish: platformConnectionsTable.autoPublish
       })
       .from(platformConnectionsTable)
-      .where(eq(platformConnectionsTable.accountId, accountId)),
+      .where(
+        and(
+          eq(platformConnectionsTable.accountId, accountId),
+          // Only the owner's active provider's (Buffer's unless they chose Postiz).
+          eq(
+            platformConnectionsTable.publishingProvider,
+            activeProviderSql(platformConnectionsTable.userId)
+          )
+        )
+      ),
     database
       .select({ n: count() })
       .from(offeringsTable)

@@ -1,5 +1,5 @@
 import { isUuid } from '@/lib/ids'
-import { anyBufferConfig } from '@/lib/publishing/config'
+import { mediaSigningKey } from '@/lib/publishing/config'
 import {
   parseVideoSubject,
   verifyMediaToken
@@ -51,9 +51,9 @@ export async function HEAD(
   request: Request,
   { params }: { params: Promise<{ file: string }> }
 ) {
-  const config = anyBufferConfig()
-  const subject = config
-    ? verifyMediaToken(config.encryptionKey, await tokenOf(params))
+  const signingKey = mediaSigningKey()
+  const subject = signingKey
+    ? verifyMediaToken(signingKey, await tokenOf(params))
     : null
   const videoId = videoIdOf(subject)
   if (!videoId) return notFound()
@@ -82,9 +82,9 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ file: string }> }
 ) {
-  const config = anyBufferConfig()
-  const subject = config
-    ? verifyMediaToken(config.encryptionKey, await tokenOf(params))
+  const signingKey = mediaSigningKey()
+  const subject = signingKey
+    ? verifyMediaToken(signingKey, await tokenOf(params))
     : null
   const videoId = videoIdOf(subject)
   if (!videoId) return notFound()

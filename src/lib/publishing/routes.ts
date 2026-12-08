@@ -25,6 +25,15 @@ export const callbackPath = (platform: string) =>
  */
 export const BUFFER_FLOW = 'buffer'
 
+/**
+ * The Postiz connect flow: /api/integrations/postiz/{connect,callback}. Its
+ * state is signed for one network (`postiz-<identifier>`) and kept in its own
+ * cookie, so it never clobbers a Buffer connect in another tab.
+ */
+export const POSTIZ_FLOW = 'postiz'
+export const POSTIZ_STATE_COOKIE = 'tdc_postiz_state'
+export const postizFlowFor = (identifier: string) => `${POSTIZ_FLOW}-${identifier}`
+
 /** The query parameters Settings → Integrations reads the outcome from. */
 export { PLATFORM_PARAM, RESULT_PARAM } from './return-path'
 
@@ -47,7 +56,10 @@ export function settingsRedirect(
   )
   const response = NextResponse.redirect(url, 303)
   // Whatever happened, the state and the way back are single-use.
-  response.cookies.delete({ name: STATE_COOKIE, path: STATE_COOKIE_PATH })
+  response.cookies.delete({
+    name: platform === POSTIZ_FLOW ? POSTIZ_STATE_COOKIE : STATE_COOKIE,
+    path: STATE_COOKIE_PATH
+  })
   response.cookies.delete({ name: RETURN_COOKIE, path: STATE_COOKIE_PATH })
   return response
 }

@@ -16,6 +16,20 @@ export const CONNECTION_STATUSES = [
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number]
 
 /**
+ * The services posts can go out through. Each user has one active at a time
+ * (publishing_settings; none saved means Buffer, as before Postiz existed).
+ * Connections and publications record theirs, so a row is only ever handled
+ * by the provider it was made with.
+ */
+export const PUBLISHING_PROVIDERS = ['buffer', 'postiz'] as const
+export type PublishingProviderId = (typeof PUBLISHING_PROVIDERS)[number]
+export const DEFAULT_PUBLISHING_PROVIDER: PublishingProviderId = 'buffer'
+
+export function isPublishingProvider(value: unknown): value is PublishingProviderId {
+  return (PUBLISHING_PROVIDERS as readonly unknown[]).includes(value)
+}
+
+/**
  * scheduled: waiting for its time (or its next retry). publishing: a worker
  * has claimed it and may be talking to the platform. published: the platform returned
  * the post id. failed: will not be tried again by itself. cancelled: the user

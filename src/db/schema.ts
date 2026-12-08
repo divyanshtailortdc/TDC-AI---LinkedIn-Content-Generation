@@ -10,6 +10,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   smallint,
   text,
   type AnyPgColumn,
@@ -40,13 +41,16 @@ import {
 } from '../lib/intel/status'
 import {
   CONNECTION_STATUSES,
+  DEFAULT_PUBLISHING_PROVIDER,
   LIVE_PUBLICATION_STATUSES,
+  PUBLISHING_PROVIDERS,
   PUBLICATION_STATUSES,
   PUBLICATION_TRIGGERS,
   type ConnectionStatus,
   type PublicationErrorCode,
   type PublicationStatus,
-  type PublicationTrigger
+  type PublicationTrigger,
+  type PublishingProviderId
 } from '../lib/publishing/status'
 import { DEFAULT_PLATFORM_ID, type PlatformId } from '../lib/platforms'
 import {
@@ -1819,6 +1823,138 @@ export const bufferChannelsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// 23c. Publishing settings (1 per user) — which provider publishes
+// ---------------------------------------------------------------------------
+
+// The publishing provider a user's posts go out through: Buffer or Postiz,
+// never both. No row means Buffer, so users from before Postiz change nothing.
+// Switched only by switchPublishingProvider, under a row lock with the
+// expected current provider, so two requests cannot both win.
+export const publishingSettingsTable = pgTable(
+  'publishing_settings',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    activeProvider: varchar('active_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .default(DEFAULT_PUBLISHING_PROVIDER)
+      .notNull(),
+    // Bumped on every switch.
+    version: integer('version').default(0).notNull(),
+    switchedAt: commonFieldDefs.date('switched_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    check(
+      'publishing_settings_active_provider_check',
+      sql`${table.activeProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 23d. Postiz Connections (1 per user) — the user's own Postiz organization
+// ---------------------------------------------------------------------------
+
+// Each user gets their own organization on the self-hosted Postiz
+// (docs/POSTIZ.md): Postiz API keys see a whole organization, so one per user
+// is what keeps one user's channels away from another's. The key is
+// encrypted (TOKEN_ENCRYPTION_KEY, bound to user_id) and never leaves the
+// server. Disconnecting keeps the row and the key ('disconnected'), so
+// connecting again finds the same organization and its channels.
+export const postizConnectionsTable = pgTable(
+  'postiz_connections',
+  {
+    id: commonFieldDefs.id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    // Postiz's Organization.id, as provisioning returned it.
+    postizOrgId: text('postiz_org_id'),
+    // Encrypted; null until provisioned.
+    apiKey: text('api_key'),
+    status: varchar('status', { length: 20 })
+      .$type<ConnectionStatus>()
+      .default('connected')
+      .notNull(),
+    lastError: text('last_error'),
+    connectedAt: commonFieldDefs.date('connected_at').notNull().defaultNow(),
+    // The last time its channels were read from Postiz without an error.
+    lastSyncedAt: commonFieldDefs.date('last_synced_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('postiz_connections_user_unique').on(table.userId),
+    check(
+      'postiz_connections_status_check',
+      sql`${table.status} in (${sqlList(CONNECTION_STATUSES)})`
+    )
+  ]
+)
+
+// The channels (Postiz "integrations") in a user's Postiz organization, as
+// last listed. A channel Postiz stops listing stays, with removed_at set, so
+// its identity mappings and exclusions come back when it is reconnected
+// (Postiz revives the same id).
+export const postizChannelsTable = pgTable(
+  'postiz_channels',
+  {
+    id: commonFieldDefs.id(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => postizConnectionsTable.id, { onDelete: 'cascade' }),
+    // Copied from the connection, so every query can filter on the owner.
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    integrationId: text('integration_id').notNull(),
+    // Postiz's provider identifier: linkedin, linkedin-page, x, instagram, …
+    identifier: varchar('identifier', { length: 40 }).notNull(),
+    name: text('name').notNull(),
+    avatarUrl: text('avatar_url'),
+    // The account's handle on the network, when Postiz has one.
+    profile: text('profile'),
+    // Disabled in Postiz: cannot post.
+    disabled: boolean('disabled').default(false).notNull(),
+    removedAt: commonFieldDefs.date('removed_at'),
+    lastSyncedAt: commonFieldDefs.date('last_synced_at').notNull().defaultNow(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('postiz_channels_connection_integration_unique').on(
+      table.connectionId,
+      table.integrationId
+    ),
+    index('postiz_channels_user_idx').on(table.userId)
+  ]
+)
+
+// Channels an identity must never be matched to automatically (the user
+// marked them "not this identity's"). Keyed by Postiz's channel id, which
+// survives a reconnect, so the choice is remembered.
+export const postizChannelExclusionsTable = pgTable(
+  'postiz_channel_exclusions',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    integrationId: text('integration_id').notNull(),
+    createdAt: commonFieldDefs.date('created_at').notNull().defaultNow()
+  },
+  table => [
+    primaryKey({
+      name: 'postiz_channel_exclusions_pk',
+      columns: [table.accountId, table.integrationId]
+    }),
+    index('postiz_channel_exclusions_user_idx').on(table.userId)
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // 24. Platform Connections (1 per user and platform) — authorization to publish
 // ---------------------------------------------------------------------------
 
@@ -1862,6 +1998,16 @@ export const platformConnectionsTable = pgTable(
     // one connection per user (each with its own token or pasted API key).
     // (Its foreign key is below, named to fit Postgres' 63 characters.)
     bufferConnectionId: uuid('buffer_connection_id'),
+    // The provider it publishes through. A Buffer row and a Postiz row for the
+    // same identity and network live side by side; only the user's active
+    // provider's is used. Rows from before Postiz are Buffer's.
+    publishingProvider: varchar('publishing_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .default(DEFAULT_PUBLISHING_PROVIDER)
+      .notNull(),
+    // Through Postiz: the owner's Postiz connection, whose key it publishes
+    // with; member_id is the Postiz channel (integration) id.
+    postizConnectionId: uuid('postiz_connection_id'),
     // Encrypted (an OAuth access token, or a Buffer API key); null once
     // disconnected, and for a connection through bufferConnectionId.
     accessToken: text('access_token'),
@@ -1888,11 +2034,24 @@ export const platformConnectionsTable = pgTable(
     ...commonFieldDefs.dates
   },
   table => [
-    unique('linkedin_connections_account_platform_unique').on(
+    unique('linkedin_connections_account_platform_provider_unique').on(
       table.accountId,
-      table.platform
+      table.platform,
+      table.publishingProvider
     ),
     index('linkedin_connections_user_idx').on(table.userId),
+    check(
+      'linkedin_connections_publishing_provider_check',
+      sql`${table.publishingProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
+    ),
+    foreignKey({
+      name: 'linkedin_connections_postiz_connection_fk',
+      columns: [table.postizConnectionId],
+      foreignColumns: [postizConnectionsTable.id]
+    }).onDelete('set null'),
+    index('linkedin_connections_postiz_connection_idx')
+      .on(table.postizConnectionId)
+      .where(sql`${table.postizConnectionId} is not null`),
     foreignKey({
       name: 'linkedin_connections_buffer_connection_fk',
       columns: [table.bufferConnectionId],
@@ -1940,6 +2099,12 @@ export const publicationsTable = pgTable(
     platform: varchar('platform', { length: 30 })
       .$type<PlatformId>()
       .default(DEFAULT_PLATFORM_ID)
+      .notNull(),
+    // The provider it was queued for: only that provider sends or confirms
+    // it. A switch of provider cancels what has not been sent yet.
+    publishingProvider: varchar('publishing_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .default(DEFAULT_PUBLISHING_PROVIDER)
       .notNull(),
     // The connection used, set when it is published; kept for history.
     connectionId: uuid('connection_id').references(
@@ -2002,6 +2167,10 @@ export const publicationsTable = pgTable(
     check(
       'linkedin_publications_trigger_check',
       sql`${table.trigger} in (${sqlList(PUBLICATION_TRIGGERS)})`
+    ),
+    check(
+      'linkedin_publications_publishing_provider_check',
+      sql`${table.publishingProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
     ),
     // A post can be waiting, in flight or published once: what stops a
     // second click, tab or worker from publishing it twice. One deleted from
@@ -2610,6 +2779,9 @@ export type IntelMention = typeof intelMentionsTable.$inferSelect
 export type PlatformConnection = typeof platformConnectionsTable.$inferSelect
 export type BufferConnection = typeof bufferConnectionsTable.$inferSelect
 export type BufferChannelRow = typeof bufferChannelsTable.$inferSelect
+export type PublishingSettings = typeof publishingSettingsTable.$inferSelect
+export type PostizConnection = typeof postizConnectionsTable.$inferSelect
+export type PostizChannelRow = typeof postizChannelsTable.$inferSelect
 export type Publication = typeof publicationsTable.$inferSelect
 export type PlatformInsightRow = typeof platformInsightsTable.$inferSelect
 export type AiUsageRow = typeof aiUsageTable.$inferSelect

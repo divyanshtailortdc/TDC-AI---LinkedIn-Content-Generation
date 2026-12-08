@@ -12,7 +12,7 @@ import { isUuid } from '@/lib/ids'
 import { findOwnedAccount } from '@/lib/ownership'
 import { getPlatform } from '@/lib/platforms'
 import { postFullText } from '@/lib/post-text'
-import { publishConfigs } from '@/lib/publishing/config'
+import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
 import {
   assertCanPublish,
   ConnectionError,
@@ -231,16 +231,16 @@ export async function assistantPostPreview(
   const zone = isValidTimeZone(publish.timezone) ? publish.timezone : 'UTC'
   const at = now ? null : localDateTime(publish.when, zone)
   let account: { ready: boolean; name: string | null; problem: string | null }
-  if (
-    !publishConfigs()[post.platform as keyof ReturnType<typeof publishConfigs>]
-  ) {
+  // Through the user's active provider (Buffer unless they chose Postiz).
+  const via = await activeProviderOf(user.id)
+  if (!configuredPlatformsFor(via).some(p => p === post.platform)) {
     account = {
       ready: false,
       name: null,
       problem: `Publishing to ${preview.platform} is not set up on this server.`
     }
   } else {
-    const connection = await getConnection(db, identity.id, post.platform)
+    const connection = await getConnection(db, identity.id, post.platform, via)
     try {
       assertCanPublish(connection, post.platform)
       account = { ready: true, name: connection.name, problem: null }

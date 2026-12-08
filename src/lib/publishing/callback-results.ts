@@ -14,7 +14,10 @@ const MESSAGES = {
     `${name} was not connected: permission to publish posts was not granted. Connect again and allow it.`,
   failed: (name: string) => `${name} could not be connected. Please try again.`,
   not_configured: (name: string) =>
-    `Publishing to ${name} is not set up on this server.`
+    `Publishing to ${name} is not set up on this server.`,
+  // Postiz: the account is connected, but several fit this identity.
+  choose_account: (name: string) =>
+    `${name} is connected. Several accounts fit this identity: choose the one to publish to below.`
 } as const
 
 export type CallbackResult = keyof typeof MESSAGES
@@ -39,3 +42,15 @@ const BUFFER_MESSAGES: Partial<Record<CallbackResult, string>> = {
 /** The message for `result` on the Buffer card. */
 export const bufferCallbackMessage = (result: CallbackResult) =>
   BUFFER_MESSAGES[result] ?? callbackMessage(result, 'Buffer')
+
+/** Where they differ for connecting through Postiz; `name` is the network's. */
+const POSTIZ_MESSAGES: Partial<Record<CallbackResult, (name: string) => string>> = {
+  connected: name =>
+    `${name} is connected through Postiz and set to publish for this identity.`,
+  failed: name =>
+    `${name} could not be connected through Postiz. If Postiz showed an error, fix it there and try again.`
+}
+
+/** The message for `result` on the Postiz card. */
+export const postizCallbackMessage = (result: CallbackResult, networkName: string) =>
+  (POSTIZ_MESSAGES[result] ?? MESSAGES[result])(networkName)

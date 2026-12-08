@@ -126,6 +126,18 @@ export const env = createEnv({
     BUFFER_SCOPES: z
       .string()
       .default('account:read posts:read posts:write offline_access'),
+    // Postiz, self-hosted, as a second publishing provider (docs/POSTIZ.md).
+    // Both must be set for it to show; each user then gets their own Postiz
+    // organization, whose API key is stored encrypted. Server-only: never
+    // NEXT_PUBLIC_.
+    /** Postiz's backend, e.g. https://postiz.example.com/api (HTTPS in production). */
+    POSTIZ_BASE_URL: z.url().optional(),
+    /**
+     * Postiz's own JWT_SECRET: signs the request that creates a user's Postiz
+     * organization (POST /enterprise/create-user). Whoever holds it can sign
+     * in to Postiz as anyone, so keep it in server env only.
+     */
+    POSTIZ_JWT_SECRET: z.string().min(16).optional(),
     // Inbox: our own mail server (mailserver/README.md). Every address at
     // INBOUND_EMAIL_DOMAIN (inbox.tdcai.com in production) delivers into one
     // IMAP mailbox the app reads. Unset, the inbox is off. Production refuses
@@ -202,6 +214,8 @@ export const env = createEnv({
     BUFFER_CLIENT_SECRET: process.env.BUFFER_CLIENT_SECRET,
     BUFFER_REDIRECT_URI: process.env.BUFFER_REDIRECT_URI,
     BUFFER_SCOPES: process.env.BUFFER_SCOPES,
+    POSTIZ_BASE_URL: process.env.POSTIZ_BASE_URL || undefined,
+    POSTIZ_JWT_SECRET: process.env.POSTIZ_JWT_SECRET || undefined,
     // Empty counts as unset, so TOKEN_ENCRYPTION_KEY stands in.
     BUFFER_TOKEN_ENCRYPTION_KEY: process.env.BUFFER_TOKEN_ENCRYPTION_KEY || undefined,
     // LINKEDIN_TOKEN_ENCRYPTION_KEY is its old name, still read so existing

@@ -73,7 +73,8 @@ export function AutoPublishSection({
       platform: platform.id,
       enabled,
       time,
-      timezone: zone
+      timezone: zone,
+      provider: connection.provider
     }).catch(
       () => ({
         success: false as const,

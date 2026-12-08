@@ -28,6 +28,7 @@ import {
   isNull,
   min
 } from 'drizzle-orm'
+import { activeProviderSql } from '@/lib/publishing/provider-settings'
 import type { ChannelFact, OnboardingFacts } from './progress'
 
 /**
@@ -142,10 +143,21 @@ export async function loadOnboardingFacts(
         status: platformConnectionsTable.status,
         name: platformConnectionsTable.name,
         scopes: platformConnectionsTable.scopes,
-        bufferConnectionId: platformConnectionsTable.bufferConnectionId
+        bufferConnectionId: platformConnectionsTable.bufferConnectionId,
+        postizConnectionId: platformConnectionsTable.postizConnectionId,
+        publishingProvider: platformConnectionsTable.publishingProvider
       })
       .from(platformConnectionsTable)
-      .where(eq(platformConnectionsTable.accountId, accountId)),
+      .where(
+        and(
+          eq(platformConnectionsTable.accountId, accountId),
+          // Only the owner's active provider's (Buffer's unless they chose Postiz).
+          eq(
+            platformConnectionsTable.publishingProvider,
+            activeProviderSql(platformConnectionsTable.userId)
+          )
+        )
+      ),
     database
       .select({
         id: runsTable.id,
@@ -245,7 +257,7 @@ export async function loadOnboardingFacts(
       canPublish: Boolean(
         connection &&
         connection.status === 'connected' &&
-        connection.bufferConnectionId &&
+        (connection.bufferConnectionId || connection.postizConnectionId) &&
         canPublish(connection)
       )
     }

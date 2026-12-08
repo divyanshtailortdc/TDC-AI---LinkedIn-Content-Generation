@@ -12,9 +12,8 @@ import { HelpButton } from '@/docs/components/help-button'
 import { isAICapable } from '@/lib/ai'
 import { getIdentity, listIdentities } from '@/lib/identity'
 import { loadOnboardingView } from '@/lib/onboarding/view'
-import { publishConfigs } from '@/lib/publishing/config'
+import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
 import { getCurrentConnections } from '@/lib/publishing/current-connection'
-import { PUBLISHING_PLATFORM_IDS } from '@/lib/publishing/platform'
 import { providerFor } from '@/lib/publishing/provider'
 import { requireUser } from '@/lib/session'
 import { SIDEBAR_COLLAPSED_COOKIE } from '@/lib/sidebar-pref'
@@ -38,11 +37,10 @@ export default async function AppLayout({
   // Everything under this layout is signed-in only. The proxy already sent
   // visitors without a session cookie to /login; this is the real check.
   const user = await requireUser()
-  const configs = publishConfigs()
-  const configuredPlatforms = PUBLISHING_PLATFORM_IDS.flatMap(id => {
-    const config = configs[id]
-    return config ? [{ id, config }] : []
-  })
+  // Through the user's active provider: Buffer's networks, unless they
+  // chose Postiz (no database read when Postiz is not set up).
+  const via = await activeProviderOf(user.id)
+  const configuredPlatforms = configuredPlatformsFor(via).map(id => ({ id }))
   // The identity being worked on; the user may own several.
   const [identity, identities] = await Promise.all([
     getIdentity(),
@@ -83,7 +81,7 @@ export default async function AppLayout({
         <PublishingStatusProvider
           value={{
             platforms: configuredPlatforms.map(({ id }) => {
-              const provider = providerFor(id)
+              const provider = providerFor(id, via)
               const connection = connections.find(c => c.platform === id)
               return {
                 platform: provider.platform,
