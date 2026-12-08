@@ -268,7 +268,7 @@ describe('the usage ledger', { skip: !url }, () => {
           stage: 'media',
           status: 'completed',
           costUsd: '0.0600',
-          responseJson: { model: 'bfl/flux-2-pro', usage: usage(0.06) }
+          responseJson: { model: 'google/gemini-nano-banana-2.1', usage: usage(0.06) }
         },
         // Nothing billed: nothing to copy.
         { runId, stage: 'gathering_context', status: 'completed' }
@@ -314,7 +314,7 @@ describe('the usage ledger', { skip: !url }, () => {
           ],
           [
             'media',
-            'bfl/flux-2-pro',
+            'google/gemini-nano-banana-2.1',
             1,
             0,
             0,

@@ -310,17 +310,16 @@ export async function searchStockImage(
  * ratio (1200x627), at ~1.7x that resolution so it stays HD when the platform
  * recompresses it.
  *
- * Both dimensions are multiples of 16, which the flux models require — a
- * request like 2400x1256 is silently rounded to 2400x1248 and loses the ratio.
+ * Both dimensions are multiples of 16, so the size stays a clean target for
+ * the image models to be trimmed to.
  */
 export const FEED_IMAGE = { width: 2048, height: 1072 } as const
 
 /**
  * Concrete pixel sizes per configured aspect ratio.
  *
- * `aspectRatio` is silently ignored by the flux models, so `size` is the only
- * control that works. Every dimension is a multiple of 16 or the model rounds
- * it and loses the ratio.
+ * The image models draw at their nearest shape and are trimmed to these.
+ * Every dimension is a multiple of 16.
  */
 const ASPECT_SIZES = {
   '16:9': { width: 2048, height: 1072 },
@@ -591,7 +590,7 @@ const ILLUSTRATION_FRAME = { width: 1024, height: 1024 }
  * With a reference image, the art director looks at it and copies its
  * structure into a blueprint (its blocks, where they sit, its arrows), which
  * the canvas draws with the post's words and the brand's colours; the image
- * model never sees its pixels. Given the pixels, flux copied the reference's own objects and
+ * model never sees its pixels. Given the pixels, the image model copied the reference's own objects and
  * kept its background tint whenever the new subject resembled the old one.
  * The review compares the result with the reference all the same.
  */

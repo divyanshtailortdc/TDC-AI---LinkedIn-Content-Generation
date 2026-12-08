@@ -26,13 +26,16 @@ export function Menu({
   icon,
   items,
   disabled = false,
-  align = 'right'
+  align = 'right',
+  iconOnly = false
 }: {
   label: string
   icon?: ReactNode
   items: MenuItem[]
   disabled?: boolean
   align?: 'left' | 'right'
+  /** A small borderless icon button (a card's "⋯"); the label is read aloud only. */
+  iconOnly?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -86,20 +89,26 @@ export function Menu({
           setOpen(true)
           requestAnimationFrame(() => focusItem(() => 0))
         }}
+        aria-label={iconOnly ? label : undefined}
+        title={iconOnly ? label : undefined}
         className={cn(
-          'border-border bg-surface text-foreground hover:bg-surface-hover focus-visible:ring-brand/30 inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60',
+          iconOnly
+            ? 'text-muted hover:bg-surface-hover hover:text-foreground focus-visible:ring-brand/30 inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60'
+            : 'border-border bg-surface text-foreground hover:bg-surface-hover focus-visible:ring-brand/30 inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60',
           open && 'bg-surface-hover'
         )}
       >
         {icon}
-        {label}
-        <ChevronDown
-          aria-hidden
-          className={cn(
-            'h-3.5 w-3.5 transition-transform',
-            open && 'rotate-180'
-          )}
-        />
+        {!iconOnly && label}
+        {!iconOnly && (
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              'h-3.5 w-3.5 transition-transform',
+              open && 'rotate-180'
+            )}
+          />
+        )}
       </button>
       {open && (
         <div

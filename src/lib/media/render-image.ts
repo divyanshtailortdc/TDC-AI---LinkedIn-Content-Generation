@@ -7,11 +7,10 @@ import {
   recordAiSpend
 } from '~/lib/ai/spend'
 import { readImageCost, type CallUsage } from '~/lib/ai/usage'
-import { coverToSize, fitToSize, padToSize } from './brand-logo'
+import { coverToSize, padToSize } from './brand-logo'
 import { describeImageFailure, isAccountFailure } from './image-errors'
 import {
   callImageModel,
-  drawsExactSize,
   EDGE_SAFETY_LINE,
   IMAGE_MODELS
 } from './image-models'
@@ -113,13 +112,10 @@ export async function renderImage(req: {
       const result = await callImageModel({
         gateway: gatewayClient,
         modelId,
-        // The models that draw at a nearby shape are trimmed to the target.
-        prompt: drawsExactSize(modelId)
-          ? req.prompt
-          : `${req.prompt}\n\n${EDGE_SAFETY_LINE}`,
+        // Both models draw at a nearby shape and are trimmed to the target.
+        prompt: `${req.prompt}\n\n${EDGE_SAFETY_LINE}`,
         references,
         target: req.target,
-        seed: req.seed,
         abortSignal: AbortSignal.any(
           [AbortSignal.timeout(IMAGE_CALL_TIMEOUT_MS), req.abortSignal].filter(
             (s): s is AbortSignal => Boolean(s)
@@ -135,17 +131,15 @@ export async function renderImage(req: {
         continue
       }
       // Measured rather than trusted: these models sometimes return another
-      // size, and most draw at the nearest shape they have. A picture inside
+      // size, and both draw at the nearest shape they have. A picture inside
       // a layout is cut around its subject; a whole image (a design with
       // words near its edges) evenly from both sides.
       const bytes = result.image.buffer
       const fitted = req.crop
         ? await coverToSize(bytes, req.target)
-        : drawsExactSize(modelId)
-          ? await fitToSize(bytes, req.target)
-          : req.pad
-            ? await padToSize(bytes, req.target)
-            : await coverToSize(bytes, req.target, 'centre')
+        : req.pad
+          ? await padToSize(bytes, req.target)
+          : await coverToSize(bytes, req.target, 'centre')
       if (!fitted) {
         failures.push(`${modelId} returned an image of the wrong shape`)
         continue

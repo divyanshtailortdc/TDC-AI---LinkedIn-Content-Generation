@@ -3,37 +3,27 @@ import { decodeImageDataUrl } from './brand-logo'
 
 /**
  * The image models, best first, and how each is called through the AI
- * Gateway. Chosen by a side-by-side run on 2026-11-23 (the same photo, an
- * infographic and a quote card, each with an account's own post as the
- * style reference):
+ * Gateway. Every image in the app is drawn by Nano Banana 2.1; GPT Image 2
+ * is the only fallback, used when Nano Banana fails. Chosen by a
+ * side-by-side run on 2026-11-23 (the same photo, an infographic and a
+ * quote card, each with an account's own post as the style reference):
  *
  * - Nano Banana 2.1 made the most believable photograph (wear, clutter, no
  *   gibberish lettering), copied each account's design closely and spelled
  *   every requested word; about $0.06 and 40 s an image.
- * - Nano Banana Pro is as good at designs, at twice the price.
  * - GPT Image 2 makes the best photographs but takes 75 to 150 s.
- * - FLUX.2 Pro, the model used before, is the last resort.
- *
- * Seedream 5.5 stamps "AI generated" on its images and FLUX 3 refused a
- * brand's quote card, so neither is used.
  */
 export const IMAGE_MODELS = [
   'google/gemini-nano-banana-2.1',
-  'google/gemini-3-pro-image',
-  'openai/gpt-image-2',
-  'bfl/flux-2-pro'
+  'openai/gpt-image-2'
 ] as const
 
 export type ImageModelId = (typeof IMAGE_MODELS)[number]
 
-type ModelFamily = 'gemini' | 'openai' | 'flux'
+type ModelFamily = 'gemini' | 'openai'
 
 export const modelFamily = (modelId: string): ModelFamily =>
-  modelId.startsWith('google/')
-    ? 'gemini'
-    : modelId.startsWith('openai/')
-      ? 'openai'
-      : 'flux'
+  modelId.startsWith('google/') ? 'gemini' : 'openai'
 
 /**
  * The shapes Gemini draws at. It takes a ratio, not a size, so the picture
@@ -112,14 +102,6 @@ export function geminiImageSizeFor(target: {
 export const openAiSizeFor = (target: { width: number; height: number }) =>
   nearest(target, OPENAI_SIZES)
 
-/**
- * Whether the model draws exactly the size asked for. The others draw at
- * the nearest shape they have, and the result is cut to the target, so the
- * prompt asks them to keep everything that matters away from the edges.
- */
-export const drawsExactSize = (modelId: string) =>
-  modelFamily(modelId) === 'flux'
-
 /** A reference as bytes, for the models that take files rather than data URLs. */
 function referenceBytes(
   reference: string | Buffer
@@ -156,7 +138,6 @@ export async function callImageModel(opts: {
   prompt: string
   references?: Array<string | Buffer>
   target: { width: number; height: number }
-  seed: number
   abortSignal: AbortSignal
 }): Promise<ModelImage> {
   const references = opts.references ?? []
@@ -202,20 +183,13 @@ export async function callImageModel(opts: {
     }
   }
 
-  const size =
-    family === 'openai'
-      ? openAiSizeFor(opts.target)
-      : (`${opts.target.width}x${opts.target.height}` as const)
   const result = await generateImage({
     model: opts.gateway.imageModel(opts.modelId),
     prompt: references.length
       ? { text: opts.prompt, images: references }
       : opts.prompt,
-    size,
-    ...(family === 'flux' ? { seed: opts.seed } : {}),
-    ...(family === 'openai'
-      ? { providerOptions: { openai: { quality: 'high' } } }
-      : {}),
+    size: openAiSizeFor(opts.target),
+    providerOptions: { openai: { quality: 'high' } },
     maxRetries: 1,
     abortSignal: opts.abortSignal
   })
@@ -232,8 +206,9 @@ export async function callImageModel(opts: {
 }
 
 /**
- * Said to the models that draw at a nearby shape: the picture is trimmed to
- * the platform's exact shape afterwards, a few percent off two edges.
+ * Said to every model, since each draws at a nearby shape: the picture is
+ * trimmed to the platform's exact shape afterwards, a few percent off two
+ * edges.
  */
 export const EDGE_SAFETY_LINE =
   'Keep every word and every important element well inside the frame, clear of all four edges: the image may be trimmed slightly to its final shape.'

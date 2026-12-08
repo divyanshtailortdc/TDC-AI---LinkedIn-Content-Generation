@@ -10,7 +10,7 @@ import logoDark from '@/img/tdccommercelogo-dark.webp'
 import logoLight from '@/img/tdccommercelogo.webp'
 import { BRAND_THEME_PATH } from '@/lib/brand/theme-path'
 import { cn } from '@/lib/cn'
-import { GOALS_PATH, IDENTITIES_PATH, IDENTITY_PATH } from '@/lib/identity-path'
+import { GOALS_PATH, IDENTITY_PATH } from '@/lib/identity-path'
 import { useIdeasToReview } from '@/lib/ideas-badge'
 import { INBOX_PATH } from '@/lib/inbox-path'
 import { NEWSLETTERS_PATH } from '@/lib/newsletters-path'
@@ -34,7 +34,6 @@ import {
   Settings,
   Target,
   UserRound,
-  UsersRound,
   X
 } from 'lucide-react'
 import Image from 'next/image'
@@ -447,12 +446,9 @@ export function Sidebar({
   const { open, setOpen } = useMobileNav()
   // The drawer always shows the full sidebar; only the desktop rail collapses.
   const collapsed = collapsedPref && isDesktop
-  // Brand Theme styles the identity's posts, so it waits for one; so does
-  // the list of identities, which has nothing to manage before.
+  // Brand Theme styles the identity's posts, so it waits for one. The list
+  // of identities opens from the switcher's "Manage identities".
   const accountSetupItems: SubNavItem[] = [
-    ...(hasIdentity
-      ? [{ href: IDENTITIES_PATH, label: 'Identities', icon: UsersRound }]
-      : []),
     {
       href: IDENTITY_PATH,
       label: hasIdentity ? 'Identity Setup' : 'Set up identity',
