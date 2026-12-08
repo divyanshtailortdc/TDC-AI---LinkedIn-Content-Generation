@@ -1,6 +1,10 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
-import { looksLikePlaceholderPage } from '../src/lib/scraper'
+import {
+  looksLikeMissingProfilePage,
+  looksLikePlaceholderPage,
+  scrapeWithDeps
+} from '../src/lib/scraper'
 
 const article = 'An ordinary paragraph of article text. '.repeat(40)
 
@@ -54,5 +58,87 @@ describe('looksLikePlaceholderPage', () => {
       )
     )
     assert.equal(looksLikePlaceholderPage('Acme', article), false)
+  })
+})
+
+describe('looksLikeMissingProfilePage', () => {
+  it('catches missing, not-found, and suspended social profile pages', () => {
+    assert.ok(looksLikeMissingProfilePage('Page not found • Instagram', 'Instagram'))
+    assert.ok(looksLikeMissingProfilePage('404 Not Found', ''))
+    assert.ok(
+      looksLikeMissingProfilePage(
+        'Instagram',
+        "Sorry, this page isn't available. The link you followed may be broken."
+      )
+    )
+    assert.ok(
+      looksLikeMissingProfilePage('Profile / X', "This account doesn't exist. Try searching for another.")
+    )
+    assert.ok(
+      looksLikeMissingProfilePage('Account suspended | X', 'X suspends accounts which violate the X Rules.')
+    )
+  })
+
+  it('keeps logged-out sign-in walls and normal profile bios', () => {
+    assert.equal(
+      looksLikeMissingProfilePage('Sign In | LinkedIn', 'Sign in to LinkedIn to view full profile.'),
+      false
+    )
+    assert.equal(
+      looksLikeMissingProfilePage('Login • Instagram', 'Log in to see photos and videos from friends.'),
+      false
+    )
+    assert.equal(
+      looksLikeMissingProfilePage('Ledgerly | LinkedIn', 'Bookkeeping and month-end close for D2C brands.'),
+      false
+    )
+  })
+})
+
+describe('scrapeWithDeps', () => {
+  it('falls back to direct fetch when Jina returns a placeholder page', async () => {
+    const directPage = {
+      title: 'Acme Product Guide',
+      content: article,
+      wordCount: 240
+    }
+    const page = await scrapeWithDeps('https://acme.example/guide', {
+      readJina: async () => ({
+        title: 'Just a moment...',
+        content: 'Enable JavaScript and cookies to continue',
+        wordCount: 35
+      }),
+      readDirect: async () => directPage
+    })
+    assert.deepStrictEqual(page, directPage)
+  })
+
+  it('uses Jina directly without calling direct fetch when Jina returns real content', async () => {
+    let directCalled = false
+    const jinaPage = {
+      title: 'Acme Product Guide',
+      content: article,
+      wordCount: 240
+    }
+    const page = await scrapeWithDeps('https://acme.example/guide', {
+      readJina: async () => jinaPage,
+      readDirect: async () => {
+        directCalled = true
+        return null
+      }
+    })
+    assert.strictEqual(directCalled, false)
+    assert.deepStrictEqual(page, jinaPage)
+  })
+
+  it('throws when neither Jina nor direct fetch extracts content', async () => {
+    await assert.rejects(
+      () =>
+        scrapeWithDeps('https://acme.example/empty', {
+          readJina: async () => null,
+          readDirect: async () => null
+        }),
+      /Unable to extract content from this URL/
+    )
   })
 })

@@ -62,6 +62,9 @@ function isPlaceholderTitle(title: string): boolean {
   )
 }
 
+/** Gone for good: Jina would not find it either. */
+const GONE_STATUSES = new Set([404, 410, 451])
+
 export function looksLikePlaceholderPage(
   title: string,
   content: string
@@ -72,6 +75,39 @@ export function looksLikePlaceholderPage(
     /\b(404|page (?:could not be|cannot be|not) found|this page (?:does not|doesn't) exist)\b/.test(
       body
     ) && content.split(/\s+/).filter(Boolean).length < 200
+  )
+}
+
+const MISSING_PROFILE_TITLE_TERM =
+  '(?:page not found|not found|profile not found|user not found|channel not found|account suspended|404)'
+const MISSING_PROFILE_TITLE_PART = new RegExp(
+  `^${MISSING_PROFILE_TITLE_TERM}(?:[\\s:()]+${MISSING_PROFILE_TITLE_TERM})*[\\s!?.…()]*$`,
+  'i'
+)
+
+/**
+ * True when a social profile page says the profile or account does not exist
+ * or is unavailable, without rejecting logged-out sign-in walls.
+ */
+export function looksLikeMissingProfilePage(
+  title: string,
+  content: string
+): boolean {
+  const parts = title.split(TITLE_SEPARATOR).map(part => part.trim())
+  const hasMissingTitle = parts.some(part => MISSING_PROFILE_TITLE_PART.test(part))
+  if (
+    hasMissingTitle &&
+    parts.every(
+      part =>
+        MISSING_PROFILE_TITLE_PART.test(part) ||
+        part.split(/\s+/).filter(Boolean).length <= SITE_NAME_MAX_WORDS
+    )
+  ) {
+    return true
+  }
+  const body = content.slice(0, 1500).toLowerCase()
+  return /\b(?:this page isn['’]t available|sorry, this page isn['’]t available|this page doesn['’]t exist|this account doesn['’]t exist|account suspended|profile isn['’]t available|this content isn['’]t available|channel isn['’]t available|page could not be found|page cannot be found|page was not found)\b/.test(
+    body
   )
 }
 
@@ -127,7 +163,7 @@ function readHtml(html: string, pageUrl: string): ScrapedContent | null {
   let bodyText = readableText($)
 
   const title =
-    $('meta[property="og:title"]').attr('content') ||
+    $('meta[property="og:title"]').attr('content')?.trim() ||
     $('title').text().trim() ||
     pageUrl
 
@@ -167,15 +203,21 @@ export async function scrapeHtml(url: string): Promise<{
   page: ScrapedContent | null
   links: SiteLink[]
   platformLinks: string[]
+  gone?: boolean
 } | null> {
   const response = await safeFetch(url, {
     headers: BROWSER_HEADERS,
     signal: AbortSignal.timeout(10000)
   })
+  if (GONE_STATUSES.has(response.status)) {
+    await response.body?.cancel().catch(() => {})
+    return { page: null, links: [], platformLinks: [], gone: true }
+  }
   if (
     !response.ok ||
     !/html/i.test(response.headers.get('content-type') ?? '')
   ) {
+    await response.body?.cancel().catch(() => {})
     return null
   }
   const { text: html } = await readTextCapped(response, MAX_HTML_BYTES)
@@ -247,31 +289,61 @@ export async function readWithJina(
   return null
 }
 
-async function scrapeUncached(validUrl: string): Promise<ScrapedContent> {
+export type ScrapeDeps = {
+  readJina: (validUrl: string) => Promise<ScrapedContent | null>
+  readDirect: (validUrl: string) => Promise<ScrapedContent | null>
+}
 
-  // Strategy 1: Jina Reader (handles Client-Side SPAs, React hydration, and Cloudflare)
-  const viaJina = await readWithJina(validUrl)
-  if (viaJina) return viaJina
-
-  // Strategy 2: Direct Fetch with Cheerio
+async function readDirectDefault(validUrl: string): Promise<ScrapedContent | null> {
   try {
     const response = await safeFetch(validUrl, {
       headers: BROWSER_HEADERS,
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(10000)
     })
 
     if (response.ok) {
       const { text: html } = await readTextCapped(response, MAX_HTML_BYTES)
-      const page = readHtml(html, validUrl)
-      if (page) return page
+      return readHtml(html, response.url || validUrl)
     }
+    await response.body?.cancel().catch(() => {})
   } catch (directErr) {
     console.warn(`Direct fetch failed for ${validUrl}:`, directErr)
   }
+  return null
+}
+
+/**
+ * Scrapes a URL using Jina Reader first (for JS-rendered pages), falling back
+ * to direct HTTP fetch whenever Jina fails OR returns an error/placeholder
+ * page (such as a Cloudflare challenge or login prompt against Jina's proxy).
+ */
+export async function scrapeWithDeps(
+  validUrl: string,
+  deps: ScrapeDeps
+): Promise<ScrapedContent> {
+  const viaJina = await deps.readJina(validUrl)
+  if (viaJina && !looksLikePlaceholderPage(viaJina.title, viaJina.content)) {
+    return viaJina
+  }
+
+  const viaDirect = await deps.readDirect(validUrl)
+  if (viaDirect && !looksLikePlaceholderPage(viaDirect.title, viaDirect.content)) {
+    return viaDirect
+  }
+
+  if (viaDirect) return viaDirect
+  if (viaJina) return viaJina
 
   throw new Error(
     'Unable to extract content from this URL. Please copy and paste the text directly into the "Paste text" tab.'
   )
+}
+
+async function scrapeUncached(validUrl: string): Promise<ScrapedContent> {
+  return scrapeWithDeps(validUrl, {
+    readJina: readWithJina,
+    readDirect: readDirectDefault
+  })
 }
 
 export type ScrapedArticle = ScrapedContent & {
@@ -427,9 +499,6 @@ export function readArticleHtml(
     publishedAt
   }
 }
-
-/** Gone for good: Jina would not find it either. */
-const GONE_STATUSES = new Set([404, 410, 451])
 
 /**
  * An article's text and facts, for the newsletter pipeline (src/lib/intel).
