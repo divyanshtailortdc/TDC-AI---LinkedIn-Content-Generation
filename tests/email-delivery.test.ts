@@ -1,7 +1,7 @@
 import assert from 'node:assert'
 import { before, describe, it } from 'node:test'
 import { sendEmail, type SmtpSettings } from '../src/lib/email/smtp'
-import { existingAccountEmail, otpEmail } from '../src/lib/email/templates'
+import { otpEmail } from '../src/lib/email/templates'
 import {
   codeIn,
   isMailCatcherReachable,
@@ -53,26 +53,4 @@ describe('email delivery through smtp4dev', async () => {
       assert.match(email.html, /TDC/)
     })
   }
-
-  it(
-    'delivers the "you already have an account" email',
-    { skip: !reachable },
-    async () => {
-      const to = `${tag}-existing@example.test`
-      await sendEmail(
-        {
-          to,
-          ...existingAccountEmail({
-            signInUrl: 'https://app.example.test/login',
-            resetUrl: 'https://app.example.test/forgot-password'
-          })
-        },
-        settings
-      )
-      const email = await waitForEmailTo(to)
-      assert.ok(email.html.includes('https://app.example.test/login'))
-      assert.ok(email.html.includes('https://app.example.test/forgot-password'))
-      assert.throws(() => codeIn(email), /No \d+-digit code/, 'no code in it')
-    }
-  )
 })

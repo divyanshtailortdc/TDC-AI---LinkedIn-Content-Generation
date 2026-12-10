@@ -191,6 +191,75 @@ describe('email code flows', async () => {
     }
   )
 
+  /** auth_users rows with this address. */
+  const usersWith = async (email: string) =>
+    (
+      await sql<[{ n: number }]>`
+        select count(*)::int as n from auth_users where email = ${email}`
+    )[0].n
+
+  it(
+    'sign-up refuses a registered address, confirmed or not: an error, no email, no new code',
+    { skip: !reachable },
+    async () => {
+      const email = `${tag}-taken@example.test`
+      assert.strictEqual((await signUp(email)).status, 200)
+      const first = await waitForEmailTo(email, {
+        subject: /verification code/
+      })
+
+      const again = async () => {
+        const answer = await signUp(`  ${email.toUpperCase()} `)
+        assert.strictEqual(answer.status, 422, JSON.stringify(answer.json))
+        assert.strictEqual(answer.json?.code, 'EMAIL_ALREADY_REGISTERED')
+        assert.strictEqual(
+          answer.json?.message,
+          'This email is already registered. Please sign in instead.'
+        )
+        assert.strictEqual(answer.sessionCookie, null)
+      }
+
+      // Not confirmed yet: refused, and the code already sent still works
+      // (a new one would have replaced it).
+      await again()
+      await assertNoEmail(email, [first.id])
+      assert.strictEqual(await usersWith(email), 1)
+      const verified = await post('/email-otp/verify-email', {
+        email,
+        otp: codeIn(first)
+      })
+      assert.strictEqual(verified.status, 200, 'the first code still works')
+
+      // Confirmed: refused the same way.
+      await again()
+      await assertNoEmail(email, [first.id])
+      assert.strictEqual(await usersWith(email), 1)
+    }
+  )
+
+  it(
+    'sign-ups for one new address at once make one account; the others are told it is registered',
+    { skip: !reachable },
+    async () => {
+      const email = `${tag}-race@example.test`
+      const answers = await Promise.all(
+        Array.from({ length: 6 }, () => signUp(email))
+      )
+      const statuses = answers.map(answer => answer.status).sort()
+      assert.deepStrictEqual(
+        statuses,
+        [200, 422, 422, 422, 422, 422],
+        JSON.stringify(answers.map(answer => answer.json))
+      )
+      for (const answer of answers.filter(answer => answer.status === 422)) {
+        assert.strictEqual(answer.json?.code, 'EMAIL_ALREADY_REGISTERED')
+      }
+      assert.strictEqual(await usersWith(email), 1)
+      const sent = await waitForEmailTo(email, { subject: /verification code/ })
+      await assertNoEmail(email, [sent.id])
+    }
+  )
+
   it(
     'forgot password: a code, then a new password that signs in',
     { skip: !reachable },

@@ -41,9 +41,7 @@ export async function trackAuthEmails(
  * The answer for a request whose email failed. A sign-up that made an
  * account has it removed again (still unconfirmed, made moments ago), so
  * trying again later is a plain new sign-up rather than an account nobody
- * got a code for. A sign-up for an address that already had an account
- * answered with a stand-in user that is not in the database: nothing to
- * remove.
+ * got a code for.
  */
 async function emailFailedResponse(
   request: Request,

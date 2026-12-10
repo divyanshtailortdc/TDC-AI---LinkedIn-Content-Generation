@@ -15,14 +15,14 @@ import {
   authVerificationsTable
 } from '~/db/schema'
 import { env } from '~/env'
-import { authBeforeHook } from './auth-hooks'
+import { authAfterHook, authBeforeHook } from './auth-hooks'
 import {
   isOtpType,
   OTP_ALLOWED_ATTEMPTS,
   OTP_EXPIRES_IN_SECONDS,
   OTP_LENGTH
 } from './auth-otp'
-import { maySendOtp, recordOtpSend } from './auth-otp-limits'
+import { recordOtpSend } from './auth-otp-limits'
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -32,9 +32,8 @@ import {
 import { noteAuthEmailFailure } from './email/auth-email-failures'
 import { sendEmailWithinDailyLimit } from './email/daily-limit'
 import { emailErrorText, type OutgoingEmail } from './email/smtp'
-import { existingAccountEmail, otpEmail } from './email/templates'
+import { otpEmail } from './email/templates'
 import { ADMIN_ROLES, parseAdminUserIds, USER_ROLE } from './roles'
-import { FORGOT_PASSWORD_PATH, LOGIN_PATH } from './safe-redirect'
 
 const APP_NAME = 'TDC Content Engine'
 
@@ -165,22 +164,10 @@ export const auth = betterAuth({
     minPasswordLength: PASSWORD_MIN_LENGTH,
     maxPasswordLength: PASSWORD_MAX_LENGTH,
     // A new password signs out everywhere else.
-    revokeSessionsOnPasswordReset: true,
-    // Signing up with an address that has an account answers like a new
-    // sign-up (requireEmailVerification makes Better Auth do so), so the
-    // page does not tell which addresses have one; the owner gets this
-    // email instead of a code, at most once a minute.
-    onExistingUserSignUp: async ({ user }) => {
-      if (!(await maySendOtp('existing-account', user.email))) return
-      await recordOtpSend('existing-account', user.email)
-      await sendTracked({
-        to: user.email,
-        ...existingAccountEmail({
-          signInUrl: `${appUrl}${LOGIN_PATH}`,
-          resetUrl: `${appUrl}${FORGOT_PASSWORD_PATH}`
-        })
-      })
-    }
+    revokeSessionsOnPasswordReset: true
+    // Signing up with an address that has an account is refused with
+    // EMAIL_ALREADY_REGISTERED before Better Auth runs (src/lib/auth-hooks.ts),
+    // so nothing is made or sent for it.
   },
 
   emailVerification: {
@@ -204,7 +191,7 @@ export const auth = betterAuth({
     '/reset-password'
   ],
 
-  hooks: { before: authBeforeHook },
+  hooks: { before: authBeforeHook, after: authAfterHook },
 
   // Per-IP limits, on in production only. Forgot password tells whether an
   // address has an account (src/lib/auth-hooks.ts), so its limit is an

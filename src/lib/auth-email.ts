@@ -43,6 +43,10 @@ export const emailDomain = (raw: string) => {
 export const DISPOSABLE_EMAIL_MESSAGE =
   'Temporary email addresses are not accepted. Use your work or personal email.'
 
+/** Sign-up, for an address that has an account (src/lib/auth-hooks.ts). */
+export const EMAIL_ALREADY_REGISTERED_MESSAGE =
+  'This email is already registered. Please sign in instead.'
+
 /** Forgot password, for an address without an account (src/lib/auth-hooks.ts). */
 export const EMAIL_NOT_REGISTERED_MESSAGE =
   'This email address is not registered. Please enter a registered email address.'
