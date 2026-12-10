@@ -1,7 +1,11 @@
 'use server'
 
 import { IDENTITY_PATH } from '@/lib/identity'
-import { looksLikePlaceholderPage, scrapeUrl } from '@/lib/scraper'
+import {
+  looksLikeBotCheck,
+  looksLikePlaceholderPage,
+  scrapeUrl
+} from '@/lib/scraper'
 import { requireUser } from '@/lib/session'
 import { setupAction } from '@/lib/setup-action'
 import {
@@ -16,11 +20,18 @@ export async function fetchUrlPreview(url: string) {
   try {
     const scraped = await scrapeUrl(url)
 
+    if (looksLikeBotCheck(scraped.title, scraped.content)) {
+      return {
+        success: false,
+        error:
+          "This site shows a security check to automated readers, so its pages can't be fetched. Open the page in your browser, copy the text, and add it on the Paste text tab instead."
+      }
+    }
     if (looksLikePlaceholderPage(scraped.title, scraped.content)) {
       return {
         success: false,
         error:
-          'That URL returned an error or placeholder page rather than an article. Check the link, or paste the text in as an artifact instead.'
+          'That URL returned an error or placeholder page rather than an article. Check the link, or copy the text into the Paste text tab instead.'
       }
     }
 

@@ -78,6 +78,34 @@ export function looksLikePlaceholderPage(
   )
 }
 
+const BOT_CHECK_TITLE_PART =
+  /^(?:just a moment|attention required|are you a robot|security check|one more step|verifying you are human)[\s!?.…]*$/i
+const BOT_CHECK_BODY =
+  /\b(?:performing security verification|verif(?:y|ies|ying) (?:that )?you are (?:not a bot|human)|checking (?:your browser|if the site connection is secure)|enable javascript and cookies to continue)\b/
+
+/**
+ * True when the page is a bot check (Cloudflare's "Just a moment…" and the
+ * like) rather than the site itself. The link is fine; the site turns away
+ * automated readers, so the only way in is the person copying the text.
+ */
+export function looksLikeBotCheck(title: string, content: string): boolean {
+  const parts = title.split(TITLE_SEPARATOR).map(part => part.trim())
+  if (
+    parts.some(part => BOT_CHECK_TITLE_PART.test(part)) &&
+    parts.every(
+      part =>
+        BOT_CHECK_TITLE_PART.test(part) ||
+        part.split(/\s+/).filter(Boolean).length <= SITE_NAME_MAX_WORDS
+    )
+  ) {
+    return true
+  }
+  return (
+    BOT_CHECK_BODY.test(content.slice(0, 1000).toLowerCase()) &&
+    content.split(/\s+/).filter(Boolean).length < 200
+  )
+}
+
 const MISSING_PROFILE_TITLE_TERM =
   '(?:page not found|not found|profile not found|user not found|channel not found|account suspended|404)'
 const MISSING_PROFILE_TITLE_PART = new RegExp(
