@@ -24,6 +24,7 @@ import {
   type GeneratedBlog
 } from '@/lib/blogs/claim'
 import {
+  blogToMarkup,
   blogWordCount,
   docImages,
   docLinks,
@@ -1095,6 +1096,12 @@ export async function runBlogGeneration(
     }
     // A blog with text is being regenerated: its text is kept as a version.
     const regenerating = row.wordCount > 0 || row.title.trim() !== ''
+    // What the author wants changed, and the text it changes: a new version
+    // with a request revises the current one; without, it is a fresh take.
+    const request = regenerating ? instruction : null
+    const currentText = request
+      ? blogToMarkup({ title: row.title, content: row.content, faq: row.faq })
+      : null
     // A regeneration writes for the keywords as they now stand (edited in
     // the SEO panel, or chosen by the model the first time), not as first asked.
     const brief: BlogBrief = {
@@ -1214,17 +1221,7 @@ export async function runBlogGeneration(
           {
             ctx,
             kind: row.kind,
-            brief: instruction
-              ? {
-                  ...brief,
-                  instructions: [
-                    brief.instructions,
-                    `For this new version: ${instruction}`
-                  ]
-                    .filter(Boolean)
-                    .join('\n')
-                }
-              : brief,
+            brief,
             sources,
             idea,
             candidates,
@@ -1234,7 +1231,8 @@ export async function runBlogGeneration(
             newPictures,
             ...(newPictures &&
               own.pictures.length > 0 && { ownPictures: own.pictures }),
-            ...(own.featured && { ownFeatured: own.featured.description })
+            ...(own.featured && { ownFeatured: own.featured.description }),
+            ...(request && { request, current: currentText })
           },
           { timeoutMs: planTime, abortSignal: runAbort.signal }
         )
@@ -1359,8 +1357,12 @@ export async function runBlogGeneration(
     const mode = regenerating
       ? {
           regenerate: {
-            current: { title: row.title, outline: sectionHeadings(row) },
-            instruction
+            current: {
+              title: row.title,
+              outline: sectionHeadings(row),
+              text: currentText
+            },
+            instruction: request
           }
         }
       : {}
@@ -1405,7 +1407,8 @@ export async function runBlogGeneration(
     const clean = cleanBlogDraft(written.draft, {
       sources,
       ownLinks,
-      faqWanted: brief.faq,
+      // The author may ask a new version for an FAQ the brief did not want.
+      faqWanted: brief.faq || request !== null,
       keyword: brief.primaryKeyword,
       briefKeywords: brief.secondaryKeywords,
       plan

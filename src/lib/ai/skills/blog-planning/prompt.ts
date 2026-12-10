@@ -16,7 +16,9 @@ import {
 import type { GenerationContext } from '../../context-blocks'
 import {
   pieceName,
+  renderAuthorRequest,
   renderBlogSources,
+  renderCurrentVersion,
   renderCaseDetails,
   renderIdea,
   renderVideoReference,
@@ -58,6 +60,10 @@ export type BlogPlanInput = {
   ownPictures?: Array<{ id: string; description: string; alt: string; caption: string }>
   /** What the author's own featured image shows, when they gave one. */
   ownFeatured?: string
+  /** What the author wants changed in a new version of a written piece. */
+  request?: string | null
+  /** That piece as it stands (blogToMarkup), which the request revises. */
+  current?: string | null
 }
 
 /** The author's pictures as the planner reads them, framed as data. */
@@ -147,6 +153,7 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
       : '',
     renderCaseDetails(brief) ? `\n${renderCaseDetails(brief)}` : '',
     renderVideoReference(brief) ? `\n${renderVideoReference(brief)}` : '',
+    input.request ? `\n${renderAuthorRequest(input.request)}` : '',
     '',
     'HOW THIS STYLE IS USUALLY BUILT — adapt it to this topic; do not copy it',
     `Structure: ${blueprint.structure}`,
@@ -169,6 +176,9 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
       ? "THE AUTHOR'S OWN PICTURES — published as they are; described from the pictures and the author's notes. They are not sources: the text never relies on what they show, and gaps and cautions never mention them\n" +
         ownBlock +
         '\n'
+      : '',
+    input.request && input.current
+      ? `${renderCurrentVersion(input.current, 'plan')}\n`
       : '',
     'DECIDE',
     '1. searchIntent: what the person searching the primary keyword wants. readerNeed: the question or job they arrive with.',

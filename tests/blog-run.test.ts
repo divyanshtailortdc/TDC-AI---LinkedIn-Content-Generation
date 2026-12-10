@@ -149,7 +149,10 @@ const BAD: BlogDraft = {
 type Writer = (
   input: unknown,
   mode?: {
-    regenerate?: { current: { title: string }; instruction: string | null }
+    regenerate?: {
+      current: { title: string; text?: string | null }
+      instruction: string | null
+    }
     timeoutMs?: number
     modelId?: string
   }
@@ -257,6 +260,8 @@ describe('writing a blog', { skip: !url }, () => {
     brief: BlogBrief
     questions?: SearchQuestion[]
     newPictures?: boolean
+    request?: string | null
+    current?: string | null
   }> = []
   const asked: BlogBrief[] = []
   const images: string[] = []
@@ -271,14 +276,22 @@ describe('writing a blog', { skip: !url }, () => {
       related: []
     }),
     planBlog: async (
-      input: { brief: BlogBrief; questions?: SearchQuestion[]; newPictures?: boolean },
+      input: {
+        brief: BlogBrief
+        questions?: SearchQuestion[]
+        newPictures?: boolean
+        request?: string | null
+        current?: string | null
+      },
       options: { timeoutMs?: number }
     ) => {
       planned.push({
         timeoutMs: options.timeoutMs,
         brief: input.brief,
         questions: input.questions,
-        newPictures: input.newPictures
+        newPictures: input.newPictures,
+        request: input.request,
+        current: input.current
       })
       return { plan: PLAN, usage: cost(0.02), modelId: 'stub-planner' }
     },
@@ -775,6 +788,7 @@ describe('writing a blog', { skip: !url }, () => {
     const before = gathered
     const again = await claimBlogGeneration(database, { accountId, blogId })
     const { writer, calls } = stubWriter([DRAFT])
+    const plannedBefore = planned.length
     assert.strictEqual(
       await runBlogGeneration(
         again!,
@@ -789,13 +803,28 @@ describe('writing a blog', { skip: !url }, () => {
       calls[0]?.regenerate?.current.title,
       'Cart abandonment: fixes for small shops'
     )
+    // With a request, planner and writer get the current text to revise,
+    // and the request as its own block, not folded into the brief.
+    const current = calls[0]?.regenerate?.current.text ?? ''
+    assert.ok(current.startsWith('# Cart abandonment: fixes for small shops'), current)
+    assert.ok(current.includes('## Fix the checkout design'), current)
+    assert.ok(current.includes('[our kit](https://qa.test/kit)'), current)
+    assert.ok(current.includes('Q: What is cart abandonment?'), current)
+    const plannedNow = planned[plannedBefore]
+    assert.strictEqual(plannedNow?.request, 'Make it shorter')
+    assert.strictEqual(plannedNow?.current, current)
+    assert.strictEqual(plannedNow?.brief.instructions, BRIEF.instructions)
     const third = await claimBlogGeneration(database, { accountId, blogId })
+    const fresh = stubWriter([DRAFT])
     await runBlogGeneration(
       third!,
       { researchAgain: true },
-      deps({ writeBlog: stubWriter([DRAFT]).writer })
+      deps({ writeBlog: fresh.writer })
     )
     assert.strictEqual(gathered, before + 1)
+    // Without one it is a fresh take: no current text, no request.
+    assert.strictEqual(fresh.calls[0]?.regenerate?.current.text, null)
+    assert.strictEqual(planned.at(-1)?.request, undefined)
     const [newest] = await database
       .select()
       .from(schema.blogRevisionsTable)
@@ -948,6 +977,22 @@ describe('writing a blog', { skip: !url }, () => {
     // Too late to plan; writing keeps 20 s back for the checks and the save.
     assert.strictEqual(planned.length, 0)
     assert.strictEqual(second.calls[0]?.timeoutMs, 110_000)
+  })
+
+  it('keeps an FAQ the author asked a new version for, though the brief had none', async () => {
+    const first = await newClaim(undefined, null, { ...BRIEF, faq: false })
+    await runBlogGeneration(first, {}, deps({ writeBlog: stubWriter([DRAFT]).writer }))
+    assert.deepStrictEqual((await rowOf(first.blogId)).faq, [])
+    const again = await claimBlogGeneration(database, { accountId, blogId: first.blogId })
+    assert.strictEqual(
+      await runBlogGeneration(
+        again!,
+        { instruction: 'Add an FAQ at the end' },
+        deps({ writeBlog: stubWriter([DRAFT]).writer })
+      ),
+      'saved'
+    )
+    assert.strictEqual((await rowOf(first.blogId)).faq.length, DRAFT.faq.length)
   })
 
   it('regenerates with the keywords as edited, not as first asked', async () => {

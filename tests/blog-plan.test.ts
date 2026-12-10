@@ -227,6 +227,38 @@ describe('planning a blog', () => {
     }
   })
 
+  it("plans a new version from the current one, with the author's request first", () => {
+    // Folded into the brief's instructions, "a table below every H2" lost to
+    // "at most one element … no visual for decoration": the live plan gave 2
+    // of 6 sections a table.
+    const base = {
+      ctx: ctx(),
+      kind: 'blog' as const,
+      brief: brief(),
+      sources: SOURCES,
+      idea: null,
+      candidates: [],
+      allowedLinks: []
+    }
+    const request = 'Add a table below every H2 heading'
+    const prompt = buildPlanPrompt({
+      ...base,
+      request,
+      current: '# Old title\n\n## Why carts are left\n\nFees cause it.'
+    })
+    const asked = prompt.indexOf('WHAT THE AUTHOR WANTS CHANGED IN THIS VERSION')
+    assert.ok(asked > 0 && asked < prompt.indexOf('DECIDE'), prompt)
+    assert.ok(prompt.includes(`"""\n${request}\n"""`), prompt)
+    assert.ok(prompt.includes('It overrides the plan'), prompt)
+    assert.ok(prompt.includes('THE CURRENT VERSION'), prompt)
+    assert.ok(prompt.includes('## Why carts are left'), prompt)
+    assert.ok(prompt.includes('keep its sections, their order and headings'), prompt)
+    assert.ok(prompt.indexOf('THE CURRENT VERSION') < prompt.indexOf('DECIDE'), prompt)
+    const fresh = buildPlanPrompt(base)
+    assert.ok(!fresh.includes('WHAT THE AUTHOR WANTS CHANGED'), fresh)
+    assert.ok(!fresh.includes('THE CURRENT VERSION'), fresh)
+  })
+
   it('plans question headings, answerable FAQs, relevant links and a payoff close', () => {
     // A live article on grocery habits linked a restaurant-expansion service
     // and investor relations, closed on a list of caveats and answered FAQs

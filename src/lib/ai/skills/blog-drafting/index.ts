@@ -48,7 +48,8 @@ export async function writeBlog(
   input: BlogPromptInput,
   mode: {
     regenerate?: {
-      current: { title: string; outline: string[] }
+      /** `text`: the current version in full, revised when there is an instruction. */
+      current: { title: string; outline: string[]; text?: string | null }
       instruction: string | null
     }
     /** At most this long, when less time is left than BLOG_WRITING_TIMEOUT_MS. */

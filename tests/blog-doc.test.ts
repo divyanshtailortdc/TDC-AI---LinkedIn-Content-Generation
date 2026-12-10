@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
   blockText,
+  blogToMarkup,
   blogWordCount,
   CALLOUT_LABELS,
   countWords,
@@ -435,6 +436,72 @@ describe('sanitizing a document from the editor', () => {
       ok: false,
       error: 'This blog is too long to save.'
     })
+  })
+})
+
+describe('a blog in the markup the model writes', () => {
+  // A regeneration with a request gives the model the current text to revise;
+  // what it copies back must parse as the same text, so no escapes.
+  const { doc: built } = docFromDraft(
+    {
+      introduction: ['Carts are left at the **last step**, see [the study](https://example.com/s).'],
+      keyTakeaways: ['Fees first', 'Then design'],
+      sections: [
+        {
+          heading: 'Why carts are left',
+          lead: 'Surprise fees are the *main* reason.',
+          blocks: [
+            { type: 'table', columns: ['Cause', 'Share'], rows: [['Fees', '48%'], ['Account | login', '24%']] },
+            { type: 'callout', variant: 'tip', title: 'Show fees early', text: 'Put shipping on the product page.' },
+            { type: 'diagram', diagram: 'flow', title: 'Checkout', items: ['Cart', 'Pay'], caption: 'Two steps.', alt: 'A flow', sourceId: 'S1' }
+          ]
+        },
+        { heading: 'What to fix first', lead: 'Start with fees.', blocks: [{ type: 'bullets', items: ['One', 'Two', 'Three'] }] }
+      ]
+    },
+    null
+  )
+  const withPicture = {
+    ...built,
+    content: [
+      ...built.content,
+      { type: 'image' as const, attrs: { imageId: 'pic-1', alt: 'A cart', caption: 'Left behind' } }
+    ]
+  }
+  const markup = blogToMarkup({
+    title: 'Cart abandonment',
+    content: withPicture,
+    faq: [
+      { question: 'Is it normal?', answer: 'Yes.' },
+      { question: 'Empty?', answer: '' }
+    ]
+  })
+
+  it('keeps headings, inline marks, links, tables, boxes, diagrams and the FAQ', () => {
+    for (const part of [
+      '# Cart abandonment',
+      'Carts are left at the **last step**, see [the study](https://example.com/s).',
+      '[Key takeaways box]\n- Fees first\n- Then design\n[end of box]',
+      '## Why carts are left',
+      'Surprise fees are the *main* reason.',
+      '| Cause | Share |\n| --- | --- |\n| Fees | 48% |\n| Account / login | 24% |',
+      '[Tip box]\n**Show fees early**\nPut shipping on the product page.\n[end of box]',
+      '[Flow diagram: Checkout. Steps: 1. Cart; 2. Pay. Caption: Two steps. Source: S1]',
+      '- One\n- Two\n- Three',
+      '## FAQ\n\nQ: Is it normal?\nA: Yes.'
+    ]) {
+      assert.ok(markup.includes(part), `missing ${JSON.stringify(part)} in\n${markup}`)
+    }
+    assert.ok(!markup.includes('Empty?'), 'an unanswered question is left out')
+    assert.ok(!markup.includes('A cart'), 'pictures are carried apart from the text')
+    assert.ok(!markup.includes('\\'), 'no escapes')
+  })
+
+  it('reads back as the same inline text', () => {
+    const intro = built.content[0]
+    assert.ok(intro?.type === 'paragraph')
+    const line = markup.split('\n\n')[1]!
+    assert.deepStrictEqual(inlineFromMarkup(line, null).nodes, intro.content)
   })
 })
 

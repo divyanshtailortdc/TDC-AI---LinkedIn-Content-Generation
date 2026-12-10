@@ -76,7 +76,13 @@ import {
   type LookExample,
   type LookPlan
 } from './learned-look'
-import { buildReferencePrompt, shapeWords } from './reference-prompt'
+import {
+  buildProductPrompt,
+  buildReferencePrompt,
+  DEFAULT_ENHANCE_INSTRUCTION,
+  shapeWords,
+  type ProductFacts
+} from './reference-prompt'
 import {
   ImageGenerationAbortedError,
   randomSeed,
@@ -1148,13 +1154,28 @@ export async function regenerateMediaPlan(
 }
 
 export interface CustomImageRequest {
-  /** Exactly what the user asked for, used verbatim as the generation prompt. */
+  /**
+   * Exactly what the user asked for, used verbatim as the generation prompt.
+   * An edit with none is a general enhancement (DEFAULT_ENHANCE_INSTRUCTION).
+   */
   prompt: string
   /**
    * "Use current image": one of the post's own images, as a data URL, before
    * its logo went on. Its presence switches to edit mode.
    */
   editImage?: string
+  /**
+   * Whether the brand logo is laid over the result (true when unset). An
+   * edit of an image that never had one, such as the reviewer's own photo,
+   * leaves it off: the edit changes only what was asked.
+   */
+  addLogo?: boolean
+  /**
+   * A new image of a product, from what its page says and up to two photos
+   * of it (attached first, so the product looks as it really does), with the
+   * prompt as direction. Ignored with editImage or referenceImage.
+   */
+  product?: { facts: ProductFacts; photos: Buffer[] }
   /**
    * An image the reviewer uploaded, as a data URL: a new image is made from
    * it alone (its layout, composition and style), with the prompt as
@@ -1274,15 +1295,30 @@ function buildEditPrompt(
 export async function generateCustomImage(
   req: CustomImageRequest
 ): Promise<CustomImageResult> {
-  const prompt = (req.prompt || '').trim()
+  const typed = (req.prompt || '').trim()
   const edit = req.editImage?.trim() || ''
   // An uploaded image to build a new one on; an edit takes precedence.
   const guide = edit ? '' : req.referenceImage?.trim() || ''
-  if (!prompt && !guide) {
+  // A product to show; an edit or an uploaded reference takes precedence.
+  const product = edit || guide ? undefined : req.product
+  // An edit with nothing typed enhances the image as it is.
+  const prompt = edit && !typed ? DEFAULT_ENHANCE_INSTRUCTION : typed
+  if (!prompt && !guide && !product) {
     throw new Error('Describe the image you want before generating.')
   }
+  const productName = product
+    ? [product.facts.name, product.facts.brand && `by ${product.facts.brand}`]
+        .filter(Boolean)
+        .join(' ')
+    : ''
   // What the image is of, for its alt text and the lettering check.
-  const description = prompt || 'A new image based on the reviewer’s reference image.'
+  const description =
+    typed ||
+    (edit
+      ? 'The current image, enhanced: better light, colour and detail, its content unchanged.'
+      : product
+        ? `${productName || 'The product'}, shown as the hero of the image.`
+        : prompt || 'A new image based on the reviewer’s reference image.')
 
   const workflow: 'generate' | 'edit' = edit ? 'edit' : 'generate'
   // A prompt alone gets the style as its default look. An edit keeps the
@@ -1291,15 +1327,23 @@ export async function generateCustomImage(
     workflow === 'generate' && !guide
       ? (req.style ?? req.brand?.theme.visualStyle ?? DEFAULT_STYLE_CHOICE)
       : undefined
-  // Like my posts, with examples: a few of them go along as the look.
+  const photos = product?.photos ?? []
+  // Like my posts, with examples: a few of them go along as the look (fewer
+  // after a product's photos, which come first).
   const followed =
-    choice === LIKE_MY_POSTS ? (req.examples ?? []).slice(0, 3) : []
+    choice === LIKE_MY_POSTS
+      ? (req.examples ?? []).slice(0, photos.length > 0 ? 2 : 3)
+      : []
   const style = choice
     ? followed.length > 0
       ? undefined
       : renderingStyleOf(choice)
     : undefined
-  const references = edit ? [edit] : guide ? [guide] : followed.map(e => e.data)
+  const references: Array<string | Buffer> = edit
+    ? [edit]
+    : guide
+      ? [guide]
+      : [...photos, ...followed.map(e => e.data)]
   const seed = req.seed ?? randomSeed()
   // Every image takes its post's platform shape, an edit included (the edit
   // prompt reframes an image of another shape), so an Instagram post never
@@ -1321,7 +1365,18 @@ export async function generateCustomImage(
       ? buildEditPrompt(prompt, target)
       : guide
         ? buildReferencePrompt(prompt, target)
-        : followed.length > 0
+        : product
+          ? [
+              buildProductPrompt({
+                product: product.facts,
+                direction: typed,
+                photoCount: photos.length,
+                lookCount: followed.length,
+                target
+              }),
+              ...(style ? [customStyleSuffix(style)] : [])
+            ].join('\n\n')
+          : followed.length > 0
           ? `${prompt}\n\nUnless the description above asks for a different look, make it in the style of the attached ${followed.length === 1 ? 'image, a post' : 'images, posts'} from this account: the same kind of image, layout, colours, typography and finish. Do not copy their words, numbers, people, products or logos.`
           : `${prompt}\n\n${customStyleSuffix(style!)}`
   if (workflow === 'generate' && req.brand) {
@@ -1351,13 +1406,31 @@ export async function generateCustomImage(
         ? `Could not edit the reference image. ${reason}`
         : guide
           ? `Could not generate an image from your reference image. ${reason}`
-          : `Could not generate an image from your prompt. ${reason}`
+          : product
+            ? `Could not generate the product image. ${reason}`
+            : `Could not generate an image from your prompt. ${reason}`
     )
   }
 
-  const branded = req.brand
-    ? await applyLogo(rendered, req.brand)
-    : { buffer: rendered.buffer, mediaType: rendered.mediaType, logo: null }
+  const branded =
+    req.brand && req.addLogo !== false
+      ? await applyLogo(rendered, req.brand)
+      : { buffer: rendered.buffer, mediaType: rendered.mediaType, logo: null }
+
+  // What the image was made from and should keep, for the check to compare
+  // with: the image it edits, or the product's first photo. Lettering and
+  // marks already there are expected; new or garbled ones are not.
+  const editBytes = edit ? decodeImageDataUrl(edit) : null
+  const sourceBytes = editBytes?.buffer ?? photos[0]
+  const source = sourceBytes
+    ? await downscaleForReview(sourceBytes)
+        .then(data => ({
+          data,
+          mediaType: 'image/jpeg',
+          kind: (edit ? 'edit' : 'product') as 'edit' | 'product'
+        }))
+        .catch(() => undefined)
+    : undefined
 
   // The reviewer chose the subject and the colours, so only the lettering and
   // the logos are checked: image models misspell and invent words either way.
@@ -1373,6 +1446,7 @@ export async function generateCustomImage(
       ? cornerWords(LOGO_PLACEMENT).replace('-', ' ')
       : undefined,
     style,
+    source,
     abortSignal: req.abortSignal
   })
   req.onUsage?.(review.usage)

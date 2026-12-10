@@ -56,7 +56,7 @@ export function RegenerateDialog({
   return (
     <BlogDialog
       title="Write a new version"
-      description="The whole blog is written again from its brief. The current text is kept as an earlier version, so you can go back to it."
+      description="Say what to change and the current text is revised to make that change, keeping the rest. Leave it empty for a fresh take written from the brief. The current text is kept as an earlier version, so you can go back to it."
       confirmLabel="Regenerate"
       pending={pending}
       onCancel={onCancel}
@@ -90,7 +90,7 @@ export function RegenerateDialog({
             maxLength={BLOG_LIMITS.instructions}
             value={instruction}
             onChange={event => setInstruction(event.target.value)}
-            placeholder="e.g. Make it shorter and more practical, with a checklist at the end."
+            placeholder="e.g. Add a table under every H2 heading, and end with a checklist."
           />
         </div>
         <div className="space-y-1.5">

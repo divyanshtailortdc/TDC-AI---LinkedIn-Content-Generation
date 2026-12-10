@@ -31,10 +31,15 @@ export async function reviewImage(
       stage: 'media_review',
       instructions: INSTRUCTIONS,
       prompt: buildPrompt(input),
-      // The image under review first; the reference, when there is one, second.
+      // The image under review first; the reference (or the source it was
+      // made from), when there is one, second.
       images: [
         { data: input.image, mediaType: input.mediaType },
-        ...(input.reference ? [input.reference] : [])
+        ...(input.reference
+          ? [input.reference]
+          : input.source
+            ? [{ data: input.source.data, mediaType: input.source.mediaType }]
+            : [])
       ],
       schema: ImageReviewSchema,
       timeoutMs: REVIEW_TIMEOUT_MS,

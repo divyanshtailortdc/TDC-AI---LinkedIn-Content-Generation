@@ -123,6 +123,13 @@ export interface ReviewImageInput {
   logoCorner?: string
   /** The reference image the new one was meant to follow for layout and style. */
   reference?: { data: Uint8Array; mediaType: string }
+  /**
+   * What the image was made from and should keep: the image it was edited
+   * from, or a photo of the real product it shows. Lettering and marks
+   * already on it are expected; only new or changed ones are reported.
+   * Ignored with `reference`.
+   */
+  source?: { data: Uint8Array; mediaType: string; kind: 'edit' | 'product' }
   /** The image style it was asked for, so a photograph that looks drawn is caught. */
   style?: ImageStyle
   abortSignal?: AbortSignal

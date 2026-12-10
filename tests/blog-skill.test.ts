@@ -430,20 +430,69 @@ describe('blog prompts', () => {
     assert.ok(text.includes('https://northwind.test/trial'))
   })
 
-  it('carry the instruction when regenerating', () => {
-    const current = { title: 'Old title', outline: ['Why carts are left'] }
-    const withInstruction = buildBlogRegeneratePrompt(
+  it('revise the current version to do what the author asked, ahead of the plan and the defaults', () => {
+    const current = {
+      title: 'Old title',
+      outline: ['Why carts are left'],
+      text: '# Old title\n\n## Why carts are left\n\nFees cause it.'
+    }
+    const request = 'Add a table below every H2 heading'
+    const text = buildBlogRegeneratePrompt(input({ plan: PLAN }), current, request)
+    const asked = text.indexOf('WHAT THE AUTHOR WANTS CHANGED IN THIS VERSION')
+    // Stated before the plan and the sources, as overriding them, and checked
+    // again at the very end.
+    assert.ok(asked > 0 && asked < text.indexOf('THE PLAN'), text)
+    assert.ok(asked < text.indexOf('SOURCES —'), text)
+    assert.ok(text.includes(`"""\n${request}\n"""`), text)
+    assert.ok(text.includes('It overrides the plan'), text)
+    assert.ok(text.includes('"every H2" means each one'), text)
+    assert.ok(text.trimEnd().endsWith(request), text.slice(-300))
+    // The current text, to revise rather than start again.
+    assert.ok(text.includes('THE CURRENT VERSION'), text)
+    assert.ok(text.includes('Fees cause it.'), text)
+    assert.ok(text.includes('do not start again'), text)
+    assert.ok(!text.includes('fresh take'), text)
+    // Without the current text it still names the old outline.
+    const outlineOnly = buildBlogRegeneratePrompt(
       input(),
-      current,
-      'Make it shorter'
+      { title: 'Old title', outline: ['Why carts are left'] },
+      request
     )
-    assert.ok(withInstruction.includes('Write a new version of this piece.'))
-    assert.ok(withInstruction.includes('Make it shorter'))
+    assert.ok(outlineOnly.includes('- Why carts are left'), outlineOnly)
+    assert.ok(!outlineOnly.includes('THE CURRENT VERSION'), outlineOnly)
+  })
+
+  it('write a fresh take when the author asks for nothing in particular', () => {
+    const text = buildBlogRegeneratePrompt(
+      input(),
+      { title: 'Old title', outline: ['Why carts are left'], text: '# Old title' },
+      null
+    )
+    assert.ok(text.includes('Write a fresh take with a different structure.'))
+    assert.ok(!text.includes('WHAT THE AUTHOR WANTS CHANGED'))
+    assert.ok(!text.includes('THE CURRENT VERSION'))
+  })
+
+  it('let a request add an FAQ the brief did not ask for', () => {
+    const noFaq = input({ brief: brief({ faq: false }) })
+    assert.ok(buildBlogPrompt(noFaq).includes('Return an empty faq list.'))
     assert.ok(
-      buildBlogRegeneratePrompt(input(), current, null).includes(
-        'Write a fresh take with a different structure.'
+      buildBlogPrompt(noFaq, 'Add an FAQ').includes(
+        "Return an empty faq list, unless the author's request asks for an FAQ."
       )
     )
+  })
+
+  it("put the author's requests above the format and visual defaults, never above the truth rules", () => {
+    const text = buildBlogInstructions(ctx(), 'blog', brief())
+    assert.ok(
+      text.includes(
+        'What the author asks for in the prompt (their instructions, or what a new version should change) overrides these defaults'
+      ),
+      text
+    )
+    assert.ok(text.includes('It never overrides the TRUTH RULES or the guardrails.'))
+    assert.ok(text.includes('goes only where the plan or the author puts one'))
   })
 
   it('give a section rewrite the outline, the section and the instruction', () => {

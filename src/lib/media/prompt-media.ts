@@ -18,6 +18,7 @@ import {
   viewableImageUrl
 } from './image-store'
 import { generateCustomImage } from './index'
+import { loadProductSource, type ProductSource } from './product-source'
 import { loadLookExamples } from '@/lib/visual-examples/store'
 
 export type PromptMediaOutcome =
@@ -36,6 +37,8 @@ export interface PromptMediaRecord {
   promptOrQuery: string
   source: 'user_prompt'
   workflow: 'generate' | 'edit'
+  /** Made of a product, from its link and/or the reviewer's description. */
+  fromProduct?: boolean
   width: number | null
   height: number | null
   fallbackApplied: false
@@ -65,7 +68,10 @@ export async function createPromptMediaForDraft(input: {
   draftId: string
   /** The identity the request is made as; the post must belong to it. */
   accountId: string
-  /** Optional with a reference image, which is then enough on its own. */
+  /**
+   * Optional with a reference image or a product link, which are then
+   * enough on their own, and with "Use current image", which then enhances it.
+   */
   prompt: string
   /**
    * "Use current image": one of this post's own images, edited as it was
@@ -77,6 +83,13 @@ export async function createPromptMediaForDraft(input: {
    * made from it and the prompt alone. Ignored with referenceMediaId.
    */
   referenceImage?: string
+  /**
+   * A new image of a product: from its page when `link` is given (its name,
+   * details and photos, so the real product is shown), with the prompt as
+   * what the product is and the picture wanted. Ignored with either reference.
+   * A link that gives nothing usable throws ProductLinkError.
+   */
+  product?: { link?: string }
   /**
    * The default look of an image made from a prompt alone (the brand
    * theme's when unset); an edit or a reference keeps its own.
@@ -103,20 +116,31 @@ export async function createPromptMediaForDraft(input: {
   const quoted = /["“]([^"”]{1,120})["”]/.exec(input.prompt)?.[1]?.trim()
   let allowedText = quoted
   let editImage: string | undefined
+  // An edit keeps the logo only where the image had one, and its alt text.
+  let addLogo = true
+  let keptAltText: string | null = null
   if (input.referenceMediaId) {
     const reference = await db.query.postMediaTable.findFirst({
       where: and(
         eq(postMediaTable.id, input.referenceMediaId),
         eq(postMediaTable.draftId, input.draftId)
       ),
-      columns: { imageUrl: true, baseImageUrl: true, metadata: true }
+      columns: { imageUrl: true, baseImageUrl: true, altText: true, metadata: true }
     })
     const image = reference?.baseImageUrl || reference?.imageUrl
     if (!image) return { status: 'reference_not_found' }
     editImage = await loadImageDataUrl(image)
+    const metadata = reference?.metadata as {
+      textOverlay?: { headline?: string }
+      logo?: unknown
+    } | null
     // An edit keeps the image's own headline unless it says otherwise.
-    allowedText ||= (reference?.metadata as { textOverlay?: { headline?: string } } | null)
-      ?.textOverlay?.headline
+    allowedText ||= metadata?.textOverlay?.headline
+    // The reviewer's own photo, a stock or a linked image never had the
+    // logo: an edit of it changes only what was asked.
+    addLogo = Boolean(reference?.baseImageUrl || metadata?.logo)
+    // It still shows what it showed; the instruction is no description.
+    keptAltText = reference?.altText?.trim() || null
   }
 
   const brand = await loadBrandRendering(
@@ -139,9 +163,32 @@ export async function createPromptMediaForDraft(input: {
 
   // An uploaded image guides a new one; with "Use current image" it is unused.
   const referenceImage = editImage ? undefined : input.referenceImage
+  const wantsProduct = Boolean(input.product) && !editImage && !referenceImage
   const summary = referenceImage
     ? 'Image from reviewer reference image (post review)'
-    : 'Image from reviewer prompt (post review)'
+    : wantsProduct
+      ? 'Product image from reviewer link or description (post review)'
+      : editImage
+        ? 'Image edit from reviewer instruction (post review)'
+        : 'Image from reviewer prompt (post review)'
+
+  // Read before anything is billed: a link that gives nothing stops here.
+  const productLink = input.product?.link?.trim()
+  let productSource: ProductSource | null = null
+  if (wantsProduct && productLink) {
+    productSource = await loadProductSource(productLink, input.abortSignal)
+  }
+  if (input.abortSignal?.aborted) return { status: 'aborted' }
+  const product = wantsProduct
+    ? {
+        facts: {
+          name: productSource?.name ?? '',
+          brand: productSource?.brand ?? '',
+          description: productSource?.description ?? ''
+        },
+        photos: productSource?.photos ?? []
+      }
+    : undefined
 
   // Every image the provider billed is charged to the post's run, including
   // ones that fail, are discarded, or finish after the reviewer cancelled.
@@ -151,7 +198,9 @@ export async function createPromptMediaForDraft(input: {
     generated = await generateCustomImage({
       prompt: input.prompt,
       editImage,
+      addLogo,
       referenceImage,
+      product,
       brand,
       style: input.style,
       examples,
@@ -224,7 +273,7 @@ export async function createPromptMediaForDraft(input: {
         mode: 'ai_generated',
         imageUrl: storedImages.imageUrl,
         baseImageUrl: storedImages.baseImageUrl,
-        altText: generated.altText,
+        altText: keptAltText || generated.altText,
         promptOrQuery: generated.promptOrQuery,
         metadata: {
           // The edited image is not copied here: it is the post's own earlier
@@ -238,6 +287,16 @@ export async function createPromptMediaForDraft(input: {
           bytes: generated.bytes,
           referenceImageCount: generated.referenceImageCount,
           ...(referenceImage ? { usedReference: true } : {}),
+          // The page it was made from, and how many of its photos were used.
+          ...(product
+            ? {
+                product: {
+                  link: productSource?.url ?? null,
+                  name: product.facts.name || null,
+                  photos: product.photos.length
+                }
+              }
+            : {}),
           ...(generated.imageStyle ? { imageStyle: generated.imageStyle } : {}),
           seed: generated.seed,
           logo: generated.logo,
@@ -271,10 +330,11 @@ export async function createPromptMediaForDraft(input: {
       // The saved image, by a signed link when it is in the bucket. Always
       // set: a generated image is stored in the bucket or inline.
       imageUrl: await viewableImageUrl(newMedia.imageUrl!),
-      altText: generated.altText,
+      altText: keptAltText || generated.altText,
       promptOrQuery: generated.promptOrQuery,
       source: 'user_prompt',
       workflow: generated.workflow,
+      ...(product ? { fromProduct: true } : {}),
       width: generated.width,
       height: generated.height,
       fallbackApplied: false,

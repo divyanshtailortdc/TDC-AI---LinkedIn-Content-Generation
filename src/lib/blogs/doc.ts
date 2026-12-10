@@ -1,4 +1,4 @@
-import { cleanDiagram, type DiagramAttrs } from './diagram'
+import { cleanDiagram, diagramDescription, type DiagramAttrs } from './diagram'
 import { BLOG_LIMITS, type FaqItem } from './types'
 
 /**
@@ -989,6 +989,129 @@ export function docImages(doc: BlogDoc): BlogImageNode[] {
 
 export function docText(doc: BlogDoc): string {
   return doc.content.map(blockText).filter(Boolean).join('\n\n')
+}
+
+// ---------------------------------------------------------------------------
+// A document in the model's markup
+// ---------------------------------------------------------------------------
+
+/** `**`/`*` must touch words, so a node's outer spaces stay outside them. */
+const wrapMarkup = (text: string, marker: string) => {
+  const [, before = '', core = '', after = ''] =
+    /^(\s*)([\s\S]*?)(\s*)$/.exec(text) ?? []
+  return core ? `${before}${marker}${core}${marker}${after}` : text
+}
+
+/**
+ * Inline text as the model writes it (**bold**, *italic*, [text](url)) and
+ * inlineFromMarkup reads it, with no escapes: what it copies back must
+ * parse as the same text.
+ */
+function inlineToMarkup(nodes: BlogInline[] | undefined): string {
+  return (nodes ?? [])
+    .map(node => {
+      if (node.type === 'hardBreak') return ' '
+      const marks = node.marks ?? []
+      let text = node.text
+      if (marks.some(mark => mark.type === 'italic')) text = wrapMarkup(text, '*')
+      if (marks.some(mark => mark.type === 'bold')) text = wrapMarkup(text, '**')
+      const link = marks.find(mark => mark.type === 'link')
+      return link?.type === 'link' ? `[${text}](${link.attrs.href})` : text
+    })
+    .join('')
+}
+
+const DIAGRAM_NAMES: Record<DiagramAttrs['kind'], string> = {
+  flow: 'Flow diagram',
+  timeline: 'Timeline',
+  bar: 'Bar chart'
+}
+
+function blockToMarkup(block: BlogBlock | BlogListItem): string {
+  switch (block.type) {
+    case 'paragraph':
+      return inlineToMarkup(block.content).trim()
+    case 'heading':
+      return `${block.attrs.level === 2 ? '##' : '###'} ${inlineText(block.content).trim()}`
+    case 'listItem':
+      return block.content
+        .map(blockToMarkup)
+        .filter(Boolean)
+        .join('\n')
+        .replace(/\n/g, '\n  ')
+    case 'bulletList':
+      return block.content.map(item => `- ${blockToMarkup(item)}`).join('\n')
+    case 'orderedList': {
+      const start = block.attrs?.start ?? 1
+      return block.content
+        .map((item, i) => `${start + i}. ${blockToMarkup(item)}`)
+        .join('\n')
+    }
+    case 'blockquote':
+      return block.content
+        .map(blockToMarkup)
+        .filter(Boolean)
+        .join('\n')
+        .replace(/^/gm, '> ')
+    case 'table': {
+      const rows = block.content.map(row =>
+        row.content.map(cell =>
+          cell.content
+            .map(blockToMarkup)
+            .filter(Boolean)
+            .join(' ')
+            .replace(/\s*\n\s*/g, ' ')
+            .replace(/\|/g, '/')
+        )
+      )
+      const width = Math.max(0, ...rows.map(row => row.length))
+      const line = (cells: string[]) =>
+        `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`
+      const header = block.content[0]?.content.every(
+        cell => cell.type === 'tableHeader'
+      )
+      const [first = [], ...rest] = rows
+      return header
+        ? [line(first), line(Array(width).fill('---')), ...rest.map(line)].join('\n')
+        : rows.map(line).join('\n')
+    }
+    case 'callout': {
+      const label = CALLOUT_LABELS[block.attrs.variant]
+      const body = block.content.map(blockToMarkup).filter(Boolean).join('\n')
+      return `[${label} box]\n${body}\n[end of box]`
+    }
+    case 'diagram': {
+      const d = block.attrs
+      return `[${DIAGRAM_NAMES[d.kind]}: ${diagramDescription(d)}${
+        d.caption ? ` Caption: ${d.caption}` : ''
+      }${d.sourceId ? ` Source: ${d.sourceId}` : ''}]`
+    }
+    case 'image':
+    case 'horizontalRule':
+      return ''
+  }
+}
+
+/**
+ * A blog's text as the model writes it, for a prompt that revises it: the
+ * title, the body (## and ### headings, lists, Markdown tables, labelled
+ * boxes, diagrams with their data) and the FAQ. Section pictures are left
+ * out: a new version gets them apart from its text (carryPictures).
+ */
+export function blogToMarkup(blog: {
+  title: string
+  content: BlogDoc
+  faq: FaqItem[]
+}): string {
+  const faq = blog.faq.filter(item => item.question.trim() && item.answer.trim())
+  return [
+    blog.title.trim() ? `# ${blog.title.trim()}` : '',
+    ...blog.content.content.map(blockToMarkup),
+    faq.length > 0 ? '## FAQ' : '',
+    ...faq.map(item => `Q: ${item.question.trim()}\nA: ${item.answer.trim()}`)
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 /**
