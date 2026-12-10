@@ -24,11 +24,8 @@ import { OTP_RESEND_COOLDOWN_SECONDS, type OtpType } from './auth-otp'
 const OTP_SENDS_PER_DAY = 10
 const OTP_CHECKS_PER_DAY = 15
 
-/** What a limit is about: a code type, or the "you already have an account" email. */
-type OtpLimitKind = OtpType | 'existing-account'
-
 const t = authVerificationsTable
-const guardId = (what: 'send' | 'check', kind: OtpLimitKind, email: string) =>
+const guardId = (what: 'send' | 'check', kind: OtpType, email: string) =>
   `otp-guard:${what}:${kind}:${email}`
 
 async function record(identifier: string) {
@@ -61,7 +58,7 @@ async function recent(identifier: string) {
  * minute and fewer than OTP_SENDS_PER_DAY today. Records nothing.
  */
 export async function maySendOtp(
-  kind: OtpLimitKind,
+  kind: OtpType,
   email: string
 ): Promise<boolean> {
   const { total, justNow } = await recent(guardId('send', kind, email))
@@ -69,7 +66,7 @@ export async function maySendOtp(
 }
 
 /** Counts one email of `kind` sent to `email`. */
-export async function recordOtpSend(kind: OtpLimitKind, email: string) {
+export async function recordOtpSend(kind: OtpType, email: string) {
   await record(guardId('send', kind, email))
 }
 

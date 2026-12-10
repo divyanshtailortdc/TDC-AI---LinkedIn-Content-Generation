@@ -38,6 +38,7 @@ type Field = 'name' | 'email' | 'password'
  */
 const FIELD_OF_CODE: Record<string, Field> = {
   INVALID_EMAIL: 'email',
+  EMAIL_ALREADY_REGISTERED: 'email',
   DISPOSABLE_EMAIL: 'email',
   EMAIL_DOMAIN_NO_MAIL: 'email',
   PASSWORD_TOO_SHORT: 'password',
@@ -147,11 +148,9 @@ export function EmailPasswordForm({
       return
     }
     setPending(false)
-    // Signing up never signs in straight away (requireEmailVerification): a
-    // new account, or an existing one whose owner was emailed instead, both
-    // go to the code screen, so the page does not tell them apart. Signing
-    // in with the right password for an address not confirmed yet sends a
-    // new code (src/lib/auth.ts, sendOnSignIn).
+    // A new account never signs in straight away (requireEmailVerification):
+    // its code was sent. Signing in with the right password for an address
+    // not confirmed yet sends a new code (src/lib/auth.ts, sendOnSignIn).
     if (!error || (!signingUp && error.code === 'EMAIL_NOT_VERIFIED')) {
       onVerify(email)
       return

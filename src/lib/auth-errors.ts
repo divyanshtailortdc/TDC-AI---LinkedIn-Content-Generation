@@ -1,5 +1,6 @@
 import {
   DISPOSABLE_EMAIL_MESSAGE,
+  EMAIL_ALREADY_REGISTERED_MESSAGE,
   EMAIL_NOT_REGISTERED_MESSAGE
 } from './auth-email'
 import { WEAK_PASSWORD_MESSAGE } from './auth-password'
@@ -36,6 +37,7 @@ const MESSAGES: Record<string, string> = {
   DISPOSABLE_EMAIL: DISPOSABLE_EMAIL_MESSAGE,
   EMAIL_DOMAIN_NO_MAIL:
     'This email domain cannot receive email. Check the address for typos.',
+  EMAIL_ALREADY_REGISTERED: EMAIL_ALREADY_REGISTERED_MESSAGE,
   EMAIL_NOT_REGISTERED: EMAIL_NOT_REGISTERED_MESSAGE,
   EMAIL_NOT_VERIFIED:
     'Confirm your email address first. We sent you a new code.',

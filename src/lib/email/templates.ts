@@ -80,9 +80,6 @@ const paragraph = (html: string) =>
 const smallPrint = (html: string) =>
   `<p style="margin:0;font-size:13px;line-height:20px;color:${MUTED};">${html}</p>`
 
-const button = (href: string, label: string) =>
-  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 24px;"><tr><td style="background:${INK};border-radius:10px;"><a href="${escapeHtml(href)}" style="display:inline-block;padding:12px 22px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">${escapeHtml(label)}</a></td></tr></table>`
-
 const OTP_COPY: Record<
   OtpType,
   { subject: string; title: string; intro: string; ignore: string }
@@ -135,51 +132,6 @@ export function otpEmail({
     `It expires in ${OTP_EXPIRES_IN_MINUTES} minutes and works once. Never share it: ${BRAND} will never ask you for it.`,
     '',
     copy.ignore,
-    '',
-    TEXT_FOOTER
-  ].join('\n')
-  return { subject, html, text }
-}
-
-/**
- * Sent instead of a code when someone signs up with an address that already
- * has an account, so the sign-up page does not reveal which addresses do.
- */
-export function existingAccountEmail({
-  signInUrl,
-  resetUrl
-}: {
-  signInUrl: string
-  resetUrl: string
-}): EmailContent {
-  const subject = `You already have a ${PRODUCT} account`
-  const html = layout({
-    preheader: 'Someone tried to create a new account with this email address.',
-    body: [
-      heading('You already have an account'),
-      paragraph(
-        `Someone, hopefully you, just tried to create a new ${escapeHtml(PRODUCT)} account with this email address. There is already an account for it, so no new one was made.`
-      ),
-      button(signInUrl, 'Sign in'),
-      paragraph(
-        `Signed up earlier but never confirmed your email? Sign in with the password you chose and we will send you a code. Forgot it? <a href="${escapeHtml(resetUrl)}" style="color:${TEAL};font-weight:600;">Reset your password</a>.`
-      ),
-      smallPrint(
-        'If this was not you, you can ignore this email. Your account has not changed.'
-      )
-    ].join('\n')
-  })
-  const text = [
-    'You already have an account',
-    '',
-    `Someone, hopefully you, just tried to create a new ${PRODUCT} account with this email address. There is already an account for it, so no new one was made.`,
-    '',
-    `Sign in: ${signInUrl}`,
-    '',
-    'Signed up earlier but never confirmed your email? Sign in with the password you chose and we will send you a code.',
-    `Forgot it? Reset your password: ${resetUrl}`,
-    '',
-    'If this was not you, you can ignore this email. Your account has not changed.',
     '',
     TEXT_FOOTER
   ].join('\n')

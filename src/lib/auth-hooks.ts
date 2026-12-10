@@ -4,6 +4,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { env } from '~/env'
 import {
   DISPOSABLE_EMAIL_MESSAGE,
+  EMAIL_ALREADY_REGISTERED_MESSAGE,
   EMAIL_NOT_REGISTERED_MESSAGE,
   emailDomain,
   emailError,
@@ -50,6 +51,16 @@ const NEW_PASSWORD_FIELDS: Record<string, string> = {
 
 const fail = (code: string, message: string) =>
   new APIError('BAD_REQUEST', { code, message })
+
+/**
+ * 422, Better Auth's status for an existing user: a failed insert's answer
+ * keeps it when the after hook replaces the error.
+ */
+const alreadyRegistered = () =>
+  new APIError('UNPROCESSABLE_ENTITY', {
+    code: 'EMAIL_ALREADY_REGISTERED',
+    message: EMAIL_ALREADY_REGISTERED_MESSAGE
+  })
 
 /** A new account's address must be able to receive the code. */
 async function checkNewAccountEmail(email: string) {
@@ -101,7 +112,14 @@ export const authBeforeHook = createAuthMiddleware(async ctx => {
     email = normalizeEmail(fields.email)
   }
 
-  if (path === '/sign-up/email' && email) await checkNewAccountEmail(email)
+  if (path === '/sign-up/email' && email) {
+    // An address with an account is told so (a product decision: the page
+    // says which addresses have one), before anything is made or sent.
+    if (await ctx.context.internalAdapter.findUserByEmail(email)) {
+      throw alreadyRegistered()
+    }
+    await checkNewAccountEmail(email)
+  }
 
   const password = passwordField && fields[passwordField]
   // A missing or non-string password is left to Better Auth's own checks.
@@ -173,4 +191,41 @@ export const authBeforeHook = createAuthMiddleware(async ctx => {
   }
 
   return { context: { body: { ...fields, email } } }
+})
+
+/**
+ * Better Auth's after hook (src/lib/auth.ts). Two sign-ups for one new
+ * address at once can both pass the before hook's check. The database keeps
+ * one account (auth_users.email is unique); the other request ends as a
+ * failed insert, or as Better Auth's stand-in "check your email" answer when
+ * it already saw the new account. Either way it gets the answer for a
+ * registered address.
+ */
+export const authAfterHook = createAuthMiddleware(async ctx => {
+  if (ctx.path !== '/sign-up/email') return
+  const body: unknown = ctx.body
+  const raw =
+    body && typeof body === 'object'
+      ? (body as Record<string, unknown>).email
+      : undefined
+  if (typeof raw !== 'string') return
+
+  const returned: unknown = ctx.context.returned
+  // The account this request made, when it says it made one.
+  let madeId: unknown
+  if (returned instanceof APIError) {
+    if (returned.body?.code !== 'FAILED_TO_CREATE_USER') return
+  } else {
+    const user =
+      returned && typeof returned === 'object' && 'user' in returned
+        ? returned.user
+        : undefined
+    madeId =
+      user && typeof user === 'object' && 'id' in user ? user.id : undefined
+    if (madeId === undefined) return
+  }
+  const existing = await ctx.context.internalAdapter.findUserByEmail(
+    normalizeEmail(raw)
+  )
+  if (existing && existing.user.id !== madeId) throw alreadyRegistered()
 })

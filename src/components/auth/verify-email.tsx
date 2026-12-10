@@ -41,16 +41,7 @@ export function VerifyEmail({
       }
       onBack={onBack}
       backLabel={signingUp ? 'Use a different email' : 'Back to sign in'}
-      hint={
-        signingUp ? (
-          <>
-            No code? Check your spam folder. If you already have an account with
-            this email, we sent you a sign-in reminder instead.
-          </>
-        ) : (
-          <>No code? Check your spam folder, or resend it.</>
-        )
-      }
+      hint="No code? Check your spam folder, or resend it."
     />
   )
 }
