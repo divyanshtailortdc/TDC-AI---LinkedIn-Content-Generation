@@ -12,6 +12,7 @@ import {
   claimDraftSelection,
   describeDraftSelection
 } from '@/lib/ai/pipeline/draft-selection'
+import { stopDrafting } from '@/lib/ai/pipeline/drafting-claim'
 import { existingPostFormats } from '@/lib/ai/pipeline/idea-posts'
 import { loadChannels } from '@/lib/channels'
 import {
@@ -28,6 +29,7 @@ import { isVideoFormat, VIDEO_GENERATION_ENABLED } from '@/lib/video/formats'
 import { and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import {
   draftingErrorOf,
+  dropFromDraftingQueue,
   enqueueDrafting,
   resumeAbandonedDrafting
 } from '~/jobs/drafting-queue'
@@ -576,4 +578,23 @@ export async function fetchIdeaStatusesForIdentity(
     const error = idea.status === 'approved' ? draftingErrorOf(idea.id) : null
     return error ? { ...idea, error } : idea
   })
+}
+
+/**
+ * Stop generating: the identity's ideas still being drafted go back to how
+ * they were (approved, or drafted with their posts); a post still being
+ * written is dropped when it would be saved. Only ideas of `accountId`.
+ * Returns the ideas' statuses after, for the page.
+ */
+export async function stopDraftingForIdentity(accountId: string, ideaIds: string[]) {
+  const ids = Array.isArray(ideaIds) ? ideaIds.filter(isUuid).slice(0, 200) : []
+  const stopped = await stopDrafting(db, accountId, ids)
+  dropFromDraftingQueue(stopped.map(i => i.id))
+  const runIds = [...new Set(stopped.flatMap(i => (i.runId ? [i.runId] : [])))]
+  for (const runId of runIds) {
+    await settleRunAfterDrafting(runId).catch(err =>
+      console.error(`Could not settle run ${runId}:`, err)
+    )
+  }
+  return { stopped: stopped.length, ideas: await fetchIdeaStatusesForIdentity(accountId, ids) }
 }

@@ -35,7 +35,8 @@ import {
   editIdea,
   draftSelectedIdeas,
   approveAllIdeas,
-  deleteIdeas
+  deleteIdeas,
+  stopDraftingIdeas
 } from './actions'
 import { createSimilarPostAction } from './reference-actions'
 import { showToast } from '@/components/toast-notification'
@@ -229,6 +230,7 @@ export function IdeasClient({
     initialIdeas.filter((i) => i.status === 'drafting').map((i) => i.id)
   )
   const [openPostsWhenDone, setOpenPostsWhenDone] = useState(false)
+  const [isStopping, setIsStopping] = useState(false)
   // How many posts each idea had when it was queued, to count the new ones.
   const [postsBefore, setPostsBefore] = useState<Record<string, number>>({})
   const isDrafting = draftStatus === 'processing'
@@ -604,6 +606,53 @@ export function IdeasClient({
     }
   })
 
+  // Stop generating (a click on Create posts by mistake, or a change of mind):
+  // the ideas still being drafted go back to how they were, and a post still
+  // being written is dropped on the server. Ideas that finished before keep
+  // their posts.
+  const stopGenerating = async () => {
+    const ids = pollIds
+    if (ids.length === 0 || isStopping) return
+    setIsStopping(true)
+    try {
+      const res = await stopDraftingIdeas(ids)
+      if (!res.success) {
+        showToast({ title: 'Could not stop', message: res.error, type: 'error' })
+        return
+      }
+      if (res.stopped === 0) {
+        // Already done: the poll finishes it as usual.
+        return
+      }
+      setPollIds([])
+      setOpenPostsWhenDone(false)
+      setDraftStatus('idle')
+      setDraftError(null)
+      setIdeas((prev) =>
+        prev.map((i) => {
+          const row = res.ideas.find((r) => r.id === i.id)
+          return row ? { ...i, status: row.status } : i
+        })
+      )
+      const finished = res.ideas.filter(
+        (r) => r.status === 'drafted' && (r.posts ?? 0) > (postsBefore[r.id] ?? 0)
+      ).length
+      showToast({
+        title: 'Generation stopped',
+        message:
+          finished > 0
+            ? `${finished} idea${finished === 1 ? '' : 's'} had already finished and kept ${finished === 1 ? 'its posts' : 'their posts'}; the rest are as they were.`
+            : 'No posts were made. The ideas are as they were.',
+        type: 'info'
+      })
+      router.refresh()
+    } catch {
+      showToast({ title: 'Could not stop', message: 'Generation could not be stopped. Please try again.', type: 'error' })
+    } finally {
+      setIsStopping(false)
+    }
+  }
+
   // Posts are made only from the selected ideas that are approved, or
   // drafted (for the platforms they have no post on).
   const handleDraftSelected = async (formats: FormatId[]) => {
@@ -760,13 +809,26 @@ export function IdeasClient({
         description={`Review ${platformLabel ? `${platformLabel} ` : ''}post ideas for ${identity.name}`}
         actions={
           isDrafting ? (
-            <span
-              aria-busy
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-background opacity-75 shadow-sm"
-            >
-              <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-              Generating posts…
-            </span>
+            <>
+              <span
+                aria-busy
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[13px] font-semibold text-background opacity-75 shadow-sm"
+              >
+                <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                Generating posts…
+              </span>
+              <button
+                type="button"
+                onClick={stopGenerating}
+                // Enabled once the ideas are queued: before that there is nothing to stop.
+                disabled={pollIds.length === 0 || isStopping}
+                title="Stop generating these posts"
+                className={buttonClassName({ variant: 'secondary', size: 'sm' })}
+              >
+                <Square className="h-3 w-3 fill-current" />
+                {isStopping ? 'Stopping…' : 'Stop'}
+              </button>
+            </>
           ) : showGeneratingOnly ? null : selection.length > 0 ? (
             // With ideas ticked, every action works on the selection only.
             <>

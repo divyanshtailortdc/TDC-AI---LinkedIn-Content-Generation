@@ -63,7 +63,11 @@ import {
   styleFor
 } from '../context'
 import { refreshRunTotals } from '../run-accounting'
-import { markIdeaDrafted, releaseDraftingClaim } from './drafting-claim'
+import {
+  DraftingStoppedError,
+  markIdeaDrafted,
+  releaseDraftingClaim
+} from './drafting-claim'
 import { existingPostFormats } from './idea-posts'
 import { SkillError } from '../run-skill'
 import { withAiSpend, withDraftSpend } from '../spend'
@@ -1205,6 +1209,8 @@ async function draftClaimedIdea(ideaId: string): Promise<DraftPostResult> {
     where: eq(ideasTable.id, ideaId)
   })
   if (!idea) throw new Error(`Idea ${ideaId} not found`)
+  // Stopped while it waited in the queue: no model call is made for it.
+  if (idea.status !== 'drafting') throw new DraftingStoppedError(ideaId)
   // Drafting is the run's work, charged to its identity's owner.
   return withAiSpend(
     { source: 'runs', accountId: idea.accountId, runId: idea.runId },

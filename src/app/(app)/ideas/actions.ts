@@ -10,7 +10,8 @@ import {
   editIdeaForUser,
   fetchIdeaStatusesForIdentity,
   rejectIdeaForUser,
-  startDraftingForActor
+  startDraftingForActor,
+  stopDraftingForIdentity
 } from '@/lib/services/ideas'
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
@@ -99,6 +100,21 @@ export async function fetchIdeaStatuses(ideaIds: string[]) {
       success: false as const,
       error: err.message || 'Failed to fetch the ideas'
     }
+  }
+}
+
+/** Stop generating: the ideas being drafted go back to how they were. */
+export async function stopDraftingIdeas(ideaIds: string[]) {
+  const user = await requireUser()
+  try {
+    const accountId = await requireIdentityId()
+    const result = await stopDraftingForIdentity(accountId, ideaIds)
+    revalidatePath('/ideas')
+    revalidatePath('/runs')
+    return { success: true as const, ...result }
+  } catch (err: any) {
+    console.error(`Could not stop drafting for user ${user.id}:`, err?.message)
+    return { success: false as const, error: 'Generation could not be stopped. Please try again.' }
   }
 }
 
