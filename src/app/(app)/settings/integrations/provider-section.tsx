@@ -10,7 +10,16 @@ import { ArrowLeftRight } from 'lucide-react'
 import { useId, useState } from 'react'
 import { switchProvider } from './postiz-actions'
 
-const NAMES: Record<PublishingProviderId, string> = { buffer: 'Buffer', postiz: 'Postiz' }
+const NAMES: Record<PublishingProviderId, string> = {
+  buffer: 'Buffer',
+  postiz: 'Postiz',
+  bundle: 'Direct connect'
+}
+
+/** What each provider is, in a line. */
+const BLURBS: Partial<Record<PublishingProviderId, string>> = {
+  bundle: 'Connect each social account right here, no other service needed.'
+}
 
 export type ProviderState = {
   id: PublishingProviderId
@@ -21,9 +30,11 @@ export type ProviderState = {
 }
 
 /**
- * Which service the user's posts go out through: Buffer or Postiz, never
- * both. Switching is explicit and confirmed; the server checks again that
- * the page's view of the active provider is still current.
+ * Which service the active identity's posts go out through: one provider at
+ * a time, chosen per identity. Switching is explicit and confirmed; the
+ * server checks again that the page's view of the active provider is still
+ * current, and cancels what was waiting to go out through the old one so
+ * nothing is published twice.
  */
 export function ProviderSection({
   active,
@@ -71,9 +82,9 @@ export function ProviderSection({
         Publishing provider
       </h2>
       <p className="text-muted mt-1 text-xs leading-relaxed">
-        Your posts go out through one service at a time, for all your
-        identities. Both keep their connected accounts; only the active one
-        publishes.
+        This identity&apos;s posts go out through one service at a time.
+        Each keeps its connected accounts; only the active one publishes.
+        Your other identities keep their own choice.
       </p>
       <ul className="mt-4 grid gap-3 sm:grid-cols-2">
         {providers.map(p => {
@@ -88,6 +99,7 @@ export function ProviderSection({
             >
               <div className="min-w-0">
                 <p className="text-foreground text-sm font-medium">{NAMES[p.id]}</p>
+                {BLURBS[p.id] && <p className="text-muted mt-0.5 text-xs">{BLURBS[p.id]}</p>}
                 <div className="mt-1">
                   {isActive ? (
                     <StatusChip tone={p.connected ? 'success' : 'warning'}>
@@ -108,12 +120,6 @@ export function ProviderSection({
                   size="sm"
                   aria-haspopup="dialog"
                   onClick={() => setTarget(p.id)}
-                  disabled={p.id === 'postiz' && !p.connected}
-                  title={
-                    p.id === 'postiz' && !p.connected
-                      ? 'Connect Postiz below first'
-                      : undefined
-                  }
                 >
                   Switch to {NAMES[p.id]}
                 </Button>
@@ -125,19 +131,19 @@ export function ProviderSection({
 
       {target && (
         <ConfirmDialog
-          title={`Publish through ${NAMES[target]}?`}
+          title="Switch publishing provider?"
           description={
             <>
-              From now on, posts go out through{' '}
-              <span className="text-foreground font-medium">{NAMES[target]}</span>{' '}
-              for all your identities, to the accounts connected on its card.
-              Posts scheduled or queued through {NAMES[active]} that have not
-              gone out yet are cancelled, and its auto-publishing turns off.
-              Nothing is deleted: your {NAMES[active]} accounts stay connected,
-              and you can switch back at any time.
+              Your existing social connections and publishing history will
+              remain saved. New publishing actions will use the selected
+              provider,{' '}
+              <span className="text-foreground font-medium">{NAMES[target]}</span>,
+              for this identity. To avoid posting twice, posts scheduled
+              through {NAMES[active]} that have not gone out yet are
+              cancelled, and its auto-publishing turns off.
             </>
           }
-          confirmLabel={`Switch to ${NAMES[target]}`}
+          confirmLabel="Switch Provider"
           pendingLabel="Switching…"
           pending={pending}
           onCancel={() => setTarget(null)}

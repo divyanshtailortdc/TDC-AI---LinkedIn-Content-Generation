@@ -1955,6 +1955,146 @@ export const postizChannelExclusionsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// 23e. Identity publishing settings (1 per identity) — which provider publishes
+// ---------------------------------------------------------------------------
+
+// The provider one identity's posts go out through, overriding its owner's
+// publishing_settings. No row: the owner's setting (Buffer when there is none
+// either), so nothing changes for anyone until they switch an identity.
+// Switched only by switchPublishingProvider, under a row lock with the
+// expected current provider, so two requests cannot both win.
+export const identityPublishingSettingsTable = pgTable(
+  'identity_publishing_settings',
+  {
+    accountId: uuid('account_id')
+      .primaryKey()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // The identity's owner, so every query can filter on it.
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    activeProvider: varchar('active_provider', { length: 20 })
+      .$type<PublishingProviderId>()
+      .notNull(),
+    // Bumped on every switch.
+    version: integer('version').default(0).notNull(),
+    switchedAt: commonFieldDefs.date('switched_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('identity_publishing_settings_user_idx').on(table.userId),
+    check(
+      'identity_publishing_settings_active_provider_check',
+      sql`${table.activeProvider} in (${sqlList(PUBLISHING_PROVIDERS)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 23f. Bundle.social teams (1 per identity) — where its accounts live
+// ---------------------------------------------------------------------------
+
+// Bundle.social (docs/BUNDLE_SOCIAL.md) groups social accounts in teams under
+// the app's one organization and API key. Each identity gets its own team,
+// created once (under this row's lock) and reused, so one customer's accounts
+// can never be published to from another's posts. bundle_team_id is null
+// only while the team is being created.
+export const bundleTeamsTable = pgTable(
+  'bundle_social_teams',
+  {
+    id: commonFieldDefs.id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // Bundle.social's Team.id.
+    bundleTeamId: text('bundle_team_id'),
+    lastError: text('last_error'),
+    // The last time its accounts were read from Bundle.social without an error.
+    lastSyncedAt: commonFieldDefs.date('last_synced_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('bundle_social_teams_account_unique').on(table.accountId),
+    unique('bundle_social_teams_bundle_team_unique').on(table.bundleTeamId),
+    index('bundle_social_teams_user_idx').on(table.userId)
+  ]
+)
+
+/** A page, channel or profile a connected account can publish as (Bundle's `channels`). */
+export type BundleChannel = {
+  id: string
+  name: string | null
+  username: string | null
+  avatarUrl: string | null
+}
+
+// The social accounts in an identity's team, as last read from Bundle.social
+// (one per platform type: Bundle allows one per type in a team). Bundle is
+// the source of truth; this is what Settings shows and what the network
+// connections below are kept in line with. An account Bundle stops listing
+// stays, with removed_at set.
+export const bundleAccountsTable = pgTable(
+  'bundle_social_accounts',
+  {
+    id: commonFieldDefs.id(),
+    teamRef: uuid('team_ref')
+      .notNull()
+      .references(() => bundleTeamsTable.id, { onDelete: 'cascade' }),
+    // Copied from the team, so every query can filter on the owner.
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // Bundle.social's SocialAccount.id and type (INSTAGRAM, LINKEDIN, …).
+    socialAccountId: text('social_account_id').notNull(),
+    type: varchar('type', { length: 30 }).notNull(),
+    username: text('username'),
+    displayName: text('display_name'),
+    avatarUrl: text('avatar_url'),
+    // The selected page, channel or profile; null while one must be chosen.
+    externalId: text('external_id'),
+    // What can be chosen (Facebook Pages, LinkedIn profile and pages, …).
+    channels: jsonb('channels').$type<BundleChannel[]>().default([]).notNull(),
+    // Bundle found the platform's authorization broken and will remove the
+    // account then, unless it is reconnected.
+    deleteOn: commonFieldDefs.date('delete_on'),
+    removedAt: commonFieldDefs.date('removed_at'),
+    lastSyncedAt: commonFieldDefs.date('last_synced_at').notNull().defaultNow(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('bundle_social_accounts_team_type_unique').on(table.teamRef, table.type),
+    index('bundle_social_accounts_user_idx').on(table.userId)
+  ]
+)
+
+// Bundle.social webhook deliveries already handled, by a hash of the signed
+// body: Bundle may deliver the same event more than once.
+export const bundleWebhookEventsTable = pgTable(
+  'bundle_social_webhook_events',
+  {
+    id: commonFieldDefs.id(),
+    eventKey: text('event_key').notNull(),
+    type: varchar('type', { length: 60 }).notNull(),
+    bundleTeamId: text('bundle_team_id'),
+    resourceId: text('resource_id'),
+    receivedAt: commonFieldDefs.date('received_at').notNull().defaultNow(),
+    processedAt: commonFieldDefs.date('processed_at'),
+    attempts: integer('attempts').default(0).notNull(),
+    lastError: text('last_error')
+  },
+  table => [
+    unique('bundle_social_webhook_events_key_unique').on(table.eventKey),
+    index('bundle_social_webhook_events_received_idx').on(table.receivedAt)
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // 24. Platform Connections (1 per user and platform) — authorization to publish
 // ---------------------------------------------------------------------------
 
@@ -2008,6 +2148,9 @@ export const platformConnectionsTable = pgTable(
     // Through Postiz: the owner's Postiz connection, whose key it publishes
     // with; member_id is the Postiz channel (integration) id.
     postizConnectionId: uuid('postiz_connection_id'),
+    // Through Bundle.social: the identity's team, which the app's one API
+    // key publishes to; member_id is the Bundle social account id.
+    bundleTeamRef: uuid('bundle_team_ref'),
     // Encrypted (an OAuth access token, or a Buffer API key); null once
     // disconnected, and for a connection through bufferConnectionId.
     accessToken: text('access_token'),
@@ -2052,6 +2195,14 @@ export const platformConnectionsTable = pgTable(
     index('linkedin_connections_postiz_connection_idx')
       .on(table.postizConnectionId)
       .where(sql`${table.postizConnectionId} is not null`),
+    foreignKey({
+      name: 'linkedin_connections_bundle_team_fk',
+      columns: [table.bundleTeamRef],
+      foreignColumns: [bundleTeamsTable.id]
+    }).onDelete('set null'),
+    index('linkedin_connections_bundle_team_idx')
+      .on(table.bundleTeamRef)
+      .where(sql`${table.bundleTeamRef} is not null`),
     foreignKey({
       name: 'linkedin_connections_buffer_connection_fk',
       columns: [table.bufferConnectionId],
@@ -2782,6 +2933,8 @@ export type BufferChannelRow = typeof bufferChannelsTable.$inferSelect
 export type PublishingSettings = typeof publishingSettingsTable.$inferSelect
 export type PostizConnection = typeof postizConnectionsTable.$inferSelect
 export type PostizChannelRow = typeof postizChannelsTable.$inferSelect
+export type BundleTeam = typeof bundleTeamsTable.$inferSelect
+export type BundleAccountRow = typeof bundleAccountsTable.$inferSelect
 export type Publication = typeof publicationsTable.$inferSelect
 export type PlatformInsightRow = typeof platformInsightsTable.$inferSelect
 export type AiUsageRow = typeof aiUsageTable.$inferSelect

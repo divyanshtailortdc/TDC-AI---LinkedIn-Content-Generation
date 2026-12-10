@@ -20,9 +20,9 @@ export default async function CreateFromMediaPage() {
   const identity = await getIdentity()
   if (!identity) return <NoIdentity title="Create from media" />
 
-  // Through the user's active provider (Buffer unless they chose Postiz).
+  // Through the identity's active provider (Buffer unless it chose another).
   const user = await requireUser()
-  const configured: PlatformId[] = configuredPlatformsFor(await activeProviderOf(user.id))
+  const configured: PlatformId[] = configuredPlatformsFor(await activeProviderOf(user.id, identity.id))
   const [channels, connections] = await Promise.all([
     loadChannels(identity.id),
     configured.length > 0 ? getCurrentConnections(identity.id) : []

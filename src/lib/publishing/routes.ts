@@ -34,6 +34,15 @@ export const POSTIZ_FLOW = 'postiz'
 export const POSTIZ_STATE_COOKIE = 'tdc_postiz_state'
 export const postizFlowFor = (identifier: string) => `${POSTIZ_FLOW}-${identifier}`
 
+/**
+ * The Bundle.social connect flow ("Direct connect"):
+ * /api/integrations/bundle/{connect,callback}. Its state is signed for one
+ * platform type (`bundle-<TYPE>`) and identity, in its own cookie.
+ */
+export const BUNDLE_FLOW = 'bundle'
+export const BUNDLE_STATE_COOKIE = 'tdc_bundle_state'
+export const bundleFlowFor = (type: string) => `${BUNDLE_FLOW}-${type}`
+
 /** The query parameters Settings → Integrations reads the outcome from. */
 export { PLATFORM_PARAM, RESULT_PARAM } from './return-path'
 
@@ -57,7 +66,12 @@ export function settingsRedirect(
   const response = NextResponse.redirect(url, 303)
   // Whatever happened, the state and the way back are single-use.
   response.cookies.delete({
-    name: platform === POSTIZ_FLOW ? POSTIZ_STATE_COOKIE : STATE_COOKIE,
+    name:
+      platform === POSTIZ_FLOW
+        ? POSTIZ_STATE_COOKIE
+        : platform === BUNDLE_FLOW
+          ? BUNDLE_STATE_COOKIE
+          : STATE_COOKIE,
     path: STATE_COOKIE_PATH
   })
   response.cookies.delete({ name: RETURN_COOKIE, path: STATE_COOKIE_PATH })

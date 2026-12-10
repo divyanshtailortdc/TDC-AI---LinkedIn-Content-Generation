@@ -16,12 +16,14 @@ export const CONNECTION_STATUSES = [
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number]
 
 /**
- * The services posts can go out through. Each user has one active at a time
- * (publishing_settings; none saved means Buffer, as before Postiz existed).
- * Connections and publications record theirs, so a row is only ever handled
- * by the provider it was made with.
+ * The services posts can go out through. Each identity has one active at a
+ * time (identity_publishing_settings, else its owner's publishing_settings;
+ * none saved means Buffer, as before Postiz existed). Connections and
+ * publications record theirs, so a row is only ever handled by the provider
+ * it was made with. `bundle` is Bundle.social (docs/BUNDLE_SOCIAL.md), shown
+ * to customers as "Direct connect".
  */
-export const PUBLISHING_PROVIDERS = ['buffer', 'postiz'] as const
+export const PUBLISHING_PROVIDERS = ['buffer', 'postiz', 'bundle'] as const
 export type PublishingProviderId = (typeof PUBLISHING_PROVIDERS)[number]
 export const DEFAULT_PUBLISHING_PROVIDER: PublishingProviderId = 'buffer'
 

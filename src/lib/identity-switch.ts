@@ -326,10 +326,10 @@ export async function switchPreview(
       .where(
         and(
           eq(platformConnectionsTable.accountId, accountId),
-          // Only the owner's active provider's (Buffer's unless they chose Postiz).
+          // Only the identity's active provider's (Buffer's unless it chose another).
           eq(
             platformConnectionsTable.publishingProvider,
-            activeProviderSql(platformConnectionsTable.userId)
+            activeProviderSql(platformConnectionsTable.userId, platformConnectionsTable.accountId)
           )
         )
       ),

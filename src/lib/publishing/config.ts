@@ -11,6 +11,7 @@ import {
 } from './platform'
 import {
   type BufferConfig,
+  type BundleConfig,
   parseScopes,
   type PostizConfig,
   type PublishConfigs
@@ -137,26 +138,59 @@ export function postizConfig(): PostizConfig | null {
 }
 
 /**
- * The key the signed media links (/api/publishing-media) are signed and
- * checked with: TOKEN_ENCRYPTION_KEY, whichever provider is set up. Null
- * when neither is (the links then answer 404, as before Postiz).
+ * Publishing through Bundle.social (docs/BUNDLE_SOCIAL.md), or null when it
+ * is not set up: BUNDLE_SOCIAL_API_KEY (the app's one key) and
+ * TOKEN_ENCRYPTION_KEY (which signs the video links Bundle imports and the
+ * connect state) are both needed. The key stays on the server.
  */
-export function mediaSigningKey(): Buffer | null {
-  return (anyBufferConfig() ?? postizConfig())?.encryptionKey ?? null
+export function bundleConfig(): BundleConfig | null {
+  if (!env.BUNDLE_SOCIAL_API_KEY || !env.TOKEN_ENCRYPTION_KEY) return null
+  const baseUrl = env.BUNDLE_SOCIAL_API_BASE_URL
+  if (process.env.NODE_ENV === 'production' && !baseUrl.startsWith('https://')) {
+    console.error('BUNDLE_SOCIAL_API_BASE_URL must be HTTPS in production; Bundle.social is off.')
+    return null
+  }
+  return {
+    baseUrl,
+    apiKey: env.BUNDLE_SOCIAL_API_KEY,
+    appUrl: env.PUBLISHING_MEDIA_URL ?? appUrl(),
+    encryptionKey: parseEncryptionKey(env.TOKEN_ENCRYPTION_KEY)
+  }
 }
 
+/** The webhook signing secret, or null when Bundle.social webhooks are not set up. */
+export const bundleWebhookSecret = () =>
+  bundleConfig() && env.BUNDLE_SOCIAL_WEBHOOK_SECRET ? env.BUNDLE_SOCIAL_WEBHOOK_SECRET : null
+
 /**
- * The provider the user's posts go out through. Without Postiz on this
- * server it is always Buffer, and the database is not asked.
+ * The key the signed media links (/api/publishing-media) are signed and
+ * checked with: TOKEN_ENCRYPTION_KEY, whichever provider is set up. Null
+ * when none is (the links then answer 404, as before Postiz).
  */
-export async function activeProviderOf(userId: string): Promise<PublishingProviderId> {
-  if (!postizConfig()) return DEFAULT_PUBLISHING_PROVIDER
-  return getActiveProvider(db, userId)
+export function mediaSigningKey(): Buffer | null {
+  return (anyBufferConfig() ?? postizConfig() ?? bundleConfig())?.encryptionKey ?? null
+}
+
+/** Whether a provider besides Buffer is set up, so the choice of provider exists at all. */
+export const providerChoiceOn = () => postizConfig() !== null || bundleConfig() !== null
+
+/**
+ * The provider the identity's posts go out through (its owner's choice when
+ * it has none of its own; the user's alone without an identity). With only
+ * Buffer on this server it is always Buffer, and the database is not asked.
+ */
+export async function activeProviderOf(
+  userId: string,
+  accountId?: string | null
+): Promise<PublishingProviderId> {
+  if (!providerChoiceOn()) return DEFAULT_PUBLISHING_PROVIDER
+  return getActiveProvider(db, userId, accountId)
 }
 
 /** The platforms that can be published to through `provider` on this server. */
 export function configuredPlatformsFor(provider: PublishingProviderId): PublishingPlatformId[] {
   if (provider === 'postiz') return postizConfig() ? [...PUBLISHING_PLATFORM_IDS] : []
+  if (provider === 'bundle') return bundleConfig() ? [...PUBLISHING_PLATFORM_IDS] : []
   return Object.keys(publishConfigs()) as PublishingPlatformId[]
 }
 
@@ -166,7 +200,7 @@ export function configuredPlatformsFor(provider: PublishingProviderId): Publishi
  */
 export function isPublishingConfigured(platform?: PublishingPlatformId): boolean {
   const configs = publishConfigs()
-  if (postizConfig()) return true
+  if (providerChoiceOn()) return true
   return platform ? Boolean(configs[platform]) : Object.keys(configs).length > 0
 }
 
@@ -174,6 +208,7 @@ export function isPublishingConfigured(platform?: PublishingPlatformId): boolean
 export function publishDeps(): PublishDeps | null {
   const configs = publishConfigs()
   const postiz = postizConfig()
-  if (Object.keys(configs).length === 0 && !postiz) return null
-  return { database: db, configs, ...(postiz && { postiz }) }
+  const bundle = bundleConfig()
+  if (Object.keys(configs).length === 0 && !postiz && !bundle) return null
+  return { database: db, configs, ...(postiz && { postiz }), ...(bundle && { bundle }) }
 }

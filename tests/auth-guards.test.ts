@@ -117,6 +117,8 @@ describe('every API route checks the session first', () => {
     .filter(file => !file.includes(`${path.sep}mail${path.sep}inbound${path.sep}`))
     // Fetched by Buffer with a signed link; checked below instead.
     .filter(file => !file.includes(`${path.sep}publishing-media${path.sep}`))
+    // Called by Bundle.social with a signed body; checked below instead.
+    .filter(file => !file.includes(`${path.sep}webhooks${path.sep}bundle-social${path.sep}`))
     // The help pages' text, for docs search: as public as /docs itself, and
     // reads no account data. (Search by meaning, /api/docs/search, is checked.)
     .filter(
@@ -173,6 +175,27 @@ describe('the publishing image route checks its signed token first', () => {
         assert.ok(
           checksFirst(fn, 'verifyMediaToken'),
           `${fn.name!.text} must call verifyMediaToken() before any try block`
+        )
+      })
+    }
+  }
+})
+
+describe('the Bundle.social webhook checks its signature first', () => {
+  const routes = walk(path.join(SRC, 'app', 'api', 'webhooks', 'bundle-social'))
+    .filter(file => file.endsWith('route.ts'))
+    .map(parse)
+
+  it('finds the webhook route', () => {
+    assert.strictEqual(routes.length, 1, 'no Bundle.social webhook route found')
+  })
+
+  for (const source of routes) {
+    for (const fn of exportedFunctions(source)) {
+      it(`${relative(source.fileName)}: ${fn.name!.text}`, () => {
+        assert.ok(
+          checksFirst(fn, 'verifyWebhookSignature'),
+          `${fn.name!.text} must call verifyWebhookSignature() before any try block`
         )
       })
     }

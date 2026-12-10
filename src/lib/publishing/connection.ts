@@ -15,6 +15,7 @@ import {
 import { markBufferExpired, usableBufferToken } from './buffer/token'
 import { ConnectionError } from './errors'
 import { markPostizExpired, usablePostizKey } from './postiz/token'
+import { usableBundleTeamId } from './bundle/token'
 import {
   DEFAULT_PUBLISHING_PROVIDER,
   type PublishingProviderId
@@ -85,14 +86,15 @@ export function assertCanPublish(
     connection.status === 'disconnected' ||
     (!connection.accessToken &&
       !connection.bufferConnectionId &&
-      !connection.postizConnectionId)
+      !connection.postizConnectionId &&
+      !connection.bundleTeamRef)
   ) {
     throw new ConnectionError(say.notConnected, 'not_connected')
   }
   // A direct LinkedIn connection (before LinkedIn went through Buffer, which
   // migration 0050 disconnects) holds a LinkedIn token Buffer would refuse.
   if (
-    connection.publishingProvider !== 'postiz' &&
+    (connection.publishingProvider ?? DEFAULT_PUBLISHING_PROVIDER) === 'buffer' &&
     connection.platform === 'linkedin' &&
     !connection.bufferConnectionId
   ) {
@@ -208,10 +210,25 @@ export async function markExpired(
     accessToken: string | null
     bufferConnectionId?: string | null
     postizConnectionId?: string | null
+    bundleTeamRef?: string | null
   },
   message: string,
   now = new Date()
 ) {
+  // Bundle.social refused this one account (the app's key is not the
+  // customer's): only this connection needs reconnecting.
+  if (connection.bundleTeamRef) {
+    await database
+      .update(platformConnectionsTable)
+      .set({ status: 'expired', lastError: message, updatedAt: now })
+      .where(
+        and(
+          eq(platformConnectionsTable.id, connection.id),
+          eq(platformConnectionsTable.status, 'connected')
+        )
+      )
+    return
+  }
   // Postiz refused the organization's key: that Postiz connection, and every
   // network through it, needs reconnecting.
   if (connection.postizConnectionId) {
@@ -271,6 +288,10 @@ export async function usableAccessToken(
   now = new Date()
 ): Promise<string> {
   assertCanPublish(connection)
+  // Through Bundle.social: the identity's own team (the API key is the app's).
+  if (connection.publishingProvider === 'bundle') {
+    return usableBundleTeamId(database, connection)
+  }
   // Through the owner's Postiz organization: its key, decrypted.
   if (connection.publishingProvider === 'postiz') {
     if (!connection.postizConnectionId) {

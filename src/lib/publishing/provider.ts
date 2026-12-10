@@ -9,10 +9,12 @@ import {
   bufferXProvider,
   bufferYouTubeProvider
 } from './buffer/provider'
+import { BUNDLE_PROVIDERS } from './bundle/provider'
 import { canPublishTo, type PublishingPlatformId } from './platform'
 import { POSTIZ_PROVIDERS } from './postiz/provider'
 import {
   DEFAULT_PUBLISHING_PROVIDER,
+  type PublicationErrorCode,
   type PublishingProviderId
 } from './status'
 
@@ -79,8 +81,24 @@ export type PostizConfig = BaseConfig & {
   inlineWaitMs?: number
 }
 
-/** A platform's config: Buffer's, or Postiz's for a connection through Postiz. */
-export type PlatformConfig = BufferConfig | PostizConfig
+/**
+ * Every network through Bundle.social (./bundle, docs/BUNDLE_SOCIAL.md): the
+ * app's one API key, and where Bundle imports videos from. A connection's
+ * credential (ProviderContext.accessToken) is its identity's Bundle team id.
+ */
+export type BundleConfig = BaseConfig & {
+  /** e.g. https://api.bundle.social */
+  baseUrl: string
+  /** The organization's API key: server-side only, never sent to a browser. */
+  apiKey: string
+  /** The app's public origin, for the signed video links Bundle imports. */
+  appUrl: string
+  /** How long Publish now waits for the post to go out (default 6 s; tests 0). */
+  inlineWaitMs?: number
+}
+
+/** A platform's config: Buffer's, or Postiz's or Bundle's for a connection through them. */
+export type PlatformConfig = BufferConfig | PostizConfig | BundleConfig
 
 /** What an OAuth token request gives: Buffer's tokens. */
 export type TokenSet = {
@@ -167,6 +185,12 @@ export type PostCheck = {
   publishedAt: Date | null
   /** Why it failed, for the user. */
   error: string | null
+  /**
+   * How a failure is recorded; rejected_by_platform when absent. A provider
+   * that cannot rule out the post being out (Bundle's interrupted publish)
+   * says unknown_outcome, so it is never retried by itself.
+   */
+  errorCode?: PublicationErrorCode
 }
 
 export type PublishingProvider<C extends BaseConfig = PlatformConfig> = {
@@ -247,6 +271,12 @@ export type PublishingProvider<C extends BaseConfig = PlatformConfig> = {
       carousel?: { refs: string[]; title: string; altTexts: Array<string | null> }
       /** Only for a provider with `video`: the post is that video (a Reel, a Short). */
       video?: PostVideo
+      /**
+       * The publication's own id for the post, the same on every attempt: a
+       * provider with an idempotency key (Bundle's referenceKey) sends it, so
+       * a retry finds the post an earlier attempt made instead of a second.
+       */
+      referenceKey?: string
     }
   ) => Promise<CreatedPost>
   /** Where a `pending` post stands; only for providers that return one. */
@@ -291,6 +321,7 @@ export function providerFor(
   if (!canPublishTo(platform)) {
     throw new Error(`No publishing provider for platform "${platform}".`)
   }
+  if (via === 'bundle') return BUNDLE_PROVIDERS[platform]
   return via === 'postiz' ? POSTIZ_PROVIDERS[platform] : BUFFER_PROVIDERS[platform]
 }
 

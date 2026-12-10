@@ -158,6 +158,14 @@ export const env = createEnv({
      * in to Postiz as anyone, so keep it in server env only.
      */
     POSTIZ_JWT_SECRET: z.string().min(16).optional(),
+    // Bundle.social as a publishing provider (docs/BUNDLE_SOCIAL.md): one API
+    // key for the whole app, customers never see Bundle. Unset, it is off.
+    // Server-only: never NEXT_PUBLIC_.
+    /** The organization's API key (Bundle dashboard → API Keys). */
+    BUNDLE_SOCIAL_API_KEY: z.string().min(8).optional(),
+    BUNDLE_SOCIAL_API_BASE_URL: z.url().default('https://api.bundle.social'),
+    /** The webhook's signing secret (Bundle dashboard → Webhooks); unset, webhooks are refused. */
+    BUNDLE_SOCIAL_WEBHOOK_SECRET: z.string().min(8).optional(),
     // Inbox: our own mail server (mailserver/README.md). Every address at
     // INBOUND_EMAIL_DOMAIN (inbox.tdcai.com in production) delivers into one
     // IMAP mailbox the app reads. Unset, the inbox is off. Production refuses
@@ -243,6 +251,9 @@ export const env = createEnv({
     BUFFER_SCOPES: process.env.BUFFER_SCOPES,
     POSTIZ_BASE_URL: process.env.POSTIZ_BASE_URL || undefined,
     POSTIZ_JWT_SECRET: process.env.POSTIZ_JWT_SECRET || undefined,
+    BUNDLE_SOCIAL_API_KEY: process.env.BUNDLE_SOCIAL_API_KEY || undefined,
+    BUNDLE_SOCIAL_API_BASE_URL: process.env.BUNDLE_SOCIAL_API_BASE_URL || undefined,
+    BUNDLE_SOCIAL_WEBHOOK_SECRET: process.env.BUNDLE_SOCIAL_WEBHOOK_SECRET || undefined,
     // Empty counts as unset, so TOKEN_ENCRYPTION_KEY stands in.
     BUFFER_TOKEN_ENCRYPTION_KEY: process.env.BUFFER_TOKEN_ENCRYPTION_KEY || undefined,
     // LINKEDIN_TOKEN_ENCRYPTION_KEY is its old name, still read so existing

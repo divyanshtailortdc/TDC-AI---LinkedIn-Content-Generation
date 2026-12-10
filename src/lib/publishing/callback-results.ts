@@ -17,7 +17,16 @@ const MESSAGES = {
     `Publishing to ${name} is not set up on this server.`,
   // Postiz: the account is connected, but several fit this identity.
   choose_account: (name: string) =>
-    `${name} is connected. Several accounts fit this identity: choose the one to publish to below.`
+    `${name} is connected. Several accounts fit this identity: choose the one to publish to below.`,
+  // Direct connect: signed in, but a page, channel or profile must be picked.
+  choose_channel: (name: string) =>
+    `${name} is signed in. Choose the page or channel to publish to below.`,
+  no_pages: (name: string) =>
+    `${name} was not connected: no page or account you manage could be found. Check you are signed in to the right account, select every page on the permission screen, and try again.`,
+  already_connected: (name: string) =>
+    `${name} is already connected for this identity. Disconnect it first to connect a different account.`,
+  not_professional: (name: string) =>
+    `${name} was not connected: it must be a professional (business or creator) account. Switch it in the Instagram app, then try again.`
 } as const
 
 export type CallbackResult = keyof typeof MESSAGES
@@ -54,3 +63,12 @@ const POSTIZ_MESSAGES: Partial<Record<CallbackResult, (name: string) => string>>
 /** The message for `result` on the Postiz card. */
 export const postizCallbackMessage = (result: CallbackResult, networkName: string) =>
   (POSTIZ_MESSAGES[result] ?? MESSAGES[result])(networkName)
+
+/** Where they differ for Direct connect; `name` is the network's. */
+const BUNDLE_MESSAGES: Partial<Record<CallbackResult, (name: string) => string>> = {
+  connected: name => `${name} is connected and ready to publish for this identity.`
+}
+
+/** The message for `result` on the Social accounts card. */
+export const bundleCallbackMessage = (result: CallbackResult, networkName: string) =>
+  (BUNDLE_MESSAGES[result] ?? MESSAGES[result])(networkName)
