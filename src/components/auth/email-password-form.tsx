@@ -48,9 +48,10 @@ const FIELD_OF_CODE: Record<string, Field> = {
 
 /**
  * Signs in with an email and password, or makes a new account with them
- * (`mode`), then goes to `next`. An account whose address is not confirmed
- * yet (just made, or never confirmed) gets an emailed code instead:
- * `onVerify` shows the code screen.
+ * (`mode`), then goes to `next`. While email verification is disabled in
+ * src/lib/auth.ts, both sign-up and sign-in enter the app immediately; if
+ * `EMAIL_NOT_VERIFIED` is returned when verification is enabled, `onVerify`
+ * shows the code screen.
  *
  * Each field is checked when it is left and on submit, with the server's own
  * rules (src/lib/auth-email.ts, src/lib/auth-password.ts), and its problem
@@ -68,7 +69,7 @@ export function EmailPasswordForm({
   next: string
   onError: (message: string | null) => void
   /** A code was emailed to this address; it must be entered to go on. */
-  onVerify: (email: string) => void
+  onVerify?: (email: string) => void
 }) {
   const id = useId()
   const [pending, setPending] = useState(false)
@@ -143,16 +144,13 @@ export function EmailPasswordForm({
         })
       : await authClient.signIn.email({ email, password })
 
-    if (!error && !signingUp) {
+    if (!error) {
       enterApp(next)
       return
     }
     setPending(false)
-    // A new account never signs in straight away (requireEmailVerification):
-    // its code was sent. Signing in with the right password for an address
-    // not confirmed yet sends a new code (src/lib/auth.ts, sendOnSignIn).
-    if (!error || (!signingUp && error.code === 'EMAIL_NOT_VERIFIED')) {
-      onVerify(email)
+    if (!signingUp && error.code === 'EMAIL_NOT_VERIFIED') {
+      onVerify?.(email)
       return
     }
     const message = authErrorMessage(

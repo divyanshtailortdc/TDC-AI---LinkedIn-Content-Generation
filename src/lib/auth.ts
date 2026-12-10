@@ -152,15 +152,16 @@ export const auth = betterAuth({
     })
   },
 
-  // Email and password sign-up and sign-in. The address must be confirmed
-  // with an emailed code (emailOTP below) before any session: sign-up makes
-  // the account and sends a code, signing in before confirming sends a new
-  // one (and answers EMAIL_NOT_VERIFIED), and entering the code confirms the
-  // address and signs in. src/lib/session.ts also treats an unconfirmed
-  // user's older session as signed out.
+  // Email and password sign-up and sign-in. OTP verification on sign-up and
+  // sign-in is temporarily disabled until production SMTP is configured: new
+  // accounts sign in immediately with emailVerified: false, and
+  // src/lib/session.ts accepts unverified sessions. Set
+  // requireEmailVerification, sendOnSignUp and sendOnSignIn back to true
+  // (and restore the emailVerified check in src/lib/session.ts) once SMTP
+  // is ready.
   emailAndPassword: {
     enabled: true,
-    requireEmailVerification: true,
+    requireEmailVerification: false,
     minPasswordLength: PASSWORD_MIN_LENGTH,
     maxPasswordLength: PASSWORD_MAX_LENGTH,
     // A new password signs out everywhere else.
@@ -171,8 +172,8 @@ export const auth = betterAuth({
   },
 
   emailVerification: {
-    sendOnSignUp: true,
-    sendOnSignIn: true,
+    sendOnSignUp: false,
+    sendOnSignIn: false,
     // The right code signs in, so the user does not type the password again.
     autoSignInAfterVerification: true
   },
