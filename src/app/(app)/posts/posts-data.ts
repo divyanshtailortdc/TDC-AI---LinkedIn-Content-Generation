@@ -348,6 +348,7 @@ export async function loadPostsPage(
             hasLogo: Boolean((media.metadata as any)?.logo),
             reviewChecked: Boolean((media.metadata as any)?.review?.checked),
             usedReference: Boolean((media.metadata as any)?.usedReference),
+            fromProduct: Boolean((media.metadata as any)?.product),
             imageStyle: isImageStyleChoice((media.metadata as any)?.imageStyle)
               ? (media.metadata as any).imageStyle
               : undefined

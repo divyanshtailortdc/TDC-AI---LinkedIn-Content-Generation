@@ -65,6 +65,26 @@ export const env = createEnv({
     // both its id and secret are set.
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    // Outgoing email (src/lib/email/smtp.ts): sign-up and sign-in codes and
+    // password reset codes (docs/AUTHENTICATION.md, "Email (SMTP)").
+    // Production: Google Workspace, smtp.gmail.com, 587 (STARTTLS), the
+    // mailbox and its App Password; always TLS and signed in.
+    // Development: smtp4dev (local-deploy/compose.yaml), localhost:5025,
+    // without SMTP_USER. Unset in development, nothing is sent.
+    SMTP_HOST: z.string().optional(),
+    /** 587 is STARTTLS, 465 is TLS from the start. */
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASSWORD: z.string().optional(),
+    /** The sender, e.g. `TDC Commerce <noreply@tdccommerce.com>`. */
+    SMTP_FROM: z.string().optional(),
+    /** Local only: the CA that signed a self-signed server certificate. */
+    SMTP_TLS_CA_FILE: z.string().optional(),
+    /**
+     * Most emails sent in any 24 hours (src/lib/email/daily-limit.ts); under
+     * Google Workspace's own limit of about 2000 a day.
+     */
+    SMTP_DAILY_LIMIT: z.coerce.number().int().positive().default(1500),
     /** 32 bytes, base64: encrypts publishing tokens at rest. openssl rand -base64 32 */
     TOKEN_ENCRYPTION_KEY: z
       .string()
@@ -202,6 +222,13 @@ export const env = createEnv({
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL,
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    SMTP_HOST: process.env.SMTP_HOST,
+    SMTP_PORT: process.env.SMTP_PORT,
+    SMTP_USER: process.env.SMTP_USER,
+    SMTP_PASSWORD: process.env.SMTP_PASSWORD,
+    SMTP_FROM: process.env.SMTP_FROM,
+    SMTP_TLS_CA_FILE: process.env.SMTP_TLS_CA_FILE,
+    SMTP_DAILY_LIMIT: process.env.SMTP_DAILY_LIMIT,
     X_PUBLISHING: process.env.X_PUBLISHING,
     LINKEDIN_PUBLISHING: process.env.LINKEDIN_PUBLISHING,
     THREADS_PUBLISHING: process.env.THREADS_PUBLISHING,

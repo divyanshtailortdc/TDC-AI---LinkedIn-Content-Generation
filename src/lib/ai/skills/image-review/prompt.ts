@@ -28,7 +28,21 @@ The second attached image is a reference the reviewer chose. The first image was
           : ''
       } Check only the first image against the rules; the reference is for comparison.`
     : ''
-  return `Check the ${input.reference ? 'first ' : ''}attached image, generated for the social media post below.
+  // What it was made from, and should keep: only with no reference.
+  const source = input.reference ? undefined : input.source?.kind
+  const sourceSection =
+    source === 'edit'
+      ? `
+
+SOURCE IMAGE
+The second attached image is the image the first was edited from. Lettering, labels, logos and brand names already in it are expected in the first image when they keep the same wording: do not list those as unintended text or as brand marks. List only lettering or marks that are new, or that were changed, garbled or misspelt in the edit. Check only the first image; the source is for comparison.`
+      : source === 'product'
+        ? `
+
+PRODUCT PHOTO
+The second attached image is a photo of the real product the first image shows. The product's own printed labels, logos and brand names are expected in the first image when they match the photo: do not list those as unintended text or as brand marks. List any that were changed, garbled or misspelt, and any other lettering or marks. Check only the first image; the photo is for comparison.`
+        : ''
+  return `Check the ${input.reference || source ? 'first ' : ''}attached image, generated for the social media post below.
 
 THE POST
 """
@@ -41,12 +55,14 @@ ${input.concept.trim()}
 LETTERING ALLOWED
 ${
   headline
-    ? `Only the headline "${headline}", spelled exactly like that. Any other lettering is unintended.`
-    : 'None. Any lettering at all is unintended.'
+    ? `Only the headline "${headline}", spelled exactly like that${source ? ', and what the section below allows' : ''}. Any other lettering is unintended.`
+    : source
+      ? 'Only what the section below allows. Any other lettering is unintended.'
+      : 'None. Any lettering at all is unintended.'
 }
 
 BRAND
-${input.brand?.trim() || 'No brand colours were set.'}${reference}
+${input.brand?.trim() || 'No brand colours were set.'}${reference}${sourceSection}
 ${
   input.style
     ? `
@@ -57,8 +73,10 @@ ${imageStyleLabel(input.style)}: it should look like ${STYLE_LOOKS[input.style]}
 }
 ${
   input.logoCorner
-    ? `The brand's real logo has been laid over the ${input.logoCorner} corner. That logo is expected: do not list its lettering as unintended text or as a brand mark. Say whether it overlaps or hides part of the headline, a face or a key object. Any other logo, emblem, wordmark, brand or company name drawn anywhere else is a defect, however plausible it looks.`
-    : "The brand's real logo is added by code after this check, so any logo, emblem, wordmark, brand or company name already drawn in the image is a defect, however plausible it looks."
+    ? `The brand's real logo has been laid over the ${input.logoCorner} corner. That logo is expected: do not list its lettering as unintended text or as a brand mark. Say whether it overlaps or hides part of the headline, a face or a key object. ${source ? 'Apart from what the section above allows, any' : 'Any'} other logo, emblem, wordmark, brand or company name drawn anywhere else is a defect, however plausible it looks.`
+    : source
+      ? "Apart from what the section above allows, any logo, emblem, wordmark, brand or company name drawn in the image is a defect, however plausible it looks."
+      : "The brand's real logo is added by code after this check, so any logo, emblem, wordmark, brand or company name already drawn in the image is a defect, however plausible it looks."
 }
 
 Transcribe all the text you can see, letter by letter.`

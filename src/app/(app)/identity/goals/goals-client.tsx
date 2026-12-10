@@ -6,7 +6,8 @@ import {
 } from '@/components/ai-setup/draft-store'
 import { PrefillBanner } from '@/components/ai-setup/prefill-banner'
 import { useSectionPrefill } from '@/components/ai-setup/use-section-prefill'
-import { ConfirmPopover } from '@/components/confirm-popover'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Menu } from '@/app/(app)/blogs/[id]/menu'
 import {
   GenerateRunDialog,
   type RunPickerData
@@ -38,12 +39,14 @@ import {
 import { cn } from '@/lib/cn'
 import { PAGE_SIZE, paginate } from '@/lib/pagination'
 import {
+  ArrowRight,
   CheckSquare,
   Compass,
   Edit2,
   Link as LinkIcon,
   Loader2,
   MessageSquare,
+  MoreHorizontal,
   Play,
   Plus,
   Sparkles,
@@ -144,6 +147,8 @@ export function GoalsClient({
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [actionId, setActionId] = useState<string | null>(null)
+  // The goal whose Delete was picked from its menu, waiting on the confirm.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null)
   // The goal being edited is already on screen in the form; listing it again
@@ -492,6 +497,15 @@ export function GoalsClient({
     }
   }
 
+  const cancelForm = () => {
+    resetForm()
+    setShowNewGoal(false)
+  }
+  // "Goal #3" in the edit form's header: its place in creation order.
+  const editingGoalIndex = parsedGoals.findIndex(g => g.id === editingGoalId)
+  const editingGoalNumber =
+    editingGoalIndex >= 0 ? parsedGoals.length - editingGoalIndex : null
+
   // The setup frame shows the step's title and description; its actions sit
   // at the top of the step instead of in a page header.
   const hasActions = !isEditing || !showNewGoal || activeCount > 0
@@ -635,165 +649,193 @@ export function GoalsClient({
         </div>
       )}
 
-      {/* New Goal Form */}
+      {/* New / Edit Goal Form */}
       {showNewGoal && (
         <form
           onSubmit={handleSubmit}
-          className="border-border bg-surface space-y-6 rounded-xl border p-6"
+          className="border-border bg-surface overflow-hidden rounded-xl border"
         >
-          <div className="border-border flex items-center justify-between border-b pb-3">
-            <h2 className="text-foreground flex items-center gap-2 text-base font-semibold">
-              <Compass className="text-accent h-4 w-4" />
-              {editingGoalId ? 'Edit Goal' : 'New Goal'}
-            </h2>
+          <div className="border-border flex items-center justify-between gap-3 border-b px-5 py-4 sm:px-6">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h2 className="text-foreground flex items-center gap-2 text-base font-semibold">
+                {editingGoalId ? (
+                  <Edit2 className="text-muted h-4 w-4" />
+                ) : (
+                  <Compass className="text-muted h-4 w-4" />
+                )}
+                {editingGoalId ? 'Edit Goal' : 'New Goal'}
+              </h2>
+              <span className="border-border text-muted rounded-full border px-2 py-0.5 text-[11px] font-medium">
+                {editingGoalNumber ? `Goal #${editingGoalNumber} · ` : ''}
+                {OBJECTIVE_LABELS[objectiveType]?.split(' (')[0] ??
+                  objectiveType}
+              </span>
+            </div>
             {initialGoals.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  resetForm()
-                  setShowNewGoal(false)
-                }}
-                className="text-muted hover:text-foreground text-xs"
+                onClick={cancelForm}
+                className="text-muted hover:text-foreground shrink-0 text-xs font-medium"
               >
                 Cancel
               </button>
             )}
           </div>
 
-          {/* Title & Objective */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="text-foreground mb-1 block text-xs font-medium">
-                Goal Title{' '}
-                <span className="text-rose-600 dark:text-rose-400">*</span>
-              </label>
-              <TextField
-                value={title}
-                onChange={e => setTitle(e.target.value)}
-                placeholder="e.g. Become known for our core expertise"
+          <div className="space-y-5 px-5 py-5 sm:px-6">
+            {/* Title & Objective */}
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <FormField
+                label="Goal Title"
+                hint="What you want to achieve with your posts"
                 required
-              />
-            </div>
-
-            <div>
-              <label className="text-foreground mb-1 block text-xs font-medium">
-                Objective
-              </label>
-              <Select
-                value={objectiveType}
-                onChange={e =>
-                  setObjectiveType(
-                    e.target.value as GoalPayload['objectiveType']
-                  )
-                }
               >
-                {/* This identity's objectives, and a saved goal's own
-                    when it is from the other set. */}
-                {OBJECTIVES.filter(
-                  o => objectiveChoices.includes(o.value) || o.value === objectiveType
-                ).map(o => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
+                <TextField
+                  value={title}
+                  onChange={e => setTitle(e.target.value)}
+                  placeholder="e.g. Become known for our core expertise"
+                  required
+                />
+              </FormField>
 
-          {/* Where its posts go: offered once there is a choice. */}
-          {(platforms.length > 1 || goalPlatforms.length > 0) && (
-            <GoalPlatformsPicker
-              platforms={PLATFORM_IDS.filter(
-                p => platforms.includes(p) || goalPlatforms.includes(p)
-              )}
-              value={goalPlatforms}
-              onChange={setGoalPlatforms}
-            />
-          )}
-
-          {/* The One Key Message to Land */}
-          <div className="border-accent/30 bg-accent/5 space-y-1.5 rounded-xl border p-4">
-            <label className="text-accent block text-xs font-bold tracking-wider uppercase">
-              Key Message{' '}
-              <span className="text-rose-600 dark:text-rose-400">*</span>
-            </label>
-
-            <TextArea
-              rows={2}
-              maxRows={10}
-              value={keyMessage}
-              onChange={e => setKeyMessage(e.target.value)}
-              required
-              placeholder="e.g. Most teams fix this problem with more tools; the real fix is a simpler process."
-              className="bg-surface p-3"
-            />
-          </div>
-
-          {/* CTA & Link */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="text-foreground mb-1 block text-xs font-medium">
-                Call to Action (Optional)
-              </label>
-              <TextField
-                value={desiredAction}
-                onChange={e => setDesiredAction(e.target.value)}
-                placeholder="e.g. Comment with your experience"
-              />
-            </div>
-
-            <div>
-              <label className="text-foreground mb-1 block text-xs font-medium">
-                Link to Share (Optional)
-              </label>
-              <input
-                type="url"
-                value={targetUrl}
-                onChange={e => setTargetUrl(e.target.value)}
-                placeholder="https://example.com/page"
-                className={FIELD_CLASS}
-              />
-              {/* The placement only matters once there is a link to place. */}
-              {targetUrl.trim() && (
-                <div className="mt-3">
-                  <label className="text-foreground mb-1 block text-xs font-medium">
-                    Links Go In
-                  </label>
-                  <Select
-                    value={linkStrategy}
-                    onChange={e =>
-                      setLinkStrategy(
-                        e.target.value as GoalPayload['linkStrategy']
-                      )
-                    }
-                  >
-                    <option value="first_comment">
-                      First comment (better reach)
+              <FormField
+                label="Objective"
+                hint="The kind of result the posts aim for"
+                required
+              >
+                <Select
+                  value={objectiveType}
+                  onChange={e =>
+                    setObjectiveType(
+                      e.target.value as GoalPayload['objectiveType']
+                    )
+                  }
+                >
+                  {/* This identity's objectives, and a saved goal's own
+                      when it is from the other set. */}
+                  {OBJECTIVES.filter(
+                    o =>
+                      objectiveChoices.includes(o.value) ||
+                      o.value === objectiveType
+                  ).map(o => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
                     </option>
-                    <option value="body">Post body</option>
-                  </Select>
+                  ))}
+                </Select>
+              </FormField>
+            </div>
+
+            {/* Where its posts go: offered once there is a choice. */}
+            {(platforms.length > 1 || goalPlatforms.length > 0) && (
+              <GoalPlatformsPicker
+                platforms={PLATFORM_IDS.filter(
+                  p => platforms.includes(p) || goalPlatforms.includes(p)
+                )}
+                value={goalPlatforms}
+                onChange={setGoalPlatforms}
+              />
+            )}
+
+            <FormField
+              label="Key Message"
+              hint="The one belief every post for this goal should leave readers with"
+              required
+            >
+              <TextArea
+                rows={3}
+                maxRows={10}
+                value={keyMessage}
+                onChange={e => setKeyMessage(e.target.value)}
+                required
+                placeholder="e.g. Most teams fix this problem with more tools; the real fix is a simpler process."
+              />
+            </FormField>
+
+            {/* CTA & Link */}
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <FormField label="Call to Action" optional>
+                <div className="relative">
+                  <MessageSquare className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                  <input
+                    value={desiredAction}
+                    onChange={e => setDesiredAction(e.target.value)}
+                    placeholder="e.g. Comment with your experience"
+                    className={cn(FIELD_CLASS, 'pl-9')}
+                  />
                 </div>
-              )}
+              </FormField>
+
+              <FormField label="Link to Share" optional>
+                <div className="relative">
+                  <LinkIcon className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                  <input
+                    type="url"
+                    value={targetUrl}
+                    onChange={e => setTargetUrl(e.target.value)}
+                    placeholder="https://example.com/page"
+                    className={cn(FIELD_CLASS, 'pl-9')}
+                  />
+                </div>
+                {/* The placement only matters once there is a link to place. */}
+                {targetUrl.trim() && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="text-muted shrink-0 text-xs">
+                      Put the link in
+                    </span>
+                    <Select
+                      value={linkStrategy}
+                      onChange={e =>
+                        setLinkStrategy(
+                          e.target.value as GoalPayload['linkStrategy']
+                        )
+                      }
+                    >
+                      <option value="first_comment">
+                        First comment (better reach)
+                      </option>
+                      <option value="body">Post body</option>
+                    </Select>
+                  </div>
+                )}
+              </FormField>
             </div>
           </div>
 
-          <div className="border-border flex justify-end gap-2 border-t pt-3">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="bg-accent hover:bg-accent-hover text-background flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors disabled:opacity-50"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Saving goal…
-                </>
-              ) : editingGoalId ? (
-                'Update Goal →'
-              ) : (
-                'Save Goal →'
+          <div className="border-border bg-surface-hover/30 flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3.5 sm:px-6">
+            <p className="text-muted text-xs">
+              Fields marked{' '}
+              <span className="text-rose-600 dark:text-rose-400">*</span> are
+              required
+            </p>
+            <div className="flex items-center gap-2">
+              {initialGoals.length > 0 && (
+                <button
+                  type="button"
+                  onClick={cancelForm}
+                  className="border-border text-foreground hover:bg-surface-hover flex h-8 items-center rounded-lg border px-3.5 text-[13px] font-medium transition-colors"
+                >
+                  Cancel
+                </button>
               )}
-            </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="bg-accent hover:bg-accent-hover text-background flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors disabled:opacity-50"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Saving goal…
+                  </>
+                ) : (
+                  <>
+                    {editingGoalId ? 'Update Goal' : 'Save Goal'}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </form>
       )}
@@ -801,54 +843,37 @@ export function GoalsClient({
       {/* Goals List — hidden while editing */}
       {!isEditing && (
         <div ref={goalListRef} className="scroll-mt-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
-            <div className="flex items-center gap-3">
-              <h2 className="text-foreground flex items-center gap-2 text-base font-semibold">
-                <Target className="text-accent h-4 w-4" />
-                Your Goals ({parsedGoals.length})
-              </h2>
-              {selectedActiveCount > 0 && (
-                <span className="rounded-full bg-accent/10 px-2.5 py-0.5 text-xs font-semibold text-accent">
-                  {selectedActiveCount} selected
-                </span>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-foreground flex items-center gap-2 text-base font-semibold">
+              <Target className="text-accent h-4 w-4" />
+              Your Goals
+              <span className="bg-surface-hover text-muted rounded-full px-2 py-0.5 text-xs font-medium tabular-nums">
+                {parsedGoals.length}
+              </span>
+            </h2>
 
             {activeCount > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={
-                    selectedActiveCount === activeCount
-                      ? deselectAll
-                      : selectAllActive
-                  }
-                  className="border-border text-foreground hover:bg-surface-hover flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer"
-                >
-                  {/* Reads like a checkbox: empty, partly or fully ticked. */}
-                  {selectedActiveCount === activeCount ? (
-                    <CheckSquare className="text-accent h-3.5 w-3.5" />
-                  ) : selectedActiveCount > 0 ? (
-                    <SquareMinus className="text-accent h-3.5 w-3.5" />
-                  ) : (
-                    <Square className="text-muted h-3.5 w-3.5" />
-                  )}
-                  {selectedActiveCount === activeCount
-                    ? 'Deselect all'
-                    : `Select all active (${activeCount})`}
-                </button>
-                {/* With every goal ticked, Deselect all already clears. */}
-                {selectedActiveCount > 0 &&
-                  selectedActiveCount < activeCount && (
-                    <button
-                      type="button"
-                      onClick={deselectAll}
-                      className="text-muted hover:text-foreground text-xs font-medium px-2 py-1 transition-colors cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
-              </div>
+              <button
+                type="button"
+                onClick={
+                  selectedActiveCount === activeCount
+                    ? deselectAll
+                    : selectAllActive
+                }
+                className="border-border text-foreground hover:bg-surface-hover flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors"
+              >
+                {/* Reads like a checkbox: empty, partly or fully ticked. */}
+                {selectedActiveCount === activeCount ? (
+                  <CheckSquare className="text-accent h-3.5 w-3.5" />
+                ) : selectedActiveCount > 0 ? (
+                  <SquareMinus className="text-accent h-3.5 w-3.5" />
+                ) : (
+                  <Square className="text-muted h-3.5 w-3.5" />
+                )}
+                {selectedActiveCount === activeCount
+                  ? 'Deselect all'
+                  : `Select all (${activeCount})`}
+              </button>
             )}
           </div>
 
@@ -863,24 +888,39 @@ export function GoalsClient({
               </p>
             </div>
           ) : (
-            <div className="space-y-4 pb-20">
-              {pageGoals.map(g => {
-                const isSelected = selectedGoalIds.includes(g.id)
-                return (
-                  <div
-                    key={g.id}
-                    className={cn(
-                      'relative space-y-4 rounded-xl border p-5 transition-colors',
-                      isSelected
-                        ? 'border-brand/60 bg-brand/5'
-                        : g.isActive
-                          ? 'border-border bg-surface'
-                          : 'border-border bg-surface/50'
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                        {/* Ticks the goal for a run; a paused goal can't be ticked. */}
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {pageGoals.map(g => {
+                  const isSelected = selectedGoalIds.includes(g.id)
+                  const busy = actionId === g.id
+                  return (
+                    <div
+                      key={g.id}
+                      // A click anywhere on an active card ticks it; its own
+                      // buttons and the checkbox keep their click.
+                      onClick={e => {
+                        if (!g.isActive) return
+                        if (
+                          (e.target as HTMLElement).closest(
+                            'button, a, input, label, [role="menu"]'
+                          )
+                        ) {
+                          return
+                        }
+                        toggleGoalSelection(g.id)
+                      }}
+                      className={cn(
+                        'flex min-w-0 flex-col rounded-xl border p-5 transition-colors',
+                        isSelected
+                          ? 'border-brand/60 bg-brand/5 ring-brand/30 ring-1'
+                          : g.isActive
+                            ? 'border-border bg-surface hover:border-foreground/20'
+                            : 'border-border bg-surface/50',
+                        g.isActive && 'cursor-pointer'
+                      )}
+                    >
+                      {/* Checkbox, objective and the card's menu */}
+                      <div className="flex items-center gap-2.5">
                         <label
                           className={cn(
                             '-m-1.5 flex shrink-0 p-1.5',
@@ -900,157 +940,119 @@ export function GoalsClient({
                             disabled={!g.isActive}
                             onChange={() => toggleGoalSelection(g.id)}
                             aria-label={`Select ${g.displayTitle}`}
-                            className="accent-brand mt-1 h-4 w-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                            className="accent-brand h-4 w-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                           />
                         </label>
-
-                        <div
-                          className={cn(
-                            'min-w-0 flex-1',
-                            !g.isActive && 'opacity-70'
-                          )}
-                        >
-                          <div className="mb-1 flex flex-wrap items-center gap-2">
-                            <span className="bg-accent/10 text-accent rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase">
-                              {g.objectiveType.replace(/_/g, ' ')}
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                          <ObjectiveBadge objective={g.objectiveType} />
+                          {!g.isActive && (
+                            <span className="bg-surface-hover text-muted rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase">
+                              Paused
                             </span>
-                            <h3 className="text-foreground text-base font-semibold">
-                              {g.displayTitle}
-                            </h3>
-                            {!g.isActive && (
-                              <span className="bg-surface-hover text-muted rounded-full px-2 py-0.5 text-[11px] font-medium">
-                                Paused
+                          )}
+                          {goalPlatformsLabel(g.platforms) && (
+                            <span className="border-border text-muted rounded-full border px-2 py-0.5 text-[10px] font-medium">
+                              {goalPlatformsLabel(g.platforms)}
+                            </span>
+                          )}
+                        </div>
+                        {busy || generatingGoalId === g.id ? (
+                          <Loader2 className="text-muted h-4 w-4 shrink-0 animate-spin" />
+                        ) : (
+                          <Menu
+                            label={`Actions for ${g.displayTitle}`}
+                            iconOnly
+                            icon={<MoreHorizontal aria-hidden className="h-4 w-4" />}
+                            items={[
+                              g.isActive
+                                ? {
+                                    label: 'Generate ideas for this goal',
+                                    icon: <Wand2 aria-hidden className="h-4 w-4" />,
+                                    disabled:
+                                      generatingGoalId !== null || isSuggesting,
+                                    onSelect: () =>
+                                      void handleGenerateForSingleGoal(g.id)
+                                  }
+                                : {
+                                    label: 'Resume goal',
+                                    icon: <Play aria-hidden className="h-4 w-4" />,
+                                    onSelect: () => void handleResume(g.id)
+                                  },
+                              {
+                                label: 'Edit goal',
+                                icon: <Edit2 aria-hidden className="h-4 w-4" />,
+                                onSelect: () => handleEdit(g)
+                              },
+                              {
+                                label: 'Delete goal',
+                                icon: <Trash2 aria-hidden className="h-4 w-4" />,
+                                tone: 'danger',
+                                onSelect: () => setConfirmDeleteId(g.id)
+                              }
+                            ]}
+                          />
+                        )}
+                      </div>
+
+                      <div
+                        className={cn(
+                          'flex min-w-0 flex-1 flex-col',
+                          !g.isActive && 'opacity-70'
+                        )}
+                      >
+                        <h3 className="text-foreground mt-4 text-xl leading-tight font-bold tracking-tight break-words sm:text-2xl">
+                          {g.displayTitle}
+                        </h3>
+
+                        {g.keyMessage && (
+                          <div className="mt-4 text-sm leading-relaxed">
+                            <p className="text-foreground font-semibold">
+                              Key Message:
+                            </p>
+                            <p className="text-foreground/80 mt-0.5 break-words">
+                              &quot;{g.keyMessage}&quot;
+                            </p>
+                          </div>
+                        )}
+
+                        {/* What the reader should do, then how far it has got */}
+                        <div className="mt-auto space-y-3 pt-5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {g.desiredAction ? (
+                              <span className="border-border bg-surface-hover/50 text-foreground inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs">
+                                <MessageSquare className="text-muted h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">
+                                  CTA: {g.desiredAction}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-muted text-xs">
+                                No CTA added
                               </span>
                             )}
-                            {goalPlatformsLabel(g.platforms) && (
-                              <span className="border-border text-muted rounded-full border px-2 py-0.5 text-[11px] font-medium">
-                                {goalPlatformsLabel(g.platforms)}
+                            {g.targetUrl && (
+                              <span
+                                className="border-border text-muted inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs"
+                                title={`${g.targetUrl} · ${
+                                  g.linkStrategy === 'body'
+                                    ? 'in post body'
+                                    : 'in first comment'
+                                }`}
+                              >
+                                <LinkIcon className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">{g.targetUrl}</span>
                               </span>
                             )}
                           </div>
-
-                          {/* Key Message Box */}
-                          {g.keyMessage && (
-                            <div className="border-accent/20 bg-accent/5 mt-3 space-y-1 rounded-lg border p-3 text-xs">
-                              <span className="text-accent text-[10px] font-semibold tracking-wide uppercase">
-                                Key Message:
-                              </span>
-                              <p className="text-foreground leading-relaxed font-medium">
-                                &quot;{g.keyMessage}&quot;
-                              </p>
-                            </div>
-                          )}
-
-                          {(g.desiredAction || g.targetUrl) && (
-                            <div className="text-muted mt-3 flex flex-wrap items-center gap-4 text-xs">
-                              {g.desiredAction && (
-                                <span className="flex items-center gap-1">
-                                  <MessageSquare className="text-accent h-3.5 w-3.5" />
-                                  CTA: {g.desiredAction}
-                                </span>
-                              )}
-                              {g.targetUrl && (
-                                <span className="flex min-w-0 items-center gap-1">
-                                  <LinkIcon className="h-3.5 w-3.5 shrink-0" />
-                                  <span className="truncate">
-                                    {g.targetUrl}
-                                  </span>
-                                  <span className="shrink-0">
-                                    ·{' '}
-                                    {g.linkStrategy === 'body'
-                                      ? 'in post body'
-                                      : 'in first comment'}
-                                  </span>
-                                </span>
-                              )}
-                            </div>
-                          )}
+                          <p className="text-muted text-[11px] tabular-nums">
+                            {usageLabel(usage[g.id])}
+                          </p>
                         </div>
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => handleEdit(g)}
-                          disabled={actionId === g.id}
-                          className="text-muted hover:text-accent p-1 transition-colors"
-                          title="Edit goal"
-                          aria-label={`Edit ${g.displayTitle}`}
-                        >
-                          <Edit2 className="h-4 w-4" />
-                        </button>
-
-                        <ConfirmPopover
-                          title="Delete this goal?"
-                          description={
-                            (usage[g.id]?.ideas ?? 0) > 0
-                              ? 'The goal will be permanently removed. Ideas already made for it keep its message, so their posts still land it.'
-                              : 'The goal will be permanently removed.'
-                          }
-                          confirmLabel="Delete"
-                          onConfirm={() => handleDelete(g.id)}
-                          disabled={actionId === g.id}
-                        >
-                          <button
-                            type="button"
-                            disabled={actionId === g.id}
-                            className="text-muted p-1 transition-colors hover:text-rose-500"
-                            title="Delete goal"
-                            aria-label={`Delete ${g.displayTitle}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </ConfirmPopover>
-                      </div>
                     </div>
-
-                    <div className="border-border flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-                      <p className="text-muted text-xs tabular-nums">
-                        {usageLabel(usage[g.id])}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        {!g.isActive && (
-                          <button
-                            type="button"
-                            disabled={actionId === g.id}
-                            onClick={() => handleResume(g.id)}
-                            className="border-border text-foreground hover:bg-surface-hover inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-                            title="Paused goals are left out of runs and the schedule. Resume to use this goal again."
-                          >
-                            {actionId === g.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Play className="h-3.5 w-3.5" />
-                            )}
-                            Resume goal
-                          </button>
-                        )}
-                        {g.isActive && (
-                          <button
-                            type="button"
-                            disabled={generatingGoalId !== null || isSuggesting}
-                            onClick={() => handleGenerateForSingleGoal(g.id)}
-                            className="border-border text-foreground hover:bg-surface-hover inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-                            title="Generate ideas for this goal only"
-                          >
-                            {generatingGoalId === g.id ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Generating…
-                              </>
-                            ) : (
-                              <>
-                                <Wand2 className="h-3.5 w-3.5" />
-                                Generate ideas
-                              </>
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
               <Pagination
                 {...goalPageInfo}
                 noun="goals"
@@ -1061,7 +1063,96 @@ export function GoalsClient({
           )}
         </div>
       )}
+
+      {confirmDeleteId && (
+        <ConfirmDialog
+          title="Delete this goal?"
+          description={
+            (usage[confirmDeleteId]?.ideas ?? 0) > 0
+              ? 'The goal will be permanently removed. Ideas already made for it keep its message, so their posts still land it.'
+              : 'The goal will be permanently removed.'
+          }
+          confirmLabel="Delete"
+          pendingLabel="Deleting…"
+          pending={actionId === confirmDeleteId}
+          onCancel={() => setConfirmDeleteId(null)}
+          onConfirm={async () => {
+            await handleDelete(confirmDeleteId)
+            setConfirmDeleteId(null)
+          }}
+        />
+      )}
+
+      {/* Selection bar, pinned to the bottom of the step while it scrolls */}
+      {!isEditing && activeCount > 0 && (
+        <div className="border-border bg-surface/95 sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t px-4 py-3 backdrop-blur sm:-mx-6 sm:-mb-5 sm:px-6">
+          <p className="text-sm">
+            <span className="text-foreground font-semibold tabular-nums">
+              {selectedActiveCount > 0
+                ? `${selectedActiveCount} goal${selectedActiveCount === 1 ? '' : 's'} selected`
+                : 'No goals selected'}
+            </span>
+            <span className="text-muted hidden sm:inline">
+              {' '}
+              ·{' '}
+              {selectedActiveCount > 0
+                ? 'Generate ideas for the goals you picked'
+                : 'Pick goals, or generate for all active goals'}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={handleGenerateForSelected}
+            className="bg-accent hover:bg-accent-hover text-background flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors"
+          >
+            {selectedActiveCount > 0
+              ? `Generate Ideas (${selectedActiveCount} selected)`
+              : `Generate Ideas (all ${activeCount})`}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
+  )
+}
+
+/**
+ * The objective as a coloured pill, one colour per objective, so goals with
+ * different aims tell apart at a glance.
+ */
+const OBJECTIVE_BADGE: Record<string, string> = {
+  lead_gen:
+    'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  authority: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  awareness:
+    'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+  engagement:
+    'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+  recruiting:
+    'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  community: 'border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300',
+  grow_audience:
+    'border-pink-500/30 bg-pink-500/10 text-pink-700 dark:text-pink-300',
+  entertain:
+    'border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300',
+  promote:
+    'border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300',
+  collabs: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+}
+
+function ObjectiveBadge({ objective }: { objective: string }) {
+  const label =
+    OBJECTIVES.find(o => o.value === objective)?.label.split(' (')[0] ??
+    objective.replace(/_/g, ' ')
+  return (
+    <span
+      className={cn(
+        'rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase',
+        OBJECTIVE_BADGE[objective] ?? 'border-accent/30 bg-accent/10 text-accent'
+      )}
+    >
+      {label}
+    </span>
   )
 }
 
@@ -1103,7 +1194,7 @@ function GoalPlatformsPicker({
   const only = value.map(p => PLATFORMS[p].label).join(', ')
   return (
     <fieldset className="min-w-0">
-      <legend className="text-foreground mb-1.5 text-xs font-medium">
+      <legend className="text-foreground mb-2 text-sm font-medium">
         Posts on
       </legend>
       <div className="flex flex-wrap gap-1.5">
@@ -1134,5 +1225,36 @@ function GoalPlatformsPicker({
           : `Ideas for this goal go only on ${only}. Runs for other platforms leave it out.`}
       </p>
     </fieldset>
+  )
+}
+
+/** A form field with its label, an optional hint under it, and the control. */
+function FormField({
+  label,
+  hint,
+  required = false,
+  optional = false,
+  children
+}: {
+  label: string
+  hint?: string
+  required?: boolean
+  optional?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <label className="block min-w-0">
+      <span className="text-foreground block text-sm font-medium">
+        {label}
+        {required && (
+          <span className="text-rose-600 dark:text-rose-400"> *</span>
+        )}
+        {optional && (
+          <span className="text-muted font-normal"> (Optional)</span>
+        )}
+      </span>
+      {hint && <span className="text-muted mt-0.5 block text-xs">{hint}</span>}
+      <span className="mt-2 block">{children}</span>
+    </label>
   )
 }

@@ -5,7 +5,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { FormAlert } from '@/components/form-alert'
 import { PlatformMark } from '@/components/platform-mark'
 import { showToast } from '@/components/toast-notification'
-import { FIELD_CLASS } from '@/components/ui/field'
 import { StatusChip } from '@/components/ui/status-chip'
 import { cn } from '@/lib/cn'
 import { formatAbsoluteDate as formatDate, formatRelativeDate } from '@/lib/format-date'
@@ -16,8 +15,9 @@ import type { ConnectionSummary } from '@/lib/publishing/connection'
 import { PUBLISHING_PLATFORM_IDS, type PublishingPlatformId } from '@/lib/publishing/platform'
 import type { PostizChannelSummary, PostizSummary } from '@/lib/publishing/postiz/connection'
 import { POSTIZ_CONNECT_OPTIONS } from '@/lib/publishing/postiz/networks'
-import { Plus, RefreshCw, Send, Share2, Unplug } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useAnchoredPanel } from '@/components/ui/floating'
+import { ChevronDown, Plus, RefreshCw, Send, Share2, Unplug } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AutoPublishSection } from './auto-publish-section'
 import {
   connectPostizAccount,
@@ -56,6 +56,98 @@ function Avatar({ src, name }: { src: string | null; name: string }) {
   )
 }
 
+const connectHref = (identifier: string) => `${POSTIZ_CONNECT_URL}?network=${encodeURIComponent(identifier)}`
+
+/**
+ * Connect for one network: a link straight to Postiz's connect page, or a
+ * menu when the network connects more than one way (LinkedIn profile or page).
+ */
+function ConnectButton({
+  options,
+  platformName,
+  variant
+}: {
+  options: ReadonlyArray<{ identifier: string; label: string }>
+  platformName: string
+  variant: 'primary' | 'secondary'
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapper = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const panelId = useId()
+  const position = useAnchoredPanel(open, button, panel)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (!wrapper.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  if (options.length === 1) {
+    // A full navigation: the route redirects to Postiz's connect page.
+    return (
+      <a
+        href={connectHref(options[0]!.identifier)}
+        aria-label={`Connect ${options[0]!.label} on Postiz`}
+        className={buttonClassName({ variant, size: 'sm' })}
+      >
+        <Plus aria-hidden className="h-3.5 w-3.5" />
+        Connect
+      </a>
+    )
+  }
+
+  return (
+    <div className="relative" ref={wrapper}>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-label={`Connect ${platformName} on Postiz`}
+        onClick={() => setOpen(o => !o)}
+        className={buttonClassName({ variant, size: 'sm' })}
+      >
+        <Plus aria-hidden className="h-3.5 w-3.5" />
+        Connect
+        <ChevronDown aria-hidden className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <div
+          id={panelId}
+          ref={panel}
+          role="menu"
+          style={position}
+          className="border-border bg-surface z-50 w-56 max-w-[calc(100vw-1rem)] rounded-xl border p-1.5 shadow-lg"
+        >
+          {options.map(o => (
+            <a
+              key={o.identifier}
+              href={connectHref(o.identifier)}
+              role="menuitem"
+              className="text-foreground hover:bg-surface-hover block rounded-lg px-2.5 py-2 text-xs font-semibold"
+            >
+              {o.label}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const kindLabel = (c: Pick<PostizChannelSummary, 'kind' | 'platform'>) =>
   c.platform === 'linkedin' ? (c.kind === 'page' ? 'Page' : 'Profile') : null
 
@@ -82,9 +174,7 @@ export function PostizSection({
 }) {
   const mounted = useHasMounted()
   const titleId = useId()
-  const addId = useId()
   const [busy, setBusy] = useState<string | null>(null)
-  const [network, setNetwork] = useState(POSTIZ_CONNECT_OPTIONS[0]!.identifier)
   const [confirm, setConfirm] = useState<
     | { kind: 'disconnect' }
     | { kind: 'remove'; channel: PostizChannelSummary }
@@ -225,35 +315,6 @@ export function PostizSection({
               </Button>
             </div>
 
-            {connected && hasIdentity && (
-              <form
-                action={POSTIZ_CONNECT_URL}
-                method="get"
-                className="flex flex-wrap items-end gap-2"
-              >
-                <label htmlFor={addId} className="text-foreground w-full text-xs font-medium sm:w-auto">
-                  Add an account
-                </label>
-                <select
-                  id={addId}
-                  name="network"
-                  value={network}
-                  onChange={e => setNetwork(e.target.value)}
-                  className={cn(FIELD_CLASS, 'h-8 w-auto py-0 text-[13px]')}
-                >
-                  {POSTIZ_CONNECT_OPTIONS.map(o => (
-                    <option key={o.identifier} value={o.identifier}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                <button type="submit" className={buttonClassName({ variant: 'secondary', size: 'sm' })}>
-                  <Plus aria-hidden className="h-3.5 w-3.5" />
-                  Connect on Postiz
-                </button>
-              </form>
-            )}
-
             {/* Each network of the active identity: the account it publishes to. */}
             <div>
               <h3 className="text-foreground text-sm font-semibold">Publishes to</h3>
@@ -287,6 +348,13 @@ export function PostizSection({
                       </div>
                       {own?.status === 'connected' && (
                         <StatusChip tone="success" icon={Send}>Publishing</StatusChip>
+                      )}
+                      {!own && connected && hasIdentity && (
+                        <ConnectButton
+                          options={POSTIZ_CONNECT_OPTIONS.filter(o => o.platform === platform)}
+                          platformName={spec.name}
+                          variant={ids.length > 0 ? 'secondary' : 'primary'}
+                        />
                       )}
                       {!own && ids.length > 0 && connected && hasIdentity && (
                         <Button
@@ -338,7 +406,7 @@ export function PostizSection({
               <h3 className="text-foreground text-sm font-semibold">Your Postiz accounts</h3>
               {channels.length === 0 ? (
                 <p className="text-muted mt-2 text-xs">
-                  No accounts yet. Use “Add an account” above.
+                  No accounts yet. Use “Connect” next to a network above.
                 </p>
               ) : (
                 <ul className="divide-border border-border mt-2 divide-y rounded-xl border">

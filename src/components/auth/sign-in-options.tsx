@@ -1,11 +1,14 @@
 'use client'
 
+import { AuthCard } from '@/components/auth/auth-card'
 import { EmailPasswordForm } from '@/components/auth/email-password-form'
 import { PasskeySignInButton } from '@/components/auth/passkey-sign-in-button'
 import {
   SocialSignInButton,
   type SocialProvider
 } from '@/components/auth/social-sign-in-button'
+import { VerifyEmail } from '@/components/auth/verify-email'
+import { OTP_LENGTH } from '@/lib/auth-otp'
 import { loginPathFor, signupPathFor } from '@/lib/safe-redirect'
 import { CircleAlert, X } from 'lucide-react'
 import Link from 'next/link'
@@ -52,14 +55,23 @@ function SignInError({
   )
 }
 
+/**
+ * The sign-in or sign-up card: social and passkey sign-in and the email
+ * form, then, once an email account needs its address confirmed (just made,
+ * or signing in before confirming), the code screen in the same card.
+ */
 export function SignInOptions({
   mode = 'sign-in',
+  title,
+  description,
   next,
   providers,
   initialError
 }: {
   /** The sign-in page, or the sign-up page (no passkey: one needs an account). */
   mode?: 'sign-in' | 'sign-up'
+  title: string
+  description: string
   /** Where to go once signed in; already checked to be a path in this app. */
   next: string
   /** The social sign-ins that are configured, in display order. */
@@ -68,54 +80,90 @@ export function SignInOptions({
   initialError?: string
 }) {
   const [error, setError] = useState<string | null>(initialError ?? null)
+  // The address a code was just sent to; shows the code screen.
+  const [verifying, setVerifying] = useState<string | null>(null)
+
+  if (verifying) {
+    return (
+      <AuthCard
+        title="Check your email"
+        description={
+          <>
+            We sent a {OTP_LENGTH}-digit code to{' '}
+            <strong className="text-foreground font-semibold break-all">
+              {verifying}
+            </strong>
+            . Enter it to confirm your email address.
+          </>
+        }
+      >
+        <VerifyEmail
+          email={verifying}
+          next={next}
+          signingUp={mode === 'sign-up'}
+          onBack={() => setVerifying(null)}
+        />
+      </AuthCard>
+    )
+  }
 
   return (
-    <div className="space-y-4">
-      {error && (
-        <div className="pb-2">
-          <SignInError message={error} onDismiss={() => setError(null)} />
+    <AuthCard title={title} description={description}>
+      <div className="space-y-4">
+        {error && (
+          <div className="pb-2">
+            <SignInError message={error} onDismiss={() => setError(null)} />
+          </div>
+        )}
+        {providers.map(provider => (
+          <SocialSignInButton
+            key={provider}
+            provider={provider}
+            next={next}
+            onError={setError}
+          />
+        ))}
+        {mode === 'sign-in' && (
+          <PasskeySignInButton next={next} onError={setError} />
+        )}
+        <div className="text-muted flex items-center gap-3 py-1 text-xs tracking-wider uppercase">
+          <span aria-hidden className="bg-border h-px flex-1" />
+          or with email
+          <span aria-hidden className="bg-border h-px flex-1" />
         </div>
-      )}
-      {providers.map(provider => (
-        <SocialSignInButton
-          key={provider}
-          provider={provider}
+        <EmailPasswordForm
+          mode={mode}
           next={next}
           onError={setError}
+          onVerify={email => {
+            setError(null)
+            setVerifying(email)
+          }}
         />
-      ))}
-      {mode === 'sign-in' && (
-        <PasskeySignInButton next={next} onError={setError} />
-      )}
-      <div className="text-muted flex items-center gap-3 py-1 text-xs tracking-wider uppercase">
-        <span aria-hidden className="bg-border h-px flex-1" />
-        or with email
-        <span aria-hidden className="bg-border h-px flex-1" />
+        <p className="text-muted pt-2 text-center text-sm">
+          {mode === 'sign-in' ? (
+            <>
+              New here?{' '}
+              <Link
+                href={signupPathFor(next)}
+                className="text-platform-text font-medium hover:underline"
+              >
+                Create an account
+              </Link>
+            </>
+          ) : (
+            <>
+              Already have an account?{' '}
+              <Link
+                href={loginPathFor(next)}
+                className="text-platform-text font-medium hover:underline"
+              >
+                Sign in
+              </Link>
+            </>
+          )}
+        </p>
       </div>
-      <EmailPasswordForm mode={mode} next={next} onError={setError} />
-      <p className="text-muted pt-2 text-center text-sm">
-        {mode === 'sign-in' ? (
-          <>
-            New here?{' '}
-            <Link
-              href={signupPathFor(next)}
-              className="text-platform-text font-medium hover:underline"
-            >
-              Create an account
-            </Link>
-          </>
-        ) : (
-          <>
-            Already have an account?{' '}
-            <Link
-              href={loginPathFor(next)}
-              className="text-platform-text font-medium hover:underline"
-            >
-              Sign in
-            </Link>
-          </>
-        )}
-      </p>
-    </div>
+    </AuthCard>
   )
 }

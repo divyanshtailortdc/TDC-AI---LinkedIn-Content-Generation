@@ -19,3 +19,9 @@ serper_api_key     = ""
 
 google_client_id       = ""
 google_client_secret   = ""
+
+# Outgoing email (docs/AUTHENTICATION.md, "Email (SMTP)").
+smtp_user     = "noreply@tdccommerce.com"
+smtp_from     = "TDC Commerce <noreply@tdccommerce.com>"
+smtp_password = ""
+# smtp_daily_limit = 1500   # most emails in any 24 hours

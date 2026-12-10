@@ -102,3 +102,42 @@ variable "google_client_secret" {
   sensitive = true
 }
 
+# Outgoing email: sign-up/sign-in verification codes and password reset codes
+# (docs/AUTHENTICATION.md, "Email (SMTP)"). Until smtp_from and the password
+# are set, nobody can confirm an email address, so email sign-up cannot
+# finish.
+variable "smtp_host" {
+  type    = string
+  default = "smtp.gmail.com"
+}
+
+variable "smtp_port" {
+  type    = number
+  default = 587
+}
+
+variable "smtp_user" {
+  description = "The sending mailbox, e.g. noreply@tdccommerce.com."
+  type        = string
+  default     = ""
+}
+
+variable "smtp_from" {
+  description = "The sender, e.g. \"TDC Commerce <noreply@tdccommerce.com>\"."
+  type        = string
+  default     = ""
+}
+
+variable "smtp_password" {
+  description = "The mailbox's Google App Password (not its normal password)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "smtp_daily_limit" {
+  description = "Most emails sent in any 24 hours; under Google Workspace's ~2000 a day."
+  type        = number
+  default     = 1500
+}
+

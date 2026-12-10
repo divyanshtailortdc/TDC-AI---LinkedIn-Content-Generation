@@ -6,10 +6,12 @@ import {
   REFERENCE_IMAGE_MAX_BYTES,
   parseReferenceDataUrl,
   validateImagePrompt,
+  validateProductLink,
   validateReferenceDimensions
 } from '~/lib/media/image-input'
 import { createPostMedia } from '~/lib/media/post-media'
 import { createPromptMediaForDraft } from '~/lib/media/prompt-media'
+import { ProductLinkError } from '~/lib/media/product-source'
 import { withAiSpend } from '~/lib/ai/spend'
 import { requireIdentityId } from '@/lib/identity'
 import { PostLockedError } from '@/lib/publishing/post-lock'
@@ -28,7 +30,10 @@ import { readTextCapped } from '@/lib/safe-url'
  *   sends this when nothing is typed and no reference is attached;
  * - a reference image (prompt optional): a new image made from the reference
  *   and the prompt alone, in its layout and style and the brand's colours;
- * - referenceMediaId ("Use current image") and a prompt: that image edited;
+ * - referenceMediaId ("Use current image"), with a prompt: that image
+ *   edited; without one, enhanced (light, colour, detail) as it is;
+ * - product (a link to its page or photo, a description in the prompt, or
+ *   both): a new image showing the product, its real photos attached;
  * - a prompt alone: an image of exactly that, in the brand's colours.
  *
  * Only fromPost uses the post's text. Every one is made at the post's
@@ -58,6 +63,13 @@ const bodySchema = z.object(
       .optional(),
     // "Generate from post text": designed from the post, the prompt as direction.
     fromPost: z.boolean().optional(),
+    // "From a product": its page or photo link, if any; the prompt describes it.
+    product: z
+      .object(
+        { link: z.string({ error: 'The product link must be text.' }).optional() },
+        { error: 'Product must be an object.' }
+      )
+      .optional(),
     // How the image is rendered, for a design from the post or a prompt
     // alone; the brand theme's style when absent.
     style: z
@@ -164,12 +176,26 @@ export async function POST(
     visualType && visualType !== 'illustration' ? visualType : undefined
   const referenceMediaId = parsed.data.referenceMediaId
   const fromPost = Boolean(parsed.data.fromPost) && !referenceMediaId
+  const product =
+    parsed.data.product && !referenceMediaId && !fromPost
+      ? { link: parsed.data.product.link?.trim() || undefined }
+      : undefined
   const upload =
-    !referenceMediaId && !fromPost ? parsed.data.referenceImages?.[0] : undefined
+    !referenceMediaId && !fromPost && !product
+      ? parsed.data.referenceImages?.[0]
+      : undefined
 
-  // A design from the post, with or without a reference, needs no words; an
-  // edit or a plain prompt does.
-  if (prompt || (!upload && !fromPost)) {
+  if (product) {
+    const linkError = validateProductLink(product.link ?? '')
+    if (linkError) return fail(400, linkError)
+    if (!product.link && !prompt) {
+      return fail(400, 'Paste the product’s link or describe the product.')
+    }
+  }
+
+  // A design from the post, a reference, a product link and an enhancement
+  // of the current image need no words; a plain prompt does.
+  if (prompt || (!upload && !fromPost && !referenceMediaId && !product)) {
     const promptError = validateImagePrompt(prompt)
     if (promptError) return fail(400, promptError)
   }
@@ -218,6 +244,7 @@ export async function POST(
         prompt,
         referenceMediaId,
         referenceImage: upload,
+        product,
         style,
         abortSignal: request.signal
       })
@@ -236,10 +263,14 @@ export async function POST(
     if (err instanceof ImageGenerationAbortedError || request.signal.aborted) {
       return fail(499, 'Image generation was stopped.')
     }
+    // The product link gave nothing to work from: nothing was generated.
+    if (err instanceof ProductLinkError) return fail(422, err.message)
     console.error(
       upload
         ? 'Error generating post media from a reference image:'
-        : 'Error generating post media from prompt:',
+        : product
+          ? 'Error generating a product image for post media:'
+          : 'Error generating post media from prompt:',
       err
     )
     return fail(502, publicErrorMessage(err, 'Failed to generate image.'))

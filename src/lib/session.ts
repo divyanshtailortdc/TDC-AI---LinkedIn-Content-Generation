@@ -11,10 +11,17 @@ import { LOGIN_PATH } from './safe-redirect'
  * Who is signed in, checked against the database (not just the cookie).
  * Cached for the rest of the request, so the layout, the page and the helpers
  * they call share one lookup.
+ *
+ * A user whose email is not confirmed counts as signed out. New sign-ups
+ * get no session before entering the emailed code (src/lib/auth.ts); this
+ * covers sessions from before codes were required, and any other way in
+ * (a passkey added back then), so every page and API route asks for the
+ * code first: signing in again sends one.
  */
-export const getSession = cache(async () =>
-  auth.api.getSession({ headers: await headers() })
-)
+export const getSession = cache(async () => {
+  const session = await auth.api.getSession({ headers: await headers() })
+  return session?.user.emailVerified ? session : null
+})
 
 /** The signed-in user, or null. For API routes, which answer 401 themselves. */
 export async function getSessionUser(): Promise<SessionUser | null> {

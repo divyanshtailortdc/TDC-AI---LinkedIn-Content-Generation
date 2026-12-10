@@ -11,7 +11,7 @@ How sign-in works, how each user's data is kept to that user, and how to set up,
 
 ## How it works
 
-Authentication is [Better Auth](https://www.better-auth.com) 1.6.11 with three ways to sign in: **Google**, **LinkedIn** and **passkeys**, plus the Admin plugin. Since 2026-11-27 there is also **email and password** sign-up and sign-in (`/signup`, and a form on `/login`). The app sends no emails, so addresses made that way are never confirmed and there is no password reset.
+Authentication is [Better Auth](https://www.better-auth.com) 1.6.11 with three ways to sign in: **Google**, **LinkedIn** and **passkeys**, plus the Admin plugin. Since 2026-11-27 there is also **email and password** sign-up and sign-in (`/signup`, and a form on `/login`). Since 2026-12-08 such an address must be confirmed with a 6-digit code sent by email before the account can be used, and a forgotten password is reset with an emailed code (`/forgot-password`). Emails go out over SMTP (Google Workspace in production, see [Email (SMTP)](#email-smtp)).
 
 - **Google** and **LinkedIn** are the only ways to create an account: the first sign-in creates the user. Signing in with either one later, with the same email, reaches the same user.
 - **Passkeys** are added by a signed-in user ("Add a passkey" in the sidebar's account menu, or Settings → Security) and can then be used to sign in instead of Google. Settings → Security (`/settings/security`) lists them, renames them, and deletes them after a confirmation. One passkey per account: both add buttons are disabled while the user has one (UI only; the server would accept a second). Adding one needs a sign-in from the last day (Better Auth's fresh-session rule). A passkey is bound to `BETTER_AUTH_URL`'s host name, so it only works on that host (`localhost` counts as secure in development; a plain-http LAN address does not).
@@ -19,7 +19,13 @@ Authentication is [Better Auth](https://www.better-auth.com) 1.6.11 with three w
 | Piece | File |
 | --- | --- |
 | Better Auth config (server only) | `src/lib/auth.ts` |
-| Browser client (`authClient`, `authClient.passkey`, `authClient.admin`) | `src/lib/auth-client.ts` |
+| Browser client (`authClient`, `authClient.passkey`, `authClient.emailOtp`, `authClient.admin`) | `src/lib/auth-client.ts` |
+| Checks before every auth endpoint (email and password rules, code limits) | `src/lib/auth-hooks.ts` |
+| Email and password rules, shared by forms and server | `src/lib/auth-email.ts`, `src/lib/auth-password.ts`, `src/lib/disposable-email-domains.ts`, `src/lib/email-domain.ts` (MX) |
+| Emailed codes: settings, per-address limits | `src/lib/auth-otp.ts`, `src/lib/auth-otp-limits.ts` |
+| Sending email (SMTP), the daily limit, the email templates, failed-send handling | `src/lib/email/smtp.ts`, `src/lib/email/daily-limit.ts`, `src/lib/email/templates.ts`, `src/lib/email/auth-email-failures.ts` |
+| Local mail catcher (smtp4dev) | `local-deploy/compose.yaml` |
+| Sign-up, the code screen, forgot password | `src/app/(auth)/signup`, `src/app/(auth)/forgot-password`, `src/components/auth/otp-code-form.tsx`, `verify-email.tsx`, `forgot-password-flow.tsx` |
 | Auth endpoints (`/api/auth/*`) | `src/app/api/auth/[...all]/route.ts` |
 | `getSession()`, `getSessionUser()`, `requireUser()`, `requireAdmin()` | `src/lib/session.ts` |
 | The signed-in user's identity (`getIdentity()`, `requireIdentity()`, `requireIdentityId()`) | `src/lib/identity.ts` |
@@ -41,12 +47,20 @@ Authentication is [Better Auth](https://www.better-auth.com) 1.6.11 with three w
 
 **Security decisions**
 
-- **Passwords without email.** Email and password sign-up signs the user in at once (`autoSignIn`) with `emailVerified: false`; there is no verification email and no password reset (no `sendResetPassword`), so `/api/auth/request-password-reset` refuses every request. Password rules: `PASSWORD_MIN_LENGTH`/`PASSWORD_MAX_LENGTH` in `src/lib/auth-providers.ts`.
-- **Google links by email, only to confirmed users.** A sign-in whose email the provider reports as verified joins the existing user with that email only when that user's email is confirmed (`requireLocalEmailVerified: true`). It must stay so while password sign-up exists: otherwise someone could sign up with a victim's address first and keep their password way in after the victim signs in with Google. The cost: Google cannot sign into an account made with a password (the user sees "…Sign in with its email and password instead"), and an address someone else squatted with a password stays blocked for Google until an admin removes that user. Google is not a "trusted provider", so an email it has not verified never links either.
+- **Email addresses are confirmed with a code.** `requireEmailVerification` (Better Auth) and the `emailOTP` plugin: signing up makes an unconfirmed account and emails a 6-digit code; no session exists until the code is entered (`/email-otp/verify-email`, which then signs in). Signing in with the right password before confirming emails a new code and answers `EMAIL_NOT_VERIFIED`; a wrong password sends nothing. `getSession()` (`src/lib/session.ts`) also treats any unconfirmed user's session as signed out, which covers sessions from before codes were required.
+- **Codes.** 6 digits, stored encrypted with `BETTER_AUTH_SECRET` (`storeOTP: 'encrypted'`), valid 5 minutes, deleted once used, and a new code replaces the last one. 3 wrong guesses end a code (`TOO_MANY_ATTEMPTS`). Per address (`src/lib/auth-otp-limits.ts`, rows in `auth_verifications` named `otp-guard:…`): one email a minute and 10 a day, and 15 guesses a day (`OTP_LIMIT_REACHED`), so asking for code after code does not allow unlimited guesses. A verification code is only sent to an address that is still unconfirmed; otherwise it would be a way in with just the inbox.
+- **Forgot password.** "Forgot password?" on the sign-in form carries the address typed there to `/forgot-password` (in the tab's `sessionStorage`, read once, never in the URL); it stays editable. `/email-otp/request-password-reset` looks the address up first (`src/lib/auth-hooks.ts`): one without an account gets `400 EMAIL_NOT_REGISTERED`, "This email address is not registered. Please enter a registered email address.", shown under the field, and the plugin never runs, so no code is made, stored or sent and nothing is counted. For an account, the request is counted against the per-address limits and the code is emailed while the request waits; the page then says "We sent a 6-digit password reset code to …". A second request within a minute answers the same and sends nothing (the last code still works). If the email cannot go (SMTP down, daily limit), the answer is `EMAIL_SEND_FAILED`. The form and the code step ignore a second submit while the first is running. `/email-otp/check-verification-otp` checks the code before the new-password form; `/email-otp/reset-password` checks it again, sets the password (making a password login for a Google-only user too), confirms the email, and signs out every other session (`revokeSessionsOnPasswordReset`).
+- **Sign-up with a registered address.** The before hook (`src/lib/auth-hooks.ts`) looks the address up before Better Auth runs: one that has an account, confirmed or not, gets `422 EMAIL_ALREADY_REGISTERED`, "This email is already registered. Please sign in instead.", shown under the email field, and nothing is made or sent (no account, no code, no email). Two sign-ups for one new address at once both pass that check; `auth_users.email` is unique, so the database keeps one account, and the after hook in the same file gives the other request the same `EMAIL_ALREADY_REGISTERED` answer (it would otherwise end as a failed insert, or as Better Auth's stand-in "check your email" answer).
+- **Account enumeration.** Sign-up and forgot password both tell whether an address has an account, by product decision (2026-12-09 and 2026-12-10). `check-verification-otp` still answers `INVALID_OTP` where the plugin would say `USER_NOT_FOUND`, and its guess limit counts addresses without accounts too. Forgot password's per-IP limit is 10 an hour instead of 3 a minute; sign-up keeps Better Auth's 3 per 10 seconds per IP (see Rate limiting).
+- **Closed endpoints** (`disabledPaths` in `src/lib/auth.ts`): passwordless sign-in with a code (`/sign-in/email-otp`, which would also create accounts), the email-change endpoints, and the link-based `/send-verification-email`, `/verify-email`, `/request-password-reset` and `/reset-password`. Code types other than `email-verification` and `forget-password` are refused.
+- **Email and password rules.** Format (the same pattern as zod's `z.email()`), trimmed and lowercased on the server too, so one address is one account. At sign-up only: no disposable provider (`src/lib/disposable-email-domains.ts`, not exhaustive), and the domain must be able to receive mail (MX, or an address record; a null MX fails). When DNS does not answer, the address is let through, since the code still has to arrive; reserved test domains (`*.test`, `example.com`) skip the DNS check outside production. A valid format and MX cannot prove the mailbox exists; only the code does. Passwords: `PASSWORD_MIN_LENGTH`/`PASSWORD_MAX_LENGTH` in `src/lib/auth-providers.ts`, and a new password must not be easy to guess (`src/lib/auth-password.ts`). `src/lib/auth-hooks.ts` applies all of this on the server; the forms apply the same functions on blur and submit.
+- **Failed emails.** A send that fails on the connection or with a "try again later" (4xx) reply is tried once more after 1.5 seconds; a refused password (535) or address (5xx) is not. Better Auth catches and only logs errors from its email callbacks, so the auth route marks a failed send on the request (`src/lib/email/auth-email-failures.ts`) and answers `EMAIL_SEND_FAILED` (503) instead of "code sent"; an account the failed sign-up had just made is removed again. Reset emails, sent in the background, can only log a failure. Log lines name the SMTP error code and reply (`EAUTH 535`, …) but never an address, a code or a password; addresses an SMTP reply quotes are replaced with `<address>`.
+- **Daily email limit.** At most `SMTP_DAILY_LIMIT` (1500) emails in any 24 hours (`src/lib/email/daily-limit.ts`), under Google Workspace's ~2000 a day, whose overrun stops the mailbox for up to a day. The per-address limits do not stop sign-ups with many different addresses; this does. Each email takes a slot (an `auth_verifications` row named `email-daily-send`, with no address, expiring after a day) in a transaction that holds a Postgres advisory lock, so concurrent sends from any number of processes cannot go over. A failed send gives its slot back. Past the limit, sign-up, "resend" and a reset request for an account answer `EMAIL_SEND_FAILED`, and each refused email logs `Daily email limit reached`; a warning is logged at 80%.
+- **Google links by email, only to confirmed users.** A sign-in whose email the provider reports as verified joins the existing user with that email only when that user's email is confirmed (`requireLocalEmailVerified: true`). It must stay so while password sign-up exists: otherwise someone could sign up with a victim's address first and keep their password way in after the victim signs in with Google. Now that addresses are confirmed with a code, an account made with a password links to Google once its email is confirmed; an unconfirmed one (someone squatting an address they cannot receive mail at) never does, and the real owner can take it over with Forgot password, which replaces the password. Google is not a "trusted provider", so an email it has not verified never links either.
 - **Passkeys need a session to add.** Only a signed-in user can register a passkey, and only to their own account. Signing in with an unknown passkey fails.
 - **`?next=`** is only followed when it is a path inside the app (`src/lib/safe-redirect.ts`). Better Auth separately refuses callback URLs from other origins.
 - **Roles cannot be self-assigned.** `role`, `banned`, `banReason` and `banExpires` are not user-settable (Admin plugin `input: false`); update-user ignores or refuses them.
-- **Rate limiting** is Better Auth's built-in limiter, on in production. It keys on `x-forwarded-for`, so deploy behind a proxy that sets that header itself, otherwise clients can choose their own IP. It uses memory storage, so each server process counts separately.
+- **Rate limiting** is Better Auth's built-in limiter, on in production: 3 tries per 10 seconds per IP on sign-in and sign-up, 3 a minute on the other code endpoints (send, check, verify, reset), and 10 an hour on `/email-otp/request-password-reset` (`rateLimit.customRules` in `src/lib/auth.ts`; once used up, refused with 429 for up to an hour). It keys on `x-forwarded-for`, so deploy behind a proxy that sets that header itself, otherwise clients can choose their own IP. It uses memory storage, so each server process counts separately (production runs one, `terraform/main.tf`). The per-address code limits above are in the database and hold across processes and IPs.
 
 ## Setup
 
@@ -60,10 +74,13 @@ Add these to `.env` (documented in `.env.example`):
 | `BETTER_AUTH_URL` | Yes | The URL people open the app at, e.g. `https://app.example.com`. Google redirects back to it and passkeys are bound to its host name. Defaults to `NEXT_PUBLIC_APP_URL`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Yes | The button shows only when both values are set. Google is the only way to create an account; without it, only existing passkeys can sign in. LinkedIn sign-in was removed on 2026-11-19. |
 | `ADMIN_USER_IDS` | No | Comma-separated `auth_users.id` values that are always admins. See [Administrators](#administrators). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Yes in production | Outgoing email for the codes. See [Email (SMTP)](#email-smtp). Outside development always TLS and always signed in. In development, smtp4dev on `localhost:5025` without `SMTP_USER`; unset, nothing is sent (the log says so, without the code). |
+| `SMTP_DAILY_LIMIT` | No | Most emails in any 24 hours; 1500 by default. |
+| `SMTP_TLS_CA_FILE` | No | Local only: the CA of a self-signed SMTP server certificate. |
 
 Requests are also accepted from `NEXT_PUBLIC_APP_URL` when it differs from `BETTER_AUTH_URL` (e.g. a LAN address in development).
 
-**Docker:** the Dockerfile builds with `npm ci`, so `package-lock.json` must include `better-auth` and `@better-auth/passkey` (run `npm install --package-lock-only`). It also copies `.env.example` to `.env` at build time. With an empty secret, `next build` logs "You are using the default secret" while collecting page data. The build still succeeds; provide `BETTER_AUTH_SECRET` at runtime.
+**Docker:** the Dockerfile installs with `pnpm install --frozen-lockfile`, so `pnpm-lock.yaml` must match `package.json` (`package-lock.json` is stale and unused). It also copies `.env.example` to `.env` at build time. With an empty secret, `next build` logs "You are using the default secret" while collecting page data. The build still succeeds; provide `BETTER_AUTH_SECRET` at runtime.
 
 ### Database
 
@@ -84,6 +101,48 @@ It is safe on existing data: existing handles were globally unique, and every ex
 5. Put the client id and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 
 Sign-in always shows Google's account picker (`prompt: 'select_account'`).
+
+### Email (SMTP)
+
+One transport for all of the app's email (`src/lib/email/smtp.ts`), as in Potential Adventure, with two setups:
+
+| | Development | Production (and staging) |
+| --- | --- | --- |
+| Server | smtp4dev on this machine (`local-deploy/compose.yaml`) | Google Workspace, `smtp.gmail.com:587` |
+| Where email goes | its inbox page, http://localhost:5000; nothing reaches a real inbox | the recipient's inbox |
+| Encryption and sign-in | none: allowed only to `localhost`/`127.0.0.1`/`::1`, only when `APP_ENV=development` | STARTTLS required (or TLS on 465), certificate checked, TLS 1.2 or newer; `SMTP_USER` and `SMTP_PASSWORD` required |
+
+**Development with smtp4dev:**
+
+1. `docker compose -f local-deploy/compose.yaml up -d` (container `tdc-smtp4dev`; stop it with `docker compose -f local-deploy/compose.yaml down`).
+2. In `.env`, without `SMTP_USER`, `SMTP_PASSWORD` or `SMTP_TLS_CA_FILE`:
+   ```
+   SMTP_HOST="localhost"
+   SMTP_PORT="5025"
+   SMTP_FROM="TDC Commerce <noreply@tdccommerce.com>"
+   ```
+3. Restart `pnpm dev`, sign up with any address (e.g. `you+1@example.test`), and read the code at http://localhost:5000.
+
+**Production with Google Workspace:**
+
+The codes are sent from a Google Workspace mailbox over SMTP: `smtp.gmail.com`, port `587`, STARTTLS (required; the connection never falls back to plain text). Google needs an **App Password** for this, not the mailbox's normal password. `tdccommerce.com` already publishes SPF (`include:_spf.google.com`), DKIM (`google._domainkey`) and DMARC, so these emails pass the checks inboxes make.
+
+1. **The mailbox.** In the [Google Admin console](https://admin.google.com) → Directory → Users, create `noreply@tdccommerce.com` (or pick an existing mailbox to send from). Sign in to it once.
+2. **Allow 2-Step Verification** (App Passwords need it): Admin console → Security → Authentication → 2-step verification → tick "Allow users to turn on 2-Step Verification" → Save.
+3. **Turn it on for the mailbox:** signed in as `noreply@tdccommerce.com`, open [myaccount.google.com/security](https://myaccount.google.com/security) → 2-Step Verification → follow the steps.
+4. **Create the App Password:** [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) → name it `Content Engine SMTP` → Create. Copy the 16-letter password now (Google shows it once); drop the spaces. If the page says App Passwords are unavailable, 2-Step Verification is off or the account only allows security keys.
+5. **Configure the app.** Locally, in `.env` (never committed):
+   ```
+   SMTP_HOST="smtp.gmail.com"
+   SMTP_PORT="587"
+   SMTP_USER="noreply@tdccommerce.com"
+   SMTP_PASSWORD="abcdefghijklmnop"
+   SMTP_FROM="TDC Commerce <noreply@tdccommerce.com>"
+   ```
+   In production (Cloud Run), set `smtp_user`, `smtp_from` and `smtp_password` in `terraform/terraform.tfvars` (and `smtp_daily_limit` to change the 1500) and run `terraform apply`; the password becomes a Secret Manager secret. Restart the app after changing them.
+6. **Send a test email:** `npx tsx --conditions=react-server --env-file=.env scripts/send-test-email.ts you@example.com`. It exits with the SMTP server's reason when sending fails (`535 … Username and Password not accepted` means a wrong App Password). Check the inbox and the spam folder. Do not consider SMTP set up until this email arrives.
+
+Google Workspace sends at most about 2,000 emails a day per mailbox; the app stops at `SMTP_DAILY_LIMIT` (1500). Revoking the App Password (same page) stops all sending at once.
 
 ## Rules for new code
 
@@ -222,7 +281,11 @@ After that, admins can grant roles to others through the Admin plugin (`setRole`
 | `tests/auth-units.test.ts` | nothing | safe redirects, admin rule, error messages |
 | `tests/auth-guards.test.ts` | nothing | every Server Action starts with `requireUser()`, every API route with `getSessionUser()` |
 | `tests/ownership.test.ts` | `DATABASE_URL` with migrations 0014 to 0044 | ownership lookups, legacy rows hidden, several identities per user, cascade on user delete |
-| `tests/auth-e2e.test.ts` | a running build, its database and `BETTER_AUTH_SECRET` | email sign-up and sign-in, password reset refused, passkey options, the Google redirect, LinkedIn sign-in refused, sign-out, forged cookies, and one user calling another's pages, API routes and Server Actions directly. Test users and their sessions are mostly written straight to the database, since Google and passkeys cannot be driven from a test |
+| `tests/auth-e2e.test.ts` | a running build, its database and `BETTER_AUTH_SECRET` | email sign-up (no session until the address is confirmed, the same answer for an existing address) and sign-in, the link-based reset closed and the code-based one answering the same for any address, passkey options, the Google redirect, LinkedIn sign-in refused, sign-out, forged cookies, and one user calling another's pages, API routes and Server Actions directly. Test users and their sessions are mostly written straight to the database, since Google and passkeys cannot be driven from a test |
+| `tests/email-smtp.test.ts` | nothing | SMTP settings: TLS required outside development (even to localhost), plain SMTP without sign-in only to localhost in development, a retry only after a transient failure (against a scripted SMTP server), no address, code or password in log lines |
+| `tests/email-delivery.test.ts` | smtp4dev running | both code emails (verification, password reset) sent over SMTP and read back: subject, sender, code in the text and HTML parts |
+| `tests/email-daily-limit.test.ts` | a local `DATABASE_URL` | 30 concurrent sends get exactly the limit's slots; a failed send's slot comes back; slots older than a day stop counting |
+| `tests/auth-otp-mail.test.ts` | smtp4dev running and a local `DATABASE_URL` | through the real auth route: sign-up emails a code that confirms and signs in, signing in unconfirmed sends a new code that replaces the old, a code works once, "resend" within a minute sends nothing, sign-up with a registered address (confirmed or not) gets `EMAIL_ALREADY_REGISTERED` with no email and the earlier code still working, six sign-ups for one new address at once make one account and one email while the other five get `EMAIL_ALREADY_REGISTERED`, forgot password end to end, an unknown address gets `EMAIL_NOT_REGISTERED` with no email and no code or counter row, a registered address is found whatever its case and spacing and a second request within a minute sends nothing while the first code still works, and at the daily limit sign-up fails with no account left and no email and a reset request answers `EMAIL_SEND_FAILED` |
 
 The database tests only run when `DATABASE_URL` is set in the environment; they never fall back to `.env`. Point them at a local database, never the shared one:
 
@@ -232,4 +295,14 @@ DATABASE_URL=… npx next build
 export BETTER_AUTH_SECRET=$(openssl rand -base64 32)
 DATABASE_URL=… BETTER_AUTH_URL=http://localhost:3105 npx next start -p 3105 &
 DATABASE_URL=… AUTH_E2E_BASE_URL=http://localhost:3105 npm test
+```
+
+The mail tests need smtp4dev (`docker compose -f local-deploy/compose.yaml up -d`) and skip when it does not answer; the ones that write to a database refuse any `DATABASE_URL` not on `localhost`/`127.0.0.1`. They find their email by recipient and never empty the smtp4dev inbox. `MAIL_CATCHER_API` (default `http://localhost:5000/api`) and `MAIL_CATCHER_SMTP_PORT` (default `5025`) point them at another smtp4dev. With the local Docker database:
+
+```bash
+docker compose -f local-deploy/compose.yaml up -d
+export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/tdc_linkedin_engine
+npx tsx --require ./tests/support/server-only-stub.cjs --test \
+  tests/email-smtp.test.ts tests/email-delivery.test.ts \
+  tests/email-daily-limit.test.ts tests/auth-otp-mail.test.ts
 ```

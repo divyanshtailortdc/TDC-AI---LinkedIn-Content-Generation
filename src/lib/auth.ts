@@ -3,8 +3,9 @@ import 'server-only'
 import { passkey } from '@better-auth/passkey'
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { APIError } from 'better-auth/api'
 import { nextCookies } from 'better-auth/next-js'
-import { admin } from 'better-auth/plugins'
+import { admin, emailOTP } from 'better-auth/plugins'
 import { db } from '~/db'
 import {
   authAccountsTable,
@@ -14,12 +15,24 @@ import {
   authVerificationsTable
 } from '~/db/schema'
 import { env } from '~/env'
+import { authAfterHook, authBeforeHook } from './auth-hooks'
+import {
+  isOtpType,
+  OTP_ALLOWED_ATTEMPTS,
+  OTP_EXPIRES_IN_SECONDS,
+  OTP_LENGTH
+} from './auth-otp'
+import { recordOtpSend } from './auth-otp-limits'
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   SOCIAL_PROVIDER_IDS,
   type SocialProvider
 } from './auth-providers'
+import { noteAuthEmailFailure } from './email/auth-email-failures'
+import { sendEmailWithinDailyLimit } from './email/daily-limit'
+import { emailErrorText, type OutgoingEmail } from './email/smtp'
+import { otpEmail } from './email/templates'
 import { ADMIN_ROLES, parseAdminUserIds, USER_ROLE } from './roles'
 
 const APP_NAME = 'TDC Content Engine'
@@ -57,6 +70,45 @@ const appUrl = env.BETTER_AUTH_URL ?? env.NEXT_PUBLIC_APP_URL
 // The app is also opened at NEXT_PUBLIC_APP_URL (e.g. a LAN address in
 // development); requests from there are accepted too.
 const trustedOrigins = [...new Set([appUrl, env.NEXT_PUBLIC_APP_URL])]
+
+/**
+ * Sends `email` while the request waits, within the daily limit
+ * (src/lib/email/daily-limit.ts). Better Auth catches and only logs errors
+ * from its email callbacks, so a failure is also noted on the request: the
+ * auth route then answers EMAIL_SEND_FAILED rather than "code sent"
+ * (src/lib/email/auth-email-failures.ts). The log line names no address and
+ * holds no code.
+ */
+async function sendTracked(email: OutgoingEmail) {
+  try {
+    await sendEmailWithinDailyLimit(email)
+  } catch (error) {
+    console.error(`Auth email not sent: ${emailErrorText(error)}`)
+    noteAuthEmailFailure()
+  }
+}
+
+/** The emailOTP plugin's sender: every code the app emails goes through here. */
+async function sendOtpEmail({
+  email,
+  otp,
+  type
+}: {
+  email: string
+  otp: string
+  type: string
+}) {
+  // The other types' endpoints are disabled and refused (auth-hooks.ts).
+  if (!isOtpType(type)) {
+    throw new APIError('BAD_REQUEST', {
+      code: 'INVALID_OTP_TYPE',
+      message: 'Invalid OTP type'
+    })
+  }
+  // Reset codes were counted when asked for (src/lib/auth-hooks.ts).
+  if (type === 'email-verification') await recordOtpSend(type, email)
+  await sendTracked({ to: email, ...otpEmail({ type, otp }) })
+}
 
 export const auth = betterAuth({
   appName: APP_NAME,
@@ -100,30 +152,86 @@ export const auth = betterAuth({
     })
   },
 
-  // Email and password sign-up and sign-in. The app sends no email, so the
-  // address is never confirmed: the user is signed in straight after
-  // signing up, with emailVerified false.
+  // Email and password sign-up and sign-in. The address must be confirmed
+  // with an emailed code (emailOTP below) before any session: sign-up makes
+  // the account and sends a code, signing in before confirming sends a new
+  // one (and answers EMAIL_NOT_VERIFIED), and entering the code confirms the
+  // address and signs in. src/lib/session.ts also treats an unconfirmed
+  // user's older session as signed out.
   emailAndPassword: {
     enabled: true,
-    autoSignIn: true,
+    requireEmailVerification: true,
     minPasswordLength: PASSWORD_MIN_LENGTH,
-    maxPasswordLength: PASSWORD_MAX_LENGTH
+    maxPasswordLength: PASSWORD_MAX_LENGTH,
+    // A new password signs out everywhere else.
+    revokeSessionsOnPasswordReset: true
+    // Signing up with an address that has an account is refused with
+    // EMAIL_ALREADY_REGISTERED before Better Auth runs (src/lib/auth-hooks.ts),
+    // so nothing is made or sent for it.
+  },
+
+  emailVerification: {
+    sendOnSignUp: true,
+    sendOnSignIn: true,
+    // The right code signs in, so the user does not type the password again.
+    autoSignInAfterVerification: true
+  },
+
+  // Endpoints this app does not use, closed so nobody can call them:
+  // passwordless sign-in with a code (which also makes accounts), changing
+  // email, and the link-based verification and reset that the codes replace.
+  disabledPaths: [
+    '/sign-in/email-otp',
+    '/email-otp/request-email-change',
+    '/email-otp/change-email',
+    '/forget-password/email-otp',
+    '/send-verification-email',
+    '/verify-email',
+    '/request-password-reset',
+    '/reset-password'
+  ],
+
+  hooks: { before: authBeforeHook, after: authAfterHook },
+
+  // Per-IP limits, on in production only. Forgot password tells whether an
+  // address has an account (src/lib/auth-hooks.ts), so its limit is an
+  // hour's worth instead of the emailOTP plugin's 3 a minute, to slow down
+  // checking a list of addresses. Once used up, tries are refused (429) for
+  // up to an hour.
+  rateLimit: {
+    customRules: {
+      '/email-otp/request-password-reset': { window: 3600, max: 10 }
+    }
   },
 
   account: {
     accountLinking: {
       // A social sign-in links to the existing user with the same email
-      // only when that user's email is confirmed. Must stay true now that
-      // anyone can sign up with a password and an unconfirmed address:
-      // otherwise someone could register a victim's email first, and keep
-      // their password way in after the victim signs in with Google. The
-      // provider must also report the email as verified, as none is a
-      // trusted provider.
+      // only when that user's email is confirmed (with the emailed code).
+      // Must stay true: otherwise someone could register a victim's email
+      // first, and keep their password way in after the victim signs in
+      // with Google. The provider must also report the email as verified,
+      // as none is a trusted provider.
       requireLocalEmailVerified: true
     }
   },
 
   plugins: [
+    // Emailed one-time codes: confirming the address (sign-up, and sign-in
+    // before confirming) and password reset. Codes are stored encrypted with
+    // BETTER_AUTH_SECRET, work once, expire after 5 minutes and allow 3
+    // wrong guesses; per-address limits are in src/lib/auth-otp-limits.ts.
+    emailOTP({
+      otpLength: OTP_LENGTH,
+      expiresIn: OTP_EXPIRES_IN_SECONDS,
+      allowedAttempts: OTP_ALLOWED_ATTEMPTS,
+      storeOTP: 'encrypted',
+      // Better Auth's own verification emails (sign-up, sign-in) become codes.
+      overrideDefaultEmailVerification: true,
+      // A code never makes an account (passwordless sign-in is disabled too).
+      disableSignUp: true,
+      sendVerificationOTP: sendOtpEmail
+    }),
     // Passkeys are added by a signed-in user (from the sidebar), then used to
     // sign in. They are bound to BETTER_AUTH_URL's host name.
     passkey({

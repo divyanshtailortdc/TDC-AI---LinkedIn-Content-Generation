@@ -63,10 +63,13 @@ import { initialsOf } from '@/lib/initials'
 import { SHAPE_SIZES } from '@/lib/media/canvas/spec'
 import {
   DIAGRAM_TYPE_CHOICES,
+  ENHANCE_SUGGESTIONS,
   IMAGE_PROMPT_MAX_WORDS,
   countWords,
   validateImagePrompt,
   validateImageUrl,
+  validateProductLink,
+  withSuggestion,
   validateReferenceDimensions,
   validateReferenceFile,
   validateStockQuery,
@@ -99,7 +102,6 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Image as ImageIcon,
   Info,
   Layers,
   LayoutGrid,
@@ -109,10 +111,12 @@ import {
   Palette,
   Paperclip,
   Search,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
+  WandSparkles,
   Workflow,
   X,
   ZoomIn
@@ -353,12 +357,23 @@ export function PostDetailClient({
   const [referenceImageName, setReferenceImageName] = useState<string | null>(
     null
   )
-  // "Use current image" sends this id, and the server edits that image as it
-  // was before its logo went on, so the edit never redraws the logo. Without
-  // it, an attached image is a reference: a new image designed from the post
-  // copies its structure.
-  const [referenceMediaId, setReferenceMediaId] = useState<string | null>(null)
   const referenceInputRef = useRef<HTMLInputElement>(null)
+  // What the next image is made from: the current image (enhanced, or
+  // changed as asked), the post (or the reviewer's own words and reference),
+  // or a product's link and description. A post made from the reviewer's
+  // own photo starts on its photo: a new design would throw it away.
+  const [imageSource, setImageSource] = useState<'current' | 'post' | 'product'>(
+    () =>
+      initialPost.media &&
+      uploadedMediaOf(initialPost.payload)?.kind === 'image'
+        ? 'current'
+        : 'post'
+  )
+  // "This image": what to change; empty enhances it as it is.
+  const [editPrompt, setEditPrompt] = useState('')
+  // "A product": its page (or photo) link, and what it is and the picture wanted.
+  const [productLink, setProductLink] = useState('')
+  const [productNotes, setProductNotes] = useState('')
   // The style of the next image: the one this post's image was made in, so a
   // regeneration keeps its look, else the Brand Theme's.
   const [imageStyle, setImageStyle] = useState<ImageStyleChoice>(
@@ -642,7 +657,6 @@ export function PostDetailClient({
   const clearReferenceImage = () => {
     setReferenceImage(null)
     setReferenceImageName(null)
-    setReferenceMediaId(null)
     if (referenceInputRef.current) referenceInputRef.current.value = ''
   }
 
@@ -671,7 +685,6 @@ export function PostDetailClient({
         }
         setReferenceImage(dataUrl)
         setReferenceImageName(file.name || 'Pasted image')
-        setReferenceMediaId(null)
         setMediaError(null)
       }
       probe.onerror = () =>
@@ -680,17 +693,6 @@ export function PostDetailClient({
     }
     reader.onerror = () => setMediaError('Could not read that image file.')
     reader.readAsDataURL(file)
-  }
-
-  // Lets the user iterate on the image already attached to the post ("make this
-  // warmer") without downloading and re-uploading it.
-  const useCurrentImageAsReference = () => {
-    const current = activePost?.media?.imageUrl
-    if (!current) return
-    setReferenceImage(current)
-    setReferenceImageName(`Current image (v${activePost?.media?.version || 1})`)
-    setReferenceMediaId(activePost?.media?.id ?? null)
-    setMediaError(null)
   }
 
   const clearPromptAndReference = () => {
@@ -774,7 +776,7 @@ export function PostDetailClient({
 
     // A reference image is enough on its own, so words are optional. Either
     // way only what was typed and attached is used, never the post.
-    const guidedByReference = Boolean(referenceImage) && !referenceMediaId
+    const guidedByReference = Boolean(referenceImage)
     const promptProblem =
       guidedByReference && !imagePrompt.trim()
         ? null
@@ -788,17 +790,65 @@ export function PostDetailClient({
       activePost.id,
       guidedByReference
         ? `Generating a new image from your reference${imagePrompt.trim() ? ' and description' : ''}, sized for ${activePlatform.name}...`
-        : referenceMediaId
-          ? `Editing your image in HD, sized for ${activePlatform.name}...`
-          : `Generating your image in HD, sized for ${activePlatform.name}...`,
+        : `Generating your image in HD, sized for ${activePlatform.name}...`,
       {
         prompt: imagePrompt.trim(),
-        // The default look of an image from a prompt alone; an edit or a
-        // reference keeps its own.
+        // The default look of an image from a prompt alone; a reference
+        // brings its own.
         style: imageStyle,
-        ...(referenceMediaId
-          ? { referenceMediaId }
-          : { referenceImages: referenceImage ? [referenceImage] : undefined })
+        referenceImages: referenceImage ? [referenceImage] : undefined
+      }
+    )
+  }
+
+  // "This image": the current image as it was before its logo went on,
+  // changed as asked, or with nothing typed enhanced as it is. Its look is
+  // its own, so no style is sent.
+  const handleEditCurrentImage = async () => {
+    const mediaId = activePost?.media?.id
+    if (!activePost || !mediaId || isMediaLoading) return
+    const instruction = editPrompt.trim()
+    const promptProblem = instruction ? validateImagePrompt(instruction) : null
+    if (promptProblem) {
+      setMediaError(promptProblem)
+      return
+    }
+    await startMediaRequest(
+      activePost.id,
+      instruction
+        ? `Editing your image as asked, sized for ${activePlatform.name}, then checking its lettering. This takes about a minute.`
+        : `Enhancing your image (light, colour and detail), sized for ${activePlatform.name}, then checking its lettering. This takes about a minute.`,
+      { prompt: instruction, referenceMediaId: mediaId }
+    )
+  }
+
+  // "A product": its page is read on the server for its name, details and
+  // photos, so the image shows the real product; the description says what
+  // it is and the picture wanted.
+  const handleGenerateProductImage = async () => {
+    if (!activePost || isMediaLoading) return
+    const link = productLink.trim()
+    const notes = productNotes.trim()
+    const problem =
+      validateProductLink(link) ??
+      (!link && !notes
+        ? 'Paste the product’s link or describe the product.'
+        : notes
+          ? validateImagePrompt(notes)
+          : null)
+    if (problem) {
+      setMediaError(problem)
+      return
+    }
+    await startMediaRequest(
+      activePost.id,
+      link
+        ? `Reading the product page, then making an image of the product sized for ${activePlatform.name}. This takes about a minute.`
+        : `Making an image of your product, sized for ${activePlatform.name}. This takes about a minute.`,
+      {
+        prompt: notes,
+        style: imageStyle,
+        product: link ? { link } : {}
       }
     )
   }
@@ -1594,14 +1644,49 @@ export function PostDetailClient({
   const regenerateFromPost = !imagePrompt.trim() && !referenceImage
   // An uploaded reference is enough by itself, so a prompt is optional. It
   // does not read the post, so unsaved edits do not hold it up.
-  const guidedByReference = Boolean(referenceImage) && !referenceMediaId
+  const guidedByReference = Boolean(referenceImage)
+  // "This image" needs an image to change; without one the post is the source.
+  const madeFrom =
+    imageSource === 'current' && !activePost.media?.id ? 'post' : imageSource
   // An edit keeps its image's look and a reference brings its own.
-  const styleLocked = Boolean(referenceImage) || Boolean(referenceMediaId)
-  const mainButtonBlocked = regenerateFromPost
-    ? isEditing
-    : guidedByReference
-      ? showPromptError
-      : promptError !== null
+  const styleLocked = madeFrom === 'post' && Boolean(referenceImage)
+  // "This image": an instruction is optional (none enhances the image).
+  const editPromptError = editPrompt.trim() ? validateImagePrompt(editPrompt) : null
+  // "A product": a link, a description, or both.
+  const productLinkError = validateProductLink(productLink)
+  const productNotesError = productNotes.trim()
+    ? validateImagePrompt(productNotes)
+    : null
+  const productMissing = !productLink.trim() && !productNotes.trim()
+  const mainButtonBlocked =
+    madeFrom === 'current'
+      ? editPromptError !== null
+      : madeFrom === 'product'
+        ? productMissing || productLinkError !== null || productNotesError !== null
+        : regenerateFromPost
+          ? isEditing
+          : guidedByReference
+            ? showPromptError
+            : promptError !== null
+  // What the main button does, for its click and for Enter in the boxes.
+  const runMainImageAction = () =>
+    madeFrom === 'current'
+      ? handleEditCurrentImage()
+      : madeFrom === 'product'
+        ? handleGenerateProductImage()
+        : regenerateFromPost
+          ? handleGenerateFromPost()
+          : handleGenerateFromPrompt()
+  const mainImageLabel =
+    madeFrom === 'current'
+      ? editPrompt.trim()
+        ? 'Apply changes'
+        : 'Enhance image'
+      : madeFrom === 'product'
+        ? 'Create product image'
+        : activePost.media?.imageUrl
+          ? 'Regenerate image'
+          : 'Generate image'
   const stockQueryError = validateStockQuery(stockSearchQuery)
   const customUrlError = validateImageUrl(customImageUrl)
 
@@ -1609,7 +1694,14 @@ export function PostDetailClient({
   // the pipeline derived itself. An image the reviewer asked for, searched for or
   // supplied was never scored, so it gets a badge saying so instead of a verdict.
   const isUserPromptedMedia = isReviewerChosenSource(activePost?.media?.source)
-  const reviewerMediaLabel = reviewerSourceLabel(activePost?.media?.source)
+  // An image from the reviewer's words says which kind: an edit of the
+  // image before it, a product's image, or one made from a prompt.
+  const reviewerMediaLabel =
+    activePost?.media?.source === 'user_prompt' && activePost.media.workflow === 'edit'
+      ? 'Your edit'
+      : activePost?.media?.source === 'user_prompt' && activePost.media.fromProduct
+        ? 'Your product'
+        : reviewerSourceLabel(activePost?.media?.source)
 
   const relevanceInfo = getUserFacingRelevance(
     activePost?.media?.imageUrl && !isUserPromptedMedia
@@ -2857,9 +2949,81 @@ export function PostDetailClient({
                     </div>
                   ) : (
                   <>
+                  {/* What the next image is made from. Each source has its
+                      own box below, so words typed for one never leak into
+                      another. */}
+                  {!mediaBusyHere && (
+                    <div className="space-y-1.5">
+                      <span
+                        id="image-source-label"
+                        className="text-foreground text-xs font-semibold"
+                      >
+                        Make it from
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-labelledby="image-source-label"
+                        className={`bg-surface-hover grid gap-1 rounded-lg p-1 ${
+                          activePost.media?.id ? 'grid-cols-3' : 'grid-cols-2'
+                        }`}
+                      >
+                        {(
+                          [
+                            {
+                              value: 'current',
+                              label: 'This image',
+                              Icon: WandSparkles,
+                              title: 'Enhance the current image, or say what to change in it'
+                            },
+                            {
+                              value: 'post',
+                              label: 'The post',
+                              Icon: FileText,
+                              title: 'A new image designed from the post, or from your own words'
+                            },
+                            {
+                              value: 'product',
+                              label: 'A product',
+                              Icon: ShoppingBag,
+                              title: 'A new image of a product, from its link or your description'
+                            }
+                          ] as const
+                        )
+                          .filter(o => o.value !== 'current' || activePost.media?.id)
+                          .map(({ value, label, Icon, title }) => {
+                            const active = madeFrom === value
+                            return (
+                              <button
+                                key={value}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                title={title}
+                                onClick={() => {
+                                  setImageSource(value)
+                                  setMediaError(null)
+                                }}
+                                className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors ${FOCUS_RING} ${
+                                  active
+                                    ? 'bg-surface text-foreground font-semibold shadow-xs'
+                                    : 'text-muted hover:text-foreground'
+                                }`}
+                              >
+                                <Icon
+                                  aria-hidden
+                                  className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-accent' : ''}`}
+                                />
+                                <span className="truncate">{label}</span>
+                              </button>
+                            )
+                          })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* The look of the next image. An edit keeps its image's
                       look and a reference brings its own, so neither uses it. */}
-                  {!mediaBusyHere && (
+                  {!mediaBusyHere && madeFrom !== 'current' && (
                     <div className="space-y-1.5">
                       <div className="flex items-baseline justify-between gap-2">
                         <span
@@ -2884,11 +3048,9 @@ export function PostDetailClient({
                         aria-labelledby="image-style-label"
                         // Each style says what it is in its own tooltip.
                         title={
-                          referenceMediaId
-                            ? 'An edit keeps the current image’s look unless you ask for another'
-                            : referenceImage
-                              ? 'A reference image brings its own look'
-                              : undefined
+                          styleLocked
+                            ? 'A reference image brings its own look'
+                            : undefined
                         }
                         className="flex flex-wrap gap-1.5"
                       >
@@ -2939,29 +3101,25 @@ export function PostDetailClient({
                       <button
                         type="button"
                         disabled={isMediaLoading || mainButtonBlocked}
-                        onClick={
-                          regenerateFromPost
-                            ? handleGenerateFromPost
-                            : handleGenerateFromPrompt
-                        }
+                        onClick={() => void runMainImageAction()}
                         title={
-                          regenerateFromPost && isEditing
+                          madeFrom === 'post' && regenerateFromPost && isEditing
                             ? 'Save your edits first so the image matches the post'
-                            : undefined
+                            : madeFrom === 'product' && productMissing
+                              ? 'Paste the product’s link or describe the product'
+                              : undefined
                         }
                         // Secondary: the page's one accent button is Approve.
                         className={`border-border bg-surface text-foreground hover:bg-surface-hover flex h-9 flex-[999_1_auto] cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
                       >
                         {mediaBusyHere ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : madeFrom === 'current' ? (
+                          <WandSparkles className="h-4 w-4" />
                         ) : (
                           <Sparkles className="h-4 w-4" />
                         )}
-                        <span>
-                          {activePost.media?.imageUrl
-                            ? 'Regenerate image'
-                            : 'Generate image'}
-                        </span>
+                        <span>{mainImageLabel}</span>
                       </button>
                     )}
 
@@ -3107,28 +3265,226 @@ export function PostDetailClient({
                     </div>
                   )}
 
+                  {/* "This image": what to change in the current image, or
+                      nothing, to enhance it as it is. Quick picks add the
+                      common fixes to the instruction. */}
+                  {!mediaBusyHere && madeFrom === 'current' && (
+                    <div className="border-border space-y-3 border-t pt-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <label
+                          htmlFor="image-edit-prompt"
+                          className="text-foreground block text-sm font-medium"
+                        >
+                          What should change?
+                          <span
+                            title="With nothing typed, the image is enhanced as it is"
+                            className="text-muted text-[13px] font-normal"
+                          >
+                            {' '}
+                            · Optional
+                          </span>
+                        </label>
+                        {editPrompt && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditPrompt('')
+                              setMediaError(null)
+                            }}
+                            className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <TextArea
+                        id="image-edit-prompt"
+                        maxRows={8}
+                        value={editPrompt}
+                        onChange={e => setEditPrompt(e.target.value)}
+                        // Enter does what the main button does; Shift+Enter
+                        // starts a new line.
+                        onKeyDown={e => {
+                          if (
+                            e.key !== 'Enter' ||
+                            e.shiftKey ||
+                            e.nativeEvent.isComposing
+                          ) {
+                            return
+                          }
+                          e.preventDefault()
+                          if (isMediaLoading || mainButtonBlocked) return
+                          void runMainImageAction()
+                        }}
+                        rows={2}
+                        placeholder='e.g. Brighter light and a clean white background; keep the product exactly as it is'
+                        aria-invalid={editPromptError !== null}
+                        aria-describedby="image-edit-hint"
+                        className="px-3 py-2.5"
+                      />
+                      {editPromptError && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {editPromptError}
+                        </p>
+                      )}
+                      <div
+                        className="flex flex-wrap gap-1.5"
+                        aria-label="Quick changes"
+                        role="group"
+                      >
+                        {ENHANCE_SUGGESTIONS.map(suggestion => {
+                          const added = editPrompt
+                            .toLowerCase()
+                            .includes(suggestion.instruction.toLowerCase())
+                          return (
+                            <button
+                              key={suggestion.label}
+                              type="button"
+                              disabled={added}
+                              onClick={() =>
+                                setEditPrompt(current =>
+                                  withSuggestion(current, suggestion.instruction)
+                                )
+                              }
+                              title={`Adds “${suggestion.instruction}”`}
+                              className={`border-border bg-surface text-muted hover:text-foreground inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs transition-colors disabled:cursor-default disabled:opacity-50 ${FOCUS_RING}`}
+                            >
+                              {added ? <Check aria-hidden className="mr-1 h-3 w-3" /> : null}
+                              {suggestion.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <p id="image-edit-hint" className="text-muted text-xs leading-relaxed">
+                        {editPrompt.trim()
+                          ? 'Only what you ask for changes; the rest of the image stays as it is.'
+                          : 'Nothing typed: Enhance image improves its light, colour and detail and changes nothing else.'}{' '}
+                        It is resized to {activePlatform.name}’s shape.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* "A product": its page (or a photo of it) and/or what it
+                      is. The page's photos make the product look as it is. */}
+                  {!mediaBusyHere && madeFrom === 'product' && (
+                    <div className="border-border space-y-3 border-t pt-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <label
+                          htmlFor="image-product-link"
+                          className="text-foreground block text-sm font-medium"
+                        >
+                          Product link
+                          <span
+                            title="A description alone is enough too"
+                            className="text-muted text-[13px] font-normal"
+                          >
+                            {' '}
+                            · Optional
+                          </span>
+                        </label>
+                        {(productLink || productNotes) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProductLink('')
+                              setProductNotes('')
+                              setMediaError(null)
+                            }}
+                            className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <TextField
+                        id="image-product-link"
+                        inputMode="url"
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={productLink}
+                        onChange={e => setProductLink(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                          e.preventDefault()
+                          if (isMediaLoading || mainButtonBlocked) return
+                          void runMainImageAction()
+                        }}
+                        placeholder="https://yourshop.com/products/…"
+                        aria-invalid={productLinkError !== null}
+                        className="bg-surface px-3 py-2 text-sm"
+                      />
+                      {productLinkError && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {productLinkError}
+                        </p>
+                      )}
+                      <label
+                        htmlFor="image-product-notes"
+                        className="text-foreground block text-sm font-medium"
+                      >
+                        About the product and the picture
+                        <span className="text-muted text-[13px] font-normal">
+                          {' '}
+                          · {productLink.trim() ? 'Optional' : 'Needed without a link'}
+                        </span>
+                      </label>
+                      <TextArea
+                        id="image-product-notes"
+                        maxRows={8}
+                        value={productNotes}
+                        onChange={e => setProductNotes(e.target.value)}
+                        onKeyDown={e => {
+                          if (
+                            e.key !== 'Enter' ||
+                            e.shiftKey ||
+                            e.nativeEvent.isComposing
+                          ) {
+                            return
+                          }
+                          e.preventDefault()
+                          if (isMediaLoading || mainButtonBlocked) return
+                          void runMainImageAction()
+                        }}
+                        rows={2}
+                        placeholder="e.g. Our insulated steel bottle in matte black, on a desk beside a laptop, soft morning light"
+                        aria-invalid={productNotesError !== null}
+                        aria-describedby="image-product-hint"
+                        className="px-3 py-2.5"
+                      />
+                      {productNotesError && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {productNotesError}
+                        </p>
+                      )}
+                      <p id="image-product-hint" className="text-muted text-xs leading-relaxed">
+                        A link to the product’s page (or straight to its photo) lets the
+                        image show the real product, using the page’s photos and details.
+                        Some shops don’t allow this; describe the product instead.
+                      </p>
+                    </div>
+                  )}
+
                   {/* Prompt-driven generation */}
-                  {!mediaBusyHere && (
+                  {!mediaBusyHere && madeFrom === 'post' && (
                     <div className="border-border space-y-3 border-t pt-4">
                       <div className="flex items-start justify-between gap-2">
                         <label
                           htmlFor="image-prompt"
                           className="text-foreground block text-sm font-medium"
                         >
-                          {referenceMediaId ? 'Describe the change' : 'Describe the image'}
-                          {!referenceMediaId && (
-                            <span
-                              title={
-                                referenceImage
-                                  ? 'The reference is enough on its own'
-                                  : 'With nothing typed, a new image is designed from the post'
-                              }
-                              className="text-muted text-[13px] font-normal"
-                            >
-                              {' '}
-                              · Optional
-                            </span>
-                          )}
+                          Describe the image
+                          <span
+                            title={
+                              referenceImage
+                                ? 'The reference is enough on its own'
+                                : 'With nothing typed, a new image is designed from the post'
+                            }
+                            className="text-muted text-[13px] font-normal"
+                          >
+                            {' '}
+                            · Optional
+                          </span>
                         </label>
                         {(imagePrompt || referenceImage) && (
                           <button
@@ -3164,11 +3520,9 @@ export function PostDetailClient({
                         }}
                         rows={2}
                         placeholder={
-                          referenceMediaId
-                            ? 'e.g. Replace the headline with "Ship it", or make the background warmer'
-                            : referenceImage
-                              ? 'e.g. Keep this layout, but about faster order approvals'
-                              : 'e.g. A sales rep reviewing a quote with a customer on a warehouse floor, morning light'
+                          referenceImage
+                            ? 'e.g. Keep this layout, but about faster order approvals'
+                            : 'e.g. A sales rep reviewing a quote with a customer on a warehouse floor, morning light'
                         }
                         aria-invalid={showPromptError}
                         aria-describedby={
@@ -3230,28 +3584,15 @@ export function PostDetailClient({
                           words
                         </span>
                         {!referenceImage && (
-                          <span className="flex items-center gap-3">
-                            <button
-                              type="button"
-                              onClick={() => referenceInputRef.current?.click()}
-                              title="Attach an image: the new one is made from it and your words, not the post"
-                              className="text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 font-medium"
-                            >
-                              <Paperclip className="h-3.5 w-3.5" />
-                              Attach image
-                            </button>
-                            {activePost.media?.imageUrl && (
-                              <button
-                                type="button"
-                                onClick={useCurrentImageAsReference}
-                                title="Edit the current image instead of designing a new one"
-                                className="text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 font-medium"
-                              >
-                                <ImageIcon className="h-3.5 w-3.5" />
-                                Use current
-                              </button>
-                            )}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => referenceInputRef.current?.click()}
+                            title="Attach an image: the new one is made from it and your words, not the post"
+                            className="text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 font-medium"
+                          >
+                            <Paperclip className="h-3.5 w-3.5" />
+                            Attach image
+                          </button>
                         )}
                       </div>
 
@@ -3274,6 +3615,7 @@ export function PostDetailClient({
                         only as direction. With nothing typed, or a reference
                         attached, the main button already does this. */}
                   {!mediaBusyHere &&
+                    madeFrom === 'post' &&
                     !guidedByReference &&
                     !regenerateFromPost && (
                       <div className="space-y-1">
@@ -3317,7 +3659,7 @@ export function PostDetailClient({
                       {/* Background and website for every image, and for
                         minimal graphic design an optional diagram type; an
                         edit of the current image keeps its own. */}
-                      {!mediaBusyHere && !referenceMediaId && (
+                      {!mediaBusyHere && madeFrom !== 'current' && (
                         <div className="space-y-3">
                           {imageStyle === 'minimal_graphic' && (
                             <>

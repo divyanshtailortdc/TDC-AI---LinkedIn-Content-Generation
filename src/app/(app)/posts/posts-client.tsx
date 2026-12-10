@@ -162,6 +162,8 @@ export interface PostDetail {
     reviewChecked?: boolean
     /** An uploaded reference image guided its composition and style. */
     usedReference?: boolean
+    /** Made of a product, from its link and/or the reviewer's description. */
+    fromProduct?: boolean
     /** The image style it was made in; unset for older, stock or edited images. */
     imageStyle?: ImageStyleChoice
   } | null

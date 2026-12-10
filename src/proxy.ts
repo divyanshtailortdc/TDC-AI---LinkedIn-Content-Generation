@@ -1,15 +1,28 @@
 import { getSessionCookie } from 'better-auth/cookies'
 import { NextResponse, type NextRequest } from 'next/server'
 import { SHARE_PATH } from './lib/blogs/share'
-import { LOGIN_PATH, loginPathFor, SIGNUP_PATH } from './lib/safe-redirect'
+import {
+  FORGOT_PASSWORD_PATH,
+  LOGIN_PATH,
+  loginPathFor,
+  SIGNUP_PATH
+} from './lib/safe-redirect'
 import { SITE_PATH } from './lib/site'
 
 /**
- * Pages anyone can open: the website, signing in and up, the help pages (the
+ * Pages anyone can open: the website, signing in and up, resetting a
+ * password, the help pages (the
  * sign-in page links to them; they hold no account data), and blogs shared
  * by link (the route checks the link itself).
  */
-const PUBLIC_PATHS = [SITE_PATH, LOGIN_PATH, SIGNUP_PATH, '/docs', SHARE_PATH]
+const PUBLIC_PATHS = [
+  SITE_PATH,
+  LOGIN_PATH,
+  SIGNUP_PATH,
+  FORGOT_PASSWORD_PATH,
+  '/docs',
+  SHARE_PATH
+]
 
 /**
  * An early, cheap redirect for visitors with no session cookie, so they land

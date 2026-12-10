@@ -128,6 +128,53 @@ export function validateImageUrl(value: string): string | null {
   return null
 }
 
+/**
+ * A product's page (or a photo of it) to make an image from: only public
+ * http(s) links. Empty is no problem: the product can be described instead.
+ */
+export function validateProductLink(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed.length > IMAGE_URL_MAX_LENGTH) return 'That link is too long.'
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return 'Paste the full link, starting with https://'
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return 'Use an http or https link.'
+  }
+  return null
+}
+
+/**
+ * Quick picks for "Enhance" on the current image, each added to the
+ * instruction: the common fixes for a photo taken in a hurry.
+ */
+export const ENHANCE_SUGGESTIONS = [
+  { label: 'Better lighting', instruction: 'brighter, even, professional lighting' },
+  { label: 'Clean background', instruction: 'a clean, plain, uncluttered background' },
+  { label: 'Sharper detail', instruction: 'sharper, crisper detail on the subject' },
+  { label: 'Richer colours', instruction: 'richer, more vivid but natural colours' },
+  { label: 'Remove clutter', instruction: 'remove distracting objects around the subject' },
+  {
+    label: 'Studio shot',
+    instruction: 'turn it into a studio product shot on a seamless backdrop with soft shadows'
+  },
+  {
+    label: 'Lifestyle scene',
+    instruction: 'place the subject in a natural, real-life setting where it would be used'
+  }
+] as const
+
+/** The instruction with a quick pick added, comma-separated, once. */
+export function withSuggestion(current: string, instruction: string): string {
+  const text = current.trim()
+  if (text.toLowerCase().includes(instruction.toLowerCase())) return current
+  return text ? `${text.replace(/[.,;\s]+$/, '')}, ${instruction}` : instruction
+}
+
 const REFERENCE_DATA_URL = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/
 
 /** Splits a base64 image data URL, or returns null if it is not one we accept. */

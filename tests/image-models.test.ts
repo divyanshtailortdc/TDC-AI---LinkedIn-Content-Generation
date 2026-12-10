@@ -1,7 +1,6 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
-  drawsExactSize,
   geminiAspectFor,
   geminiImageSizeFor,
   IMAGE_MODELS,
@@ -13,19 +12,16 @@ import { padToSize } from '../src/lib/media/brand-logo'
 import { SHAPE_SIZES } from '../src/lib/media/canvas/spec'
 
 describe('image models', () => {
-  it('tries Nano Banana 2.1 first and keeps FLUX.2 Pro as the last resort', () => {
-    assert.strictEqual(IMAGE_MODELS[0], 'google/gemini-nano-banana-2.1')
-    assert.strictEqual(IMAGE_MODELS.at(-1), 'bfl/flux-2-pro')
-    // Seedream stamps "AI generated" on its images.
-    assert.ok(!IMAGE_MODELS.some(m => m.includes('seedream')))
+  it('uses Nano Banana 2.1 with GPT Image 2 as the only fallback', () => {
+    assert.deepStrictEqual(
+      [...IMAGE_MODELS],
+      ['google/gemini-nano-banana-2.1', 'openai/gpt-image-2']
+    )
   })
 
   it('knows which family each model is called as', () => {
-    assert.strictEqual(modelFamily('google/gemini-3-pro-image'), 'gemini')
+    assert.strictEqual(modelFamily('google/gemini-nano-banana-2.1'), 'gemini')
     assert.strictEqual(modelFamily('openai/gpt-image-2'), 'openai')
-    assert.strictEqual(modelFamily('bfl/flux-2-pro'), 'flux')
-    assert.strictEqual(drawsExactSize('bfl/flux-2-pro'), true)
-    assert.strictEqual(drawsExactSize('google/gemini-nano-banana-2.1'), false)
   })
 
   it('asks Gemini for the shape nearest each platform shape', () => {
