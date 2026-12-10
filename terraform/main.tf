@@ -35,6 +35,13 @@ locals {
     AI_DAILY_SPEND_LIMIT_USD = tostring(var.ai_daily_spend_limit_usd)
     AI_INBOX_DAILY_LIMIT_USD = tostring(var.ai_inbox_daily_limit_usd)
     ADMIN_USER_IDS           = var.admin_user_ids
+    # Outgoing email (src/lib/email/smtp.ts); the password is a secret below.
+    SMTP_HOST = var.smtp_host
+    SMTP_PORT = tostring(var.smtp_port)
+    SMTP_USER = var.smtp_user
+    SMTP_FROM = var.smtp_from
+    # The production app always uses TLS and signs in (src/lib/email/smtp.ts).
+    SMTP_DAILY_LIMIT = tostring(var.smtp_daily_limit)
     # Post images through the S3-compatible API, the same code path as any
     # other host (src/lib/media/image-store.ts).
     STORAGE_BUCKET        = google_storage_bucket.media.name
@@ -50,6 +57,7 @@ locals {
     SERPER_API_KEY         = var.serper_api_key
     GOOGLE_CLIENT_ID       = var.google_client_id
     GOOGLE_CLIENT_SECRET   = var.google_client_secret
+    SMTP_PASSWORD          = var.smtp_password
   }
   secret_values = merge(local.optional_secrets, {
     PGPASSWORD                = random_password.db.result

@@ -7,6 +7,9 @@ export const LOGIN_PATH = '/login'
 /** The email and password sign-up page; also takes `?next=`. */
 export const SIGNUP_PATH = '/signup'
 
+/** Resetting a password with an emailed code; also takes `?next=`. */
+export const FORGOT_PASSWORD_PATH = '/forgot-password'
+
 /**
  * `value` when it is a path inside this app, otherwise `fallback`. Used for
  * `?next=`, which anyone can put in a link, so an open redirect here would
@@ -54,6 +57,11 @@ export function loginPathFor(path: string): string {
 /** The sign-up URL that goes on to `path` after signing up. */
 export function signupPathFor(path: string): string {
   return withNext(SIGNUP_PATH, path)
+}
+
+/** The password reset URL that goes on to `path` after signing in. */
+export function forgotPasswordPathFor(path: string): string {
+  return withNext(FORGOT_PASSWORD_PATH, path)
 }
 
 function withNext(page: string, path: string): string {

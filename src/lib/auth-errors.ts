@@ -1,3 +1,9 @@
+import {
+  DISPOSABLE_EMAIL_MESSAGE,
+  EMAIL_NOT_REGISTERED_MESSAGE
+} from './auth-email'
+import { WEAK_PASSWORD_MESSAGE } from './auth-password'
+
 /**
  * Friendly messages for Better Auth errors: the `code` of a failed authClient
  * call, or the `?error=` a social sign-in redirects back with. Unknown codes
@@ -25,6 +31,21 @@ const MESSAGES: Record<string, string> = {
   INVALID_EMAIL: 'Enter a valid email address.',
   PASSWORD_TOO_SHORT: 'That password is too short.',
   PASSWORD_TOO_LONG: 'That password is too long.',
+  PASSWORD_TOO_WEAK: WEAK_PASSWORD_MESSAGE,
+  // The email address and its emailed code (src/lib/auth-hooks.ts).
+  DISPOSABLE_EMAIL: DISPOSABLE_EMAIL_MESSAGE,
+  EMAIL_DOMAIN_NO_MAIL:
+    'This email domain cannot receive email. Check the address for typos.',
+  EMAIL_NOT_REGISTERED: EMAIL_NOT_REGISTERED_MESSAGE,
+  EMAIL_NOT_VERIFIED:
+    'Confirm your email address first. We sent you a new code.',
+  EMAIL_SEND_FAILED:
+    'We could not send the email with your code. Please try again in a few minutes.',
+  INVALID_OTP: 'That code is not right. Check the email and try again.',
+  OTP_EXPIRED: 'That code has expired. Send a new one.',
+  TOO_MANY_ATTEMPTS: 'Too many wrong codes. Send a new code to try again.',
+  OTP_LIMIT_REACHED:
+    'Too many attempts for this email address. Please try again tomorrow.',
   USER_ALREADY_EXISTS:
     'An account with this email already exists. Sign in instead.',
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
@@ -46,8 +67,11 @@ const MESSAGES: Record<string, string> = {
 export const RATE_LIMITED_MESSAGE =
   'Too many attempts. Please wait a minute and try again.'
 
+/** A failed authClient call's error (the parts that pick the message). */
+export type AuthError = { code?: string; status?: number }
+
 export function authErrorMessage(
-  error: { code?: string; status?: number } | string | null | undefined,
+  error: AuthError | string | null | undefined,
   fallback: string
 ): string {
   if (!error) return fallback

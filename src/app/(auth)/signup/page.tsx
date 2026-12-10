@@ -1,4 +1,3 @@
-import { AuthCard } from '@/components/auth/auth-card'
 import { SignInOptions } from '@/components/auth/sign-in-options'
 import { socialSignInProviders } from '@/lib/auth'
 import { safeRedirectPath } from '@/lib/safe-redirect'
@@ -28,15 +27,12 @@ export default async function SignupPage({
   if (await getSession()) redirect(next)
 
   return (
-    <AuthCard
+    <SignInOptions
+      mode="sign-up"
       title="Create your account"
       description="Sign up to set up your Content Engine workspace"
-    >
-      <SignInOptions
-        mode="sign-up"
-        next={next}
-        providers={socialSignInProviders}
-      />
-    </AuthCard>
+      next={next}
+      providers={socialSignInProviders}
+    />
   )
 }

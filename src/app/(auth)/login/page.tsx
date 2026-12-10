@@ -1,4 +1,3 @@
-import { AuthCard } from '@/components/auth/auth-card'
 import { SignInOptions } from '@/components/auth/sign-in-options'
 import { socialSignInProviders } from '@/lib/auth'
 import { authErrorMessage } from '@/lib/auth-errors'
@@ -31,19 +30,16 @@ export default async function LoginPage({
 
   const error = first(params.error)
   return (
-    <AuthCard
+    <SignInOptions
       title="Welcome back"
       description="Sign in to access your Content Engine workspace"
-    >
-      <SignInOptions
-        next={next}
-        providers={socialSignInProviders}
-        initialError={
-          error
-            ? authErrorMessage(error, 'Sign-in failed. Please try again.')
-            : undefined
-        }
-      />
-    </AuthCard>
+      next={next}
+      providers={socialSignInProviders}
+      initialError={
+        error
+          ? authErrorMessage(error, 'Sign-in failed. Please try again.')
+          : undefined
+      }
+    />
   )
 }

@@ -1,0 +1,28 @@
+# Services for local development, as in Potential Adventure's local-deploy.
+#
+#   docker compose -f local-deploy/compose.yaml up -d
+#
+# smtp4dev: a fake mail server. It keeps every email the app sends (sign-up
+# and password reset codes) and shows it in a web page; nothing is delivered
+# to a real inbox. Bound to this machine only.
+#   Inbox (web page and API): http://localhost:5000
+#   SMTP: localhost:5025, plain, no sign-in
+# .env (src/lib/email/smtp.ts allows plain SMTP without SMTP_USER only to
+# localhost, and only when APP_ENV is development):
+#   SMTP_HOST="localhost"
+#   SMTP_PORT="5025"
+#   SMTP_FROM="TDC Commerce <noreply@tdccommerce.com>"
+# The mail tests read it too (docs/AUTHENTICATION.md, "Tests").
+name: tdc-linkedin-local
+
+services:
+  smtp4dev:
+    image: rnwood/smtp4dev:v3
+    container_name: tdc-smtp4dev
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:5000:80' # inbox web page and API
+      - '127.0.0.1:5025:25' # SMTP
+    environment:
+      # Show each email's HTML as sent, as an email client would.
+      - ServerOptions__DisableMessageSanitisation=true
