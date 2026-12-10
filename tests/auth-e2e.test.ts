@@ -225,8 +225,8 @@ describe(
         const email = emails('pw')
         const password = 'correct horse battery'
 
-        // Signing up makes an unconfirmed account and emails a code: no
-        // session until the code is entered (src/lib/auth.ts).
+        // Email OTP verification is temporarily disabled (src/lib/auth.ts):
+        // signing up creates an unconfirmed account and signs in at once.
         const signup = new Client()
         const res = await signup.json('/api/auth/sign-up/email', {
           name: 'Password User',
@@ -234,21 +234,22 @@ describe(
           password
         })
         assert.strictEqual(res.status, 200)
-        assert.strictEqual(signup.hasSessionCookie(), false)
+        assert.strictEqual(signup.hasSessionCookie(), true)
+        assert.strictEqual((await signup.session())?.user.email, email)
         const [user] = await db
           .select()
           .from(schema.authUsersTable)
           .where(eq(schema.authUsersTable.email, email))
         assert.strictEqual(user?.emailVerified, false)
 
-        // The same email again answers the same way (so the page does not
-        // tell which addresses have accounts) and makes no second user.
+        // The same email again is refused with EMAIL_ALREADY_REGISTERED
+        // (src/lib/auth-hooks.ts) and makes no second user.
         const again = await new Client().json('/api/auth/sign-up/email', {
           name: 'Someone Else',
           email,
           password: 'another password'
         })
-        assert.strictEqual(again.status, 200)
+        assert.strictEqual(again.status, 422)
         const users = await db
           .select()
           .from(schema.authUsersTable)
@@ -262,21 +263,6 @@ describe(
         })
         assert.strictEqual(bad.status, 401)
         assert.strictEqual(wrong.hasSessionCookie(), false)
-
-        // The right password before confirming: a new code, no session.
-        const early = new Client()
-        const unconfirmed = await early.json('/api/auth/sign-in/email', {
-          email,
-          password
-        })
-        assert.strictEqual(unconfirmed.status, 403)
-        assert.strictEqual(early.hasSessionCookie(), false)
-
-        // As if the emailed code had been entered.
-        await db
-          .update(schema.authUsersTable)
-          .set({ emailVerified: true })
-          .where(eq(schema.authUsersTable.id, user!.id))
 
         const signin = new Client()
         const ok = await signin.json('/api/auth/sign-in/email', {
