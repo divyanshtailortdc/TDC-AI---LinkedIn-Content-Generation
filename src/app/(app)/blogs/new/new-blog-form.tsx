@@ -205,7 +205,10 @@ export function NewBlogForm({
         title="New blog or article"
         description="Researched, SEO-ready and written in your voice"
       />
-      <div className="bg-background flex-1 overflow-y-auto px-4 pt-4 sm:px-6 sm:pt-6">
+      {/* relative: screen-reader-only text (absolutely positioned) stays in
+          this scroller; otherwise it reaches past it and the whole page
+          scrolls too. */}
+      <div className="bg-background relative flex-1 overflow-y-auto px-4 pt-4 sm:px-6 sm:pt-6">
         <form
           className="space-y-4 sm:space-y-5"
           onSubmit={event => {
