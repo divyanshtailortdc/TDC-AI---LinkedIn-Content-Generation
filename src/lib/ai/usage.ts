@@ -60,7 +60,11 @@ const MODEL_RATES: Record<
   // Prompts up to 100k tokens; longer ones are billed at 5x, which no call
   // this app makes reaches.
   'claude-haiku-5-5': { input: 0.1, output: 0.5 },
-  'claude-haiku-4-5': { input: 1, output: 5 }
+  'claude-haiku-4-5': { input: 1, output: 5 },
+  'openai/gpt-4o': { input: 2.5, output: 10 },
+  'openai/gpt-4o-mini': { input: 0.15, output: 0.6 },
+  'google/gemini-2.5-flash': { input: 0.15, output: 0.6 },
+  'google/gemini-2.5-pro': { input: 1.25, output: 10 }
 }
 
 /** Cache reads cost 0.1x input; 5-minute cache writes cost 1.25x input. */

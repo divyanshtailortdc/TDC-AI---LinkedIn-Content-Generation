@@ -1,9 +1,23 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGateway, type EmbeddingModel, type LanguageModel } from 'ai'
 import { env } from '~/env'
-import { defaultModel, fastModel } from './models'
+import {
+  defaultModel,
+  fastModel,
+  isAnthropicModel,
+  isVisionCapableModel,
+  mediaPostModel,
+  mediaReviewModel,
+  videoVisionModel
+} from './models'
 
-export { defaultModel, fastModel }
+export {
+  defaultModel,
+  fastModel,
+  mediaPostModel,
+  mediaReviewModel,
+  videoVisionModel
+}
 
 export const hasAIGateway = Boolean(
   env.AI_GATEWAY_API_KEY && env.AI_GATEWAY_API_KEY.trim().length > 0
@@ -47,7 +61,9 @@ export type AIStage =
   | 'blog_search_phrases'
   | 'blog_picture_text'
   | 'video_look'
+  | 'media_vision'
   | 'media_post'
+  | 'media_post_review'
   | 'blog_video'
   | 'selection'
   | 'assistant'
@@ -128,10 +144,15 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // Looks at a few of an account's post images and their analysis to set a
   // Reel's or Short's look: once per platform, reading more than reasoning.
   video_look: { model: defaultModel, effort: 'low' },
-  // Looks at an image or a video's frames the user uploaded and writes a
+  // Multimodal visual + transcript video understanding (keyframes, actions, OCR, strategy).
+  media_vision: { model: videoVisionModel, effort: 'medium' },
+  // Looks at an image or a video's frames/understanding and writes a
   // post for each platform picked, while the user waits: careful looking
   // and writing in the author's voice, kept quick.
-  media_post: { model: defaultModel, effort: 'medium' },
+  media_post: { model: mediaPostModel, effort: 'medium' },
+  // Quality evaluation stage for generated media posts (video relevance, hook,
+  // audience, writing quality, brand voice, clarity, CTA).
+  media_post_review: { model: mediaReviewModel, effort: 'low' },
   // Watches a video's frames and reads its transcript for a blog to be
   // written from, while the user waits: careful reading, little reasoning.
   blog_video: { model: defaultModel, effort: 'low' },
@@ -154,8 +175,17 @@ export interface LanguageModelHandle {
   model: LanguageModel
   providerName: string
   modelId: string
-  providerOptions: StageProviderOptions
+  providerOptions?: StageProviderOptions
 }
+
+const VISION_STAGES = new Set<AIStage>([
+  'media_vision',
+  'media_review',
+  'blog_picture_text',
+  'video_look',
+  'blog_video',
+  'profile_analysis'
+])
 
 /**
  * Returns an active model for a pipeline stage, or null when no key is set.
@@ -168,11 +198,18 @@ export function getLanguageModel(
   const settings = STAGE_SETTINGS[stage]
   const modelId = overrideModelId || settings.model
 
-  // Haiku 4.5 predates adaptive thinking and rejects `effort`; Haiku 5.5
-  // takes both.
-  const supportsAdaptiveThinking = !/haiku-4/.test(modelId)
+  if (VISION_STAGES.has(stage) && !isVisionCapableModel(modelId)) {
+    throw new Error(
+      `Configured model "${modelId}" for stage "${stage}" does not support image/vision inputs.`
+    )
+  }
 
-  const providerOptions: StageProviderOptions = {
+  // Haiku 4.5 predates adaptive thinking and rejects `effort`; Haiku 5.5
+  // takes both. Non-Anthropic gateway models must not receive Anthropic options.
+  const anthropicTarget = isAnthropicModel(modelId)
+  const supportsAdaptiveThinking = anthropicTarget && !/haiku-4/.test(modelId)
+
+  const anthropicProviderOptions: StageProviderOptions = {
     anthropic: {
       // Pin native structured output. Under 'auto' the provider sometimes falls
       // back to a tool call and returns the object wrapped in `{parameters:{...}}`,
@@ -190,16 +227,19 @@ export function getLanguageModel(
       model: gatewayClient(gatewayId),
       providerName: 'Vercel AI Gateway',
       modelId: gatewayId,
-      providerOptions
+      ...(anthropicTarget ? { providerOptions: anthropicProviderOptions } : {})
     }
   }
 
   if (anthropicClient) {
+    const directModelId = anthropicTarget
+      ? modelId.replace(/^anthropic\//, '')
+      : defaultModel.replace(/^anthropic\//, '')
     return {
-      model: anthropicClient(modelId),
+      model: anthropicClient(directModelId),
       providerName: 'Anthropic Direct',
-      modelId,
-      providerOptions
+      modelId: directModelId,
+      providerOptions: anthropicProviderOptions
     }
   }
 

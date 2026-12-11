@@ -2,6 +2,7 @@ import 'server-only'
 
 import { runResearchAgent, ResearchAgentError } from '../../agents/research'
 import type { ResearchLimits } from '../../agents/research/limits'
+import { retrieveKnowledgePassages } from '../../embeddings'
 import {
   renderAudienceBlock,
   renderIdentityBlock,
@@ -19,6 +20,7 @@ import { hashtagsInResults } from './hashtags-in-use'
 import type {
   MediaAnalysis,
   MediaHashtagInUse,
+  MediaKnowledgeNote,
   MediaResearchNote
 } from './schema'
 
@@ -194,4 +196,113 @@ export async function findHashtagsInUse(
   )
   if (input.abortSignal?.aborted) return []
   return hashtagsInResults(results.flat())
+}
+
+function docMatchScore(
+  doc: GenerationContext['knowledgeDocs'][number],
+  terms: readonly string[]
+): number {
+  const haystack = [
+    doc.title,
+    doc.summary ?? '',
+    ...(doc.keyClaims ?? [])
+  ]
+    .join(' ')
+    .toLowerCase()
+  let score = 0
+  for (const term of terms) {
+    if (term.length >= 4 && haystack.includes(term)) score++
+  }
+  return score
+}
+
+/**
+ * Retrieves relevant Knowledge Base passages for the account (scoped strictly to
+ * `ctx.account.id`), falling back to keyword-ranked `ctx.knowledgeDocs`
+ * summaries/claims if vector chunks are unavailable. Never fails the pipeline.
+ */
+export async function retrieveVideoKnowledge(
+  ctx: GenerationContext,
+  input: {
+    analysis: MediaAnalysis
+    notes: string
+    searchTopics: readonly string[]
+  }
+): Promise<MediaKnowledgeNote[]> {
+  if (ctx.knowledgeDocs.length === 0) return []
+
+  const queries = Array.from(
+    new Set(
+      [
+        input.analysis.strategy?.coreMessage,
+        input.analysis.message.subject,
+        input.analysis.message.problem,
+        ...input.searchTopics,
+        input.notes.trim().slice(0, 120)
+      ]
+        .map(q => q?.trim() ?? '')
+        .filter(q => q.length >= 3)
+    )
+  ).slice(0, 4)
+
+  if (queries.length === 0) return []
+
+  const passages = await retrieveKnowledgePassages(ctx, ctx.knowledgeDocs, {
+    queries,
+    purpose: 'drafting',
+    limit: 6
+  })
+
+  if (passages.length > 0) {
+    const seen = new Set<string>()
+    const notes: MediaKnowledgeNote[] = []
+    for (const p of passages) {
+      const title = (p.title || 'Knowledge Base').slice(0, 200)
+      const claimsText = (p.claims ?? [])
+        .map(c => c.claim)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join('; ')
+      const excerpt = (
+        claimsText
+          ? `${p.content.slice(0, 650)} (Claims: ${claimsText})`
+          : p.content.slice(0, 850)
+      ).trim()
+      if (!excerpt || seen.has(`${title}:${excerpt.slice(0, 80)}`)) continue
+      seen.add(`${title}:${excerpt.slice(0, 80)}`)
+      notes.push({
+        title,
+        url: p.url ? p.url.slice(0, 2_000) : null,
+        excerpt: excerpt.slice(0, 1_000)
+      })
+      if (notes.length >= 5) break
+    }
+    if (notes.length > 0) return notes
+  }
+
+  // Fallback to loaded KB summaries & keyClaims when chunks aren't indexed or DB is absent.
+  const terms = queries
+    .join(' ')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(w => w.length >= 4)
+
+  return ctx.knowledgeDocs
+    .map(doc => ({ doc, score: docMatchScore(doc, terms) }))
+    .filter(item => item.score > 0 || ctx.knowledgeDocs.length <= 3)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .map(({ doc }) => {
+      const claims = (doc.keyClaims ?? []).slice(0, 3).join('; ')
+      const excerpt = [doc.summary?.trim(), claims ? `Key claims: ${claims}` : '']
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 1_000)
+      return {
+        title: doc.title.slice(0, 200),
+        url: doc.sourceUrl ? doc.sourceUrl.slice(0, 2_000) : null,
+        excerpt
+      }
+    })
+    .filter(n => Boolean(n.excerpt))
 }

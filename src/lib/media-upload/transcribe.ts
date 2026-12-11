@@ -2,6 +2,11 @@ import 'server-only'
 
 import { transcribe } from 'ai'
 import { gatewayClient } from '@/lib/ai'
+import {
+  defaultTranscriptionModel,
+  fallbackTranscriptionModel,
+  isTranscriptionCapableModel
+} from '@/lib/models'
 import { SkillError } from '~/lib/ai/run-skill'
 import {
   AiSpendLimitError,
@@ -29,7 +34,7 @@ import { runFfmpeg } from './inspect'
  * read from its frames alone and the note says why.
  */
 
-export const TRANSCRIPTION_MODEL_ID = 'openai/gpt-4o-mini-transcribe'
+export const TRANSCRIPTION_MODEL_ID = defaultTranscriptionModel
 /** The model's published price, for a call the gateway did not report a cost for. */
 const USD_PER_MINUTE = 0.003
 /** One part: well inside the model's ~23-minute limit and 25 MB upload cap. */
@@ -42,6 +47,23 @@ const PART_TIMEOUT_MS = 120_000
 const MIN_PART_BYTES = 2_000
 
 export const canTranscribe = () => Boolean(gatewayClient)
+
+/** Returns the configured transcription model and optional verified fallback. */
+export function resolveTranscriptionModels(): {
+  primary: string
+  fallback: string | null
+} {
+  const primary = isTranscriptionCapableModel(defaultTranscriptionModel)
+    ? defaultTranscriptionModel
+    : 'openai/gpt-4o-mini-transcribe'
+  const fallback =
+    fallbackTranscriptionModel &&
+    fallbackTranscriptionModel !== primary &&
+    isTranscriptionCapableModel(fallbackTranscriptionModel)
+      ? fallbackTranscriptionModel
+      : null
+  return { primary, fallback }
+}
 
 export type HeardVideo = {
   /** What is said, in order; '' when nothing was heard. */
@@ -123,7 +145,11 @@ export async function transcribeVideo(
       throw new SkillError(error.message, 'spend_limit')
     throw error
   }
-  const model = gatewayClient.transcriptionModel(TRANSCRIPTION_MODEL_ID)
+  const { primary, fallback } = resolveTranscriptionModels()
+  const primaryModel = gatewayClient.transcriptionModel(primary)
+  const fallbackModel = fallback
+    ? gatewayClient.transcriptionModel(fallback)
+    : null
   const ffmpeg = await findFfmpeg()
   const length = input.durationSeconds ?? input.maxSeconds
   const heardSeconds = Math.min(length, input.maxSeconds)
@@ -136,6 +162,48 @@ export async function transcribeVideo(
   let usage: CallUsage = EMPTY_USAGE
   let failed = 0
   let next = 0
+  const transcribeAudioPart = async (
+    audio: Uint8Array,
+    seconds: number
+  ): Promise<{ text: string; usedModel: string; cost: CallUsage }> => {
+    const abortSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(PART_TIMEOUT_MS)])
+      : AbortSignal.timeout(PART_TIMEOUT_MS)
+    try {
+      const result = await transcribe({
+        model: primaryModel,
+        audio,
+        maxRetries: 1,
+        abortSignal
+      })
+      return {
+        text: result.text.replace(/\s+/g, ' ').trim(),
+        usedModel: primary,
+        cost: usageOf(result.providerMetadata, seconds)
+      }
+    } catch (primaryErr) {
+      signal?.throwIfAborted()
+      if (!fallbackModel || !fallback) throw primaryErr
+      console.warn(
+        `Primary transcription (${primary}) failed, retrying with ${fallback}:`,
+        primaryErr
+      )
+      const result = await transcribe({
+        model: fallbackModel,
+        audio,
+        maxRetries: 1,
+        abortSignal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(PART_TIMEOUT_MS)])
+          : AbortSignal.timeout(PART_TIMEOUT_MS)
+      })
+      return {
+        text: result.text.replace(/\s+/g, ' ').trim(),
+        usedModel: fallback,
+        cost: usageOf(result.providerMetadata, seconds)
+      }
+    }
+  }
+
   const work = async () => {
     while (next < starts.length) {
       const index = next++
@@ -144,22 +212,17 @@ export async function transcribeVideo(
         const audio = await audioPart(ffmpeg, file, start, signal)
         if (!audio) continue
         const seconds = Math.min(PART_SECONDS, Math.max(0, length - start))
-        const result = await transcribe({
-          model,
+        const { text: partText, usedModel, cost } = await transcribeAudioPart(
           audio,
-          maxRetries: 1,
-          abortSignal: signal
-            ? AbortSignal.any([signal, AbortSignal.timeout(PART_TIMEOUT_MS)])
-            : AbortSignal.timeout(PART_TIMEOUT_MS)
-        })
-        const cost = usageOf(result.providerMetadata, seconds)
+          seconds
+        )
         usage = addUsage(usage, cost)
         await recordAiSpend({
           stage: 'transcription',
-          modelId: TRANSCRIPTION_MODEL_ID,
+          modelId: usedModel,
           usage: cost
         })
-        texts[index] = result.text.replace(/\s+/g, ' ').trim()
+        texts[index] = partText
       } catch (error) {
         signal?.throwIfAborted()
         failed++

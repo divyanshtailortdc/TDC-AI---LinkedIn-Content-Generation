@@ -147,14 +147,17 @@ export async function runResearchAgent(
   // input price (measured before: 6.6k input tokens a step, none cached).
   // The instructions carry a breakpoint of their own so the final step, whose
   // tool choice differs, still reads the tools and instructions from cache.
+  const useAnthropicCache = Boolean(handle.providerOptions?.anthropic)
   const agent = new ToolLoopAgent({
     model: handle.model,
-    providerOptions: handle.providerOptions,
-    instructions: {
-      role: 'system',
-      content: options.instructions ?? INSTRUCTIONS,
-      providerOptions: EPHEMERAL_CACHE
-    },
+    ...(handle.providerOptions ? { providerOptions: handle.providerOptions } : {}),
+    instructions: useAnthropicCache
+      ? {
+          role: 'system',
+          content: options.instructions ?? INSTRUCTIONS,
+          providerOptions: EPHEMERAL_CACHE
+        }
+      : (options.instructions ?? INSTRUCTIONS),
     tools: {
       searchWeb: tool({
         description:

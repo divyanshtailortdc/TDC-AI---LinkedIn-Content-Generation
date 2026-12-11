@@ -63,7 +63,8 @@ const analysis: MediaAnalysis = {
         terms: ['mobile']
       }
     ],
-    scaffolding: ['Northwind Outfitters']
+    scaffolding: ['Northwind Outfitters'],
+    postStyle: 'story'
   }
 }
 
@@ -214,6 +215,17 @@ describe('what a post from media keeps of its media', () => {
       null
     )
     assert.deepStrictEqual(parseMediaAnalysis(analysis), analysis)
+    // Kept before a style was picked: written as its posts were then.
+    const { postStyle: _, ...unstyled } = analysis.message
+    assert.strictEqual(
+      parseMediaAnalysis({ ...analysis, message: unstyled })?.message.postStyle,
+      'story'
+    )
+    assert.strictEqual(
+      parseMediaAnalysis({ ...analysis, fromReference: true, message: unstyled })
+        ?.message.postStyle,
+      'insight'
+    )
     assert.deepStrictEqual(storedAnalysisFields({ analysis: null, notes: ' ' }), {})
   })
 

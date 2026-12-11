@@ -30,6 +30,12 @@ function upgraded(value: unknown): unknown {
     spoken: { intent: '', ideas: [], takeaways: [] },
     ...value,
     message: {
+      // Kept before the style was picked from the content (2026-12-11):
+      // written as its posts were then.
+      postStyle:
+        (value as { fromReference?: unknown }).fromReference === true
+          ? 'insight'
+          : 'story',
       ...message,
       features: Array.isArray(features)
         ? features.map(f =>
@@ -76,7 +82,8 @@ export function analysisFromSummary(summary: string): MediaAnalysis {
       audience: '',
       value: '',
       features: [],
-      scaffolding: []
+      scaffolding: [],
+      postStyle: 'story'
     }
   }
 }

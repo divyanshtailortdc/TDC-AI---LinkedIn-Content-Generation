@@ -17,7 +17,7 @@ import { renderExemplars } from '../post-drafting/prompt'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { featureGroups } from './features'
-import type { MediaAnalysis } from './schema'
+import type { MediaAnalysis, PostStyle } from './schema'
 
 /** What the model is told about the file it is looking at. */
 export interface MediaFacts {
@@ -148,6 +148,69 @@ export const MEDIA_WRITING_RULES = `- Lead with what matters to the reader. For 
 - Vary the wording. Do not lean on one word or phrase (a product's name aside), and do not open several sentences the same way.
 - Hashtags go only in the hashtags field, one hashtag per item, never in the hook, body or call to action: the post adds them on a line of their own, a space apart. Use established hashtags that people actually follow and search, never ones made up for this post: mix one or two broad, widely followed tags for the readers' field (#Ecommerce, #DigitalMarketing, #Leadership) with one or two for the post's specific topic, most popular first. When hashtags in use on the topic are listed with the media, take most of them from that list, preferring the most used that fit this post and platform. Never an empty tag (#Video, #Business, #Success, #Motivation, #Innovation), and never a long compound nobody tags (#BrandedTrackingPageBuilder): one word, or two or three joined in CamelCase (#OrderTracking).`
 
+/**
+ * The most feature lines a showcase post lists: the linter's emoji policy
+ * for list markers allows six emoji, one of them the hook's.
+ */
+export const SHOWCASE_LIST_LINES = 5
+
+/**
+ * How posts from this media are written, as the model picked it from the
+ * content; an analysis kept before it picked one is written as its posts
+ * were then.
+ */
+export const styleOf = (
+  analysis: Pick<MediaAnalysis, 'message' | 'fromReference'>
+): PostStyle =>
+  analysis.message.postStyle ?? (analysis.fromReference ? 'insight' : 'story')
+
+/** Whether posts from this media are written as a product showcase (SHOWCASE_RULES). */
+export const isShowcase = (
+  analysis: Pick<MediaAnalysis, 'message' | 'fromReference'>
+) => styleOf(analysis) === 'showcase'
+
+/**
+ * How a post from product media reads: a confident hook, the product
+ * introduced, its features laid out a line each with what they do for the
+ * reader, a memorable close. Posts told as a story from the Track360 demo
+ * (a support-ticket scene, a statistic, paragraph per feature) read flat
+ * next to this shape, which authors preferred.
+ */
+export const SHOWCASE_RULES = `These come first for a showcase post (analysis.message.postStyle "showcase"): where the rules above ask for a story told in paragraphs, a fresh angle or insight on the video's topic, research findings, at most three list lines, or a closing question, follow these instead. The truth rules still hold: every capability a post names is one the analysis lists, and nothing a product like it usually has is added.
+- Write a confident product showcase, as the company's marketer would post it: a strong opening line, the product introduced, what it does laid out so it reads at a glance, and a memorable close. Warm and assured, never hype.
+- Hook: one short, confident statement about the reader's world that the product answers (where the customer relationship really starts, what customers expect once they have bought), a complete thought. Never a statistic, a scene from a support desk, a question, or the product's name alone.
+- Then one or two short lines on why that matters to the reader.
+- Then the product introduced in one line, by the name the media or the notes give it, with what it is for the reader ("Meet Track360, one place for everything that happens after the order."). Without a name, say what it is.
+- Then one line saying what it brings together for the reader (never "Key features:", "Here's what it does", "Features include"), and one line per feature group, the lead ones first, three to ${SHOWCASE_LIST_LINES} lines in all: the marker, a label of two to four words in Title Case naming the capability as the reader will recognise it in the media, a colon, and one sentence on what it does for the reader or their customers ("Branded Tracking Pages: customers follow their parcel on a page with your colours and logo."). A blank line between them. A colon after the label, never a dash. Supporting features go into the sentence of the line they belong with.
+- Then one short line on why it matters, and a memorable closing line: a tagline of two or three short parallel phrases is welcome ("Track every order. Tell every customer. Win the next sale.").
+- cta: a short, plain invitation to look at the product ("Discover Track360.", "See it on your own store.") or the author's goal action where it fits; a question only when it follows naturally.
+- Fit the shape to this content, not to a template: as many feature lines as the media has groups worth a line (two is fine), the product line only when it has a name or needs introducing, the tagline only when it says something the post has not. The examples here show the form; never reuse their words.
+- No statistics, research findings, anecdotes or demo details (status codes, sample orders, screens): the product's capabilities carry the post.
+- The product's name may be one of the hashtags.
+- Plain text: no markdown, no ** or __ for bold (it shows as asterisks), no headings.`
+
+/** The LinkedIn shape of a showcase post (SHOWCASE_RULES). */
+const LINKEDIN_SHOWCASE_SHAPE = `Shape: the hook (a complete thought before "more"); one or two short lines on why it matters; the product introduced in one line; the lead-in line; three to ${SHOWCASE_LIST_LINES} feature lines (marker, label, colon, what it does for the reader), a blank line between them; one line on why it matters; the closing tagline; then the invitation in cta.`
+
+/** How much of the media a showcase post covers, by how much room the platform has. */
+function showcaseCoverage(formatId: FormatId): string {
+  return FORMATS[formatId].limits.targetChars >= ROOMY_TARGET_CHARS
+    ? `Coverage: every lead and supporting feature in the analysis, a line per group, the lead ones first (at most ${SHOWCASE_LIST_LINES} lines; minor ones stay out). The post may run up to the platform's limit to carry them; it never gets there by padding.`
+    : 'Coverage: the hook, the product in a line and the two or three lead features as short lines. There is no room for the rest.'
+}
+
+/** The rules that set how posts are written, by the style picked for the content. */
+export function postStyleBlock(style: PostStyle): string[] {
+  switch (style) {
+    case 'showcase':
+      return ['WRITING A PRODUCT SHOWCASE', SHOWCASE_RULES, '']
+    case 'insight':
+      return ['WRITING FROM A REFERENCE VIDEO', ORIGINAL_POST_RULES, '']
+    case 'story':
+      return []
+  }
+}
+
 /** The closing question: about the post, steering to the goal only where it fits. */
 function renderClosingBlock(ctx: GenerationContext): string {
   const action = ctx.primaryGoal?.desiredAction?.trim()
@@ -166,11 +229,27 @@ function renderClosingBlock(ctx: GenerationContext): string {
     .join('\n')
 }
 
+/** Concise Knowledge Base overview from the identity's active documents. */
+export function renderKnowledgeOverview(ctx: GenerationContext): string {
+  const docs = ctx.knowledgeDocs
+    .filter(d => d.summary?.trim() || (d.keyClaims && d.keyClaims.length > 0))
+    .slice(0, 6)
+  if (docs.length === 0) return ''
+  return docs
+    .map(d => {
+      const claims = (d.keyClaims ?? []).slice(0, 2).join('; ')
+      const summary = d.summary?.trim() ?? ''
+      return `- ${d.title}: ${[summary, claims ? `Key claims: ${claims}` : ''].filter(Boolean).join(' ')}`
+    })
+    .join('\n')
+}
+
 /** Stable per identity. */
 export function buildInstructions(ctx: GenerationContext): string {
   const exemplars = renderExemplars(ctx)
   const guardrails = renderGuardrailsBlock(ctx)
-  return `You are a social media ghostwriter for one specific author. The author uploaded a photo or a video and wants it posted on several platforms. First look at the media carefully and describe what is actually in it, then work out what it is for. Then write one post per platform that goes out with that media attached, in the author's voice, each written for its platform rather than copied across.
+  const knowledgeOverview = renderKnowledgeOverview(ctx)
+  return `You are a senior content strategist and social media ghostwriter for one specific author. The author uploaded a photo or a video and wants it posted on several platforms. First inspect both the visuals and the audio/speech carefully to understand what the media shows, says, and means, then craft original, publication-ready posts tailored to the author's brand, audience, and each platform rather than basic summaries.
 
 AUTHOR
 ${renderIdentityBlock(ctx)}
@@ -180,7 +259,7 @@ ${renderAudienceBlock(ctx)}
 
 VOICE
 ${renderVoiceBlock(ctx)}
-${exemplars ? `\nHOW THE AUTHOR WRITES (rhythm and tone only; never reuse their content)\n${exemplars}\n` : ''}
+${knowledgeOverview ? `\nBRAND KNOWLEDGE BASE (verified company positioning, terminology and proof points — draw on these naturally when relevant, never invent beyond them)\n${knowledgeOverview}\n` : ''}${exemplars ? `\nHOW THE AUTHOR WRITES (rhythm and tone only; never reuse their content)\n${exemplars}\n` : ''}
 THE AUTHOR'S CURRENT GOAL (steer toward it only where this media fits it)
 ${renderGoalBlock(ctx.primaryGoal)}
 ${guardrails ? `\nGUARDRAILS\n${guardrails}\n` : ''}
@@ -222,6 +301,14 @@ function commentRule(formatId: FormatId): string {
 const LINKEDIN_MEDIA_SHAPE =
   'Shape: the hook (a moment or problem the reader knows, told concretely; a complete thought before "more"); then the main message in one short sentence of its own; then one short paragraph per group of what the media demonstrates, strongest first, each opening on what changes for the reader and naming the features that make it happen in passing, a supporting feature as a clause beside the lead it belongs with; then the closing question in cta. Every paragraph says what changes for the reader: never end on one that only adds one more thing the product does ("You can also…"), and no closing line that sums the post up or says the main message again.'
 
+/** A LinkedIn post written from a reference video: its own point, not the video's walk-through. */
+const LINKEDIN_REFERENCE_SHAPE =
+  'Shape: the fresh hook (one or two short lines, a complete thought before "more"); then the point of the post in one short sentence; then two or three short paragraphs of insight, each adding something new (why it matters now, what people miss, what it changes for the business), one backed by a research finding where that helps; then the practical takeaways, at most three, as short lines; then the closing question in cta. No closing line that sums the post up.'
+
+/** How much of a reference video a post covers. */
+const REFERENCE_COVERAGE =
+  "Coverage: one clear point on the video's topic, and only the video's ideas, features and research that serve it. Never walk through everything the video shows or says."
+
 /**
  * Formats whose posts have room for every feature the media demonstrates
  * (LinkedIn, a Facebook or Instagram image post); shorter ones carry the
@@ -247,8 +334,12 @@ export function renderPlatformBlock(
   ctx: GenerationContext,
   platform: PlatformId,
   formatId: FormatId,
-  kind: 'image' | 'video'
+  kind: 'image' | 'video',
+  /** How the post is written (postStyleBlock): story, showcase or insight. */
+  style: PostStyle = 'story'
 ): string {
+  const showcase = style === 'showcase'
+  const reference = style === 'insight'
   const spec = FORMATS[formatId]
   const info = PLATFORMS[platform]
   const formatCtx = forFormat(ctx, formatId)
@@ -264,8 +355,13 @@ export function renderPlatformBlock(
       : spec.hashtags.max === 0
         ? 'none'
         : `between ${spec.hashtags.min} and ${spec.hashtags.max}`
-  const emoji =
-    c.emoji_level === 'none'
+  const emoji = showcase
+    ? c.emoji_level === 'none'
+      ? 'no emoji at all: mark each feature line with "•"'
+      : c.emoji_level === 'liberal'
+        ? 'one fitting emoji as the marker of each feature line, and at most one at the end of the hook'
+        : 'one fitting emoji as the marker of each feature line, none anywhere else'
+    : c.emoji_level === 'none'
       ? 'no emoji at all'
       : c.emoji_level === 'liberal'
         ? 'emoji welcome where they add warmth'
@@ -290,8 +386,18 @@ export function renderPlatformBlock(
     spec.limits.foldChars
       ? `The hook must be a complete thought within the first ${spec.limits.foldChars} characters, before "more".`
       : null,
-    formatId === 'linkedin.post' ? LINKEDIN_MEDIA_SHAPE : null,
-    coverageRule(formatId),
+    formatId === 'linkedin.post'
+      ? showcase
+        ? LINKEDIN_SHOWCASE_SHAPE
+        : reference
+          ? LINKEDIN_REFERENCE_SHAPE
+          : LINKEDIN_MEDIA_SHAPE
+      : null,
+    showcase && !isShort
+      ? showcaseCoverage(formatId)
+      : reference
+        ? REFERENCE_COVERAGE
+        : coverageRule(formatId),
     `Hashtags: ${hashtags}${/^none/.test(hashtags) ? '' : ', one per item in the hashtags field'}.`,
     `Emoji: ${emoji}.`,
     spec.links.inBody === 'not_clickable'
@@ -352,6 +458,55 @@ function renderFeatures(features: MediaAnalysis['message']['features']): string 
   ].join('\n')
 }
 
+/** Structured visual scene observations and visual-only takeaways. */
+function renderVisualInsights(analysis: MediaAnalysis): string | null {
+  const vi = analysis.visualInsights
+  if (!vi) return null
+  const scenes = vi.scenes
+    .slice(0, 8)
+    .map(s => {
+      const frames = s.frames.length > 0 ? `frames ${s.frames.join(', ')}` : 'scene'
+      const parts = [
+        s.setting ? `Setting: ${s.setting}` : null,
+        s.subjects.length > 0 ? `Subjects: ${s.subjects.join(', ')}` : null,
+        s.actions.length > 0 ? `Actions: ${s.actions.join('; ')}` : null,
+        s.visualText.length > 0 ? `On-screen text: ${s.visualText.map(t => `"${t}"`).join(', ')}` : null
+      ].filter(Boolean)
+      return `- [${frames}] ${parts.join(' | ')}`
+    })
+  return [
+    `Video format: ${vi.videoFormat}`,
+    scenes.length > 0 ? `Visual scenes:\n${scenes.join('\n')}` : null,
+    vi.visualTakeaways.length > 0
+      ? `What the visuals communicate on their own:\n${vi.visualTakeaways.map(t => `- ${t}`).join('\n')}`
+      : null
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** Strategist synthesis (core message, pain points, insights, angles). */
+function renderStrategy(analysis: MediaAnalysis): string | null {
+  const s = analysis.strategy
+  if (!s) return null
+  const list = (label: string, items: readonly string[]) =>
+    items.length > 0 ? `${label}:\n${items.map(i => `- ${i}`).join('\n')}` : null
+  return [
+    s.coreMessage ? `Core message: ${s.coreMessage}` : null,
+    s.objective ? `Objective: ${s.objective}` : null,
+    list('Audience pain points addressed', s.painPoints),
+    list('Valuable insights from this video', s.keyInsights),
+    list('Key audience benefits supported by the video', s.keyBenefits),
+    s.recommendedAngles.length > 0
+      ? `Recommended storytelling/marketing angles:\n${s.recommendedAngles
+          .map(a => `- ${a.angle} (For: ${a.targetAudience} — ${a.whyItWorks})`)
+          .join('\n')}`
+      : null
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** How the media was described: what the rewrite keeps the posts tied to. */
 export function renderAnalysis(analysis: MediaAnalysis): string {
   const m = analysis.message
@@ -359,6 +514,7 @@ export function renderAnalysis(analysis: MediaAnalysis): string {
     items.length > 0 ? `${label}:\n${items.map(i => `- ${i}`).join('\n')}` : null
   return [
     `Summary: ${analysis.summary}`,
+    renderVisualInsights(analysis),
     list('Details', analysis.details),
     list("Text in it (the media's own words: never reuse them as a post's lines)", analysis.visibleText.map(t => `"${t}"`)),
     list('Cannot be told from it', analysis.uncertain),
@@ -369,8 +525,13 @@ export function renderAnalysis(analysis: MediaAnalysis): string {
     m.problem ? `Problem it addresses: ${m.problem}` : null,
     m.audience ? `Who it is for: ${m.audience}` : null,
     m.value ? `Main message, what changes for them: ${m.value}` : null,
+    renderStrategy(analysis),
     renderFeatures(m.features),
     list('Demo scaffolding (never name these)', m.scaffolding),
+    list(
+      'Relevant Knowledge Base context from this brand (integrate where it sharpens credibility, without inventing claims beyond it)',
+      (analysis.knowledge ?? []).map(k => `${k.title}${k.url ? ` (${k.url})` : ''}: ${k.excerpt}`)
+    ),
     list(
       'Research on its topic (outside facts a post may use, word for word as found; credit each by its source, in words)',
       (analysis.research ?? []).map(r => `${r.source}: "${r.quote}"`)
@@ -426,6 +587,21 @@ export function buildPrompt(
     media.kind === 'image'
       ? 'Give each post altText: what the image shows, plainly, for someone who cannot see it.'
       : 'Leave altText empty.',
+    '',
+    'THE STYLE',
+    'Pick analysis.message.postStyle from what this media is, then write every post in that style. story: as the platform blocks above say. showcase: the showcase rules below replace the story, the shape and the coverage in the platform blocks, and each feature line takes one emoji as its marker unless that platform says no emoji. insight: the reference rules below replace them.',
+    '',
+    'SHOWCASE',
+    SHOWCASE_RULES,
+    ...(input.targets.some(t => t.formatId === 'linkedin.post')
+      ? [`On LinkedIn: ${LINKEDIN_SHOWCASE_SHAPE}`]
+      : []),
+    '',
+    'INSIGHT',
+    ORIGINAL_POST_RULES,
+    ...(input.targets.some(t => t.formatId === 'linkedin.post')
+      ? [`On LinkedIn: ${LINKEDIN_REFERENCE_SHAPE} ${REFERENCE_COVERAGE}`]
+      : []),
     ...(media.reel
       ? [
           '',
@@ -458,13 +634,19 @@ export function buildUnderstandPrompt(input: {
     "AUTHOR'S NOTES",
     renderNotes(input.notes),
     '',
-    'WHAT TO DO',
-    'Write no posts in this step: only understand the video, in "analysis". The posts are written later from your analysis alone, by a writer who never sees the video or hears it, so the analysis must carry its topic, message and ideas completely, in your own words.',
+    'WHAT TO DO — MULTIMODAL VIDEO UNDERSTANDING',
+    'Write no posts in this step: only understand the video deeply in "analysis". The posts are written later from your analysis alone, by a strategist/writer who never sees the video frames or raw audio, so your analysis must capture visual context, on-screen text (OCR), spoken context, and strategic insights completely in your own words.',
+    'Do NOT treat the transcript as the complete video context: inspect every frame carefully for objects, people, actions, UI workflows, demonstrations, visual transformations, mood, and on-screen text.',
+    '1. Extract all readable on-screen text, caption cards, titles and UI labels verbatim into "visibleText".',
+    '2. Fill "analysis.visualInsights": classify "videoFormat" (product_demo, educational, talking_head, promotional, visual_story, or mixed), document the visual progression in "scenes" (frames, setting, subjects, actions, visualText), and list "visualTakeaways" (especially vital when dialogue is minimal or silent).',
     transcript
-      ? 'Fill "spoken" from the transcript (intent, the core ideas, the takeaways), then "message": what the video is for and every feature it demonstrates, each with the frames it is in (empty frames for one only said, not shown), its rank and its group.'
-      : 'Leave "spoken" empty (nothing said in it is known), then fill "message": what the video is for and every feature it demonstrates, each with the frames it is in, its rank and its group.',
-    'Never copy its sentences into "summary", "details", "spoken" or "message": say what they mean. Only "visibleText" keeps on-screen words exactly as written.',
-    'Then give "searchTopics": the wider topic and the audience\'s field as people search and tag them, used to research the topic and find the hashtags in use on it.'
+      ? '3. Fill "spoken" from the transcript (intent, core ideas, takeaways in your own words — never copy sentences verbatim).'
+      : '3. Leave "spoken" empty (no speech/dialogue was transcribed), and rely thoroughly on visual scenes, actions, on-screen text and notes.',
+    '4. Fill "message": what the video is for, problem, audience, value, and every demonstrated capability/feature with the exact frame numbers it appears in (empty frames only if stated in speech or notes alone), ranked and grouped.',
+    '5. Fill "analysis.strategy": synthesize the core message, business/audience objective, audience pain points, valuable non-obvious insights, concrete key benefits supported by the video, and 2 to 3 distinct, scroll-stopping storytelling/marketing angles ("recommendedAngles").',
+    'Never copy transcript sentences into "summary", "details", "spoken", "message" or "strategy": synthesize what they mean. Only "visibleText" keeps on-screen words verbatim.',
+    'Pick "message.postStyle" from what the video is: showcase (product demo/launch with capabilities), story (moment, transformation, customer narrative, behind-the-scenes, visual story), or insight (educational talk, framework, tip, opinion).',
+    'Then give "searchTopics": 2 to 3 short search phrases for the wider topic and audience field, used to gather supporting research and real hashtags in use.'
   ].join('\n')
 }
 
@@ -472,13 +654,17 @@ export function buildUnderstandPrompt(input: {
  * How a post from a video reads when it is written from the video's
  * understanding and research rather than from the video itself.
  */
-export const ORIGINAL_POST_RULES = `The video is the starting point, never the content. Each post is the author's own professional take on the video's topic, as a respected expert in the field would write it.
-- Stay on the video's topic and true to its message: a reader who watched it recognises what the post is about. Never change the subject or contradict it.
-- Never retell it, summarise it or follow its order, and never reuse its wording: not its captions, its hook or its lines (the analysis already gives its ideas in other words; put them your own way again).
-- Build each post around one insight worth a professional's time: why it matters now, what people usually miss, a trade-off or consequence, or how to apply it in their work. Give a concrete takeaway the reader can use.
-- Use the research to go beyond the video: one or two findings per post at most, where they sharpen the point, stated exactly as found and credited in words ("a 2025 Deloitte survey found…"), never as a URL. Never stack figures or turn the post into a list of statistics. Without research, reason from the video's ideas; never invent facts, figures, studies, names or quotes.
-- Polished and elegant: precise words, confident and calm, every sentence earning its place, rhythm that varies. No filler, no clichés, no generic lines that could follow any video, no hype.
-- Never narrate the video ("In this video…", "The speaker explains…") or refer to "the video" at all unless the post is introducing it.`
+export const ORIGINAL_POST_RULES = `These come first for a post written from a reference video: where the rules above ask for a story, a walk through what the media demonstrates or coverage of every feature, follow these instead.
+- The test: someone who watched the video and then reads the post feels both are about the same topic, and that the post brings its own perspective and insights, written independently. It never reads as a summary or a reworded version of the video.
+- Hook: completely fresh. Never the video's opening, a caption, a title card or a line said in it, and not a paraphrase of one. Open on a sharp observation, a tension or a consequence the reader knows from their own work, complete before "more".
+- Perspective: take a different professional angle on the video's topic than the video takes (the business impact where it shows the how, the leader's view where it speaks to practitioners, the risk or trade-off where it shows the benefit), staying true to its message. Never contradict it or change the subject.
+- Never reuse its transcript, sentences, phrases or hook, and never follow its order or structure. The analysis gives its ideas in other words: put them your own way again, and use only those that serve this post's point.
+- Substance: one clear point, then meaningful business insight (why it matters now, what it changes, what people usually miss), then one to three practical takeaways the reader can act on. Every paragraph adds something new; never make a point twice in other words.
+- Evidence: one or two research findings at most, where they sharpen the point, stated exactly as found and credited in words ("a 2025 Deloitte survey found…"), never as a URL; never a list of statistics. Never introduce a fact, figure, study, name, quote or claim that the video, the notes, the author's details or the research does not support, and never overstate what they say.
+- No unnecessary storytelling: no invented anecdotes, characters or conversations, no scene-setting ("Picture this…", "Imagine…"), no "I was talking to a client…" unless the author's notes give it.
+- Language: natural, polished and human, as a respected practitioner writes to peers: precise words, confident and calm, sentences of varied length. No generic AI phrasing ("In today's fast-paced world", "Let's dive in", "Here's the thing", "game-changer", "unlock", "navigate the landscape", "It's not just X, it's Y", "a testament to", "In conclusion") and no rhetorical lists of three.
+- Never narrate the video ("In this video…", "The speaker explains…"), and never refer to it unless the post introduces it.
+- Ready to publish: no placeholders, no notes to the author, nothing left to fill in.`
 
 /**
  * The second of a video's calls: the posts, from how the video was
@@ -495,27 +681,43 @@ export function buildWritePrompt(
   }
 ): string {
   const researched = (input.analysis.research ?? []).length > 0
+  const style = styleOf(input.analysis)
   return [
     'THE VIDEO, AS UNDERSTOOD (you do not see it or hear it: write from this)',
     renderAnalysis(input.analysis),
-    researched
+    researched || style !== 'insight'
       ? ''
       : '\nNo research could be found for its topic: write from the video\'s ideas and the author\'s details alone.',
     '',
     "AUTHOR'S NOTES",
     renderNotes(input.notes),
     '',
-    'WRITING FROM A REFERENCE VIDEO',
-    ORIGINAL_POST_RULES,
-    '',
+    ...postStyleBlock(style),
     'PLATFORMS',
     `Write exactly one post for each of these ${input.targets.length} platforms, in this order, with "platform" set to the id given. The post goes out with the video attached:`,
     '',
     input.targets
-      .map(t => renderPlatformBlock(ctx, t.platform, t.formatId, 'video'))
+      .map(t =>
+        renderPlatformBlock(ctx, t.platform, t.formatId, 'video', style)
+      )
       .join('\n\n'),
     '',
-    'In each post, write "angle" before the hook: the one insight this post is built around and, when it uses one, the research finding that backs it. Each platform\'s post takes its own angle. Leave altText empty.'
+    'GENERATION WORKFLOW',
+    'Follow this strategist workflow for each platform:',
+    '1. Ground the post in the video\'s core message, objective, visual demonstrations/actions, and spoken meaning.',
+    '2. Connect directly to the audience\'s real pain points and the valuable insights in "strategy".',
+    '3. Pick the strongest angle for that specific platform\'s audience and write it into "angle" first.',
+    '4. Craft an original, scroll-stopping opening hook (never copy the transcript, title card, or generic filler).',
+    '5. Populate "keyBenefits" with 2 to 4 concrete audience benefits highlighted in the post (strictly supported by the video, notes or brand knowledge).',
+    '6. Write natural, polished, publication-ready prose in the author\'s voice, weaving in brand identity and Knowledge Base context where relevant.',
+    '7. Tailor rhythm, length, structure and discovery cues specifically to each platform (LinkedIn vs Instagram vs Facebook vs X/Threads/YouTube), never copy-pasting across platforms.',
+    '8. Add a relevant CTA/closing question and grounded hashtags.',
+    '',
+    style === 'showcase'
+      ? 'In each post, write "angle" before the hook: the outcome for the reader the showcase is built around. Leave altText empty.'
+      : style === 'story'
+        ? 'In each post, write "angle" before the hook: the moment or change for the reader the story is built around. Leave altText empty.'
+      : 'In each post, write "angle" before the hook: the one insight this post is built around and, when it uses one, the research finding that backs it. Each platform\'s post takes its own angle. Leave altText empty.'
   ]
     .filter(line => line !== null)
     .join('\n')
@@ -615,6 +817,7 @@ export function buildFixPrompt(
   drafts: MediaPostDraft[],
   problems: string[][]
 ): string {
+  const style = styleOf(input.analysis)
   return [
     `These posts were written for the ${input.kind} described below, and each failed some checks. Rewrite each one so that every problem listed for it is fixed, keeping its point, its voice and the details that tie it to the ${input.kind}, and following every rule above. Return one post per platform, with "platform" set to the id given.`,
     '',
@@ -624,10 +827,17 @@ export function buildFixPrompt(
     "AUTHOR'S NOTES",
     renderNotes(input.notes),
     '',
+    ...postStyleBlock(style),
     drafts
       .map((draft, i) =>
         [
-          renderPlatformBlock(ctx, draft.platform, draft.formatId, input.kind),
+          renderPlatformBlock(
+            ctx,
+            draft.platform,
+            draft.formatId,
+            input.kind,
+            style
+          ),
           'Problems to fix:',
           ...(problems[i] ?? []).map(problem => `- ${problem}`),
           'Current post:',

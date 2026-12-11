@@ -32,7 +32,7 @@ import {
   collectLinkSources
 } from '../post-drafting/guard'
 import { featureGroups, groupsToCover } from './features'
-import { ROOMY_TARGET_CHARS } from './prompt'
+import { ROOMY_TARGET_CHARS, SHOWCASE_LIST_LINES, styleOf } from './prompt'
 import type { MediaAnalysis, MediaFeature } from './schema'
 
 /**
@@ -284,6 +284,15 @@ function capabilityEvidenceOf(check: MediaCheckContext): string {
     ...analysis.details,
     ...analysis.visibleText,
     ...analysis.message.features.flatMap(f => [f.name, f.shown]),
+    ...(analysis.visualInsights?.scenes.flatMap(s => [
+      s.setting,
+      ...s.subjects,
+      ...s.actions,
+      ...s.visualText
+    ]) ?? []),
+    ...(analysis.visualInsights?.visualTakeaways ?? []),
+    ...(analysis.strategy?.keyBenefits ?? []),
+    ...(analysis.knowledge ?? []).map(k => `${k.title} ${k.excerpt}`),
     ...spokenTextOf(analysis),
     check.transcript ?? '',
     check.notes
@@ -332,6 +341,8 @@ function figureSourcesOf(check: MediaCheckContext): string {
     ...spokenTextOf(check.analysis),
     // What research found on its topic, credited in the post.
     ...(check.analysis.research ?? []).map(r => r.quote),
+    // Verified facts from the account's own Knowledge Base.
+    ...(check.analysis.knowledge ?? []).map(k => k.excerpt),
     check.transcript ?? ''
   ]
     .filter(Boolean)
@@ -443,7 +454,16 @@ export function mediaPostProblems(
   const message = analysis.message
   const roomy = spec.limits.targetChars >= ROOMY_TARGET_CHARS && !isShort
   const groups = groupsToCover(message.features)
-  if (roomy && DEMONSTRATING.has(message.kind) && groups.length > 0) {
+  const style = styleOf(analysis)
+  // A product showcase lists its features a line each (SHOWCASE_RULES).
+  const showcase = style === 'showcase' && !isShort
+  // An insight post makes its own point, not the video's tour.
+  if (
+    roomy &&
+    style !== 'insight' &&
+    DEMONSTRATING.has(message.kind) &&
+    groups.length > 0
+  ) {
     const missing = missingFeatures(prose, message.features)
     if (missing.length > 0) {
       problems.push(
@@ -484,7 +504,13 @@ export function mediaPostProblems(
   // A post, not the product's manual.
   if (!skipped.has('feature_sheet')) {
     const listLines = countListLines(draft.body)
-    if (listLines > FEATURE_SHEET_LIMITS.listLines) {
+    if (showcase) {
+      if (listLines > SHOWCASE_LIST_LINES) {
+        problems.push(
+          `It lists ${listLines} feature lines. Keep at most ${SHOWCASE_LIST_LINES}, one per group of what the ${thing} demonstrates, folding supporting features into the line they belong with.`
+        )
+      }
+    } else if (listLines > FEATURE_SHEET_LIMITS.listLines) {
       problems.push(
         `It is a list of ${listLines} points, one under another, which reads like a feature sheet. Tell it in short paragraphs, one per thing the ${thing} changes for the reader, or keep at most ${FEATURE_SHEET_LIMITS.listLines} lines, each an outcome in a sentence.`
       )
@@ -618,7 +644,15 @@ export function mediaPostProblems(
     )
   }
 
-  if (draft.formatId === 'linkedin.post' && !draft.cta.includes('?')) {
+  if (showcase && draft.formatId === 'linkedin.post' && !draft.cta.trim()) {
+    problems.push(
+      'It has no closing invitation. Close, in cta, with a short, plain invitation to look at the product, or a question that follows from the post.'
+    )
+  } else if (
+    !showcase &&
+    draft.formatId === 'linkedin.post' &&
+    !draft.cta.includes('?')
+  ) {
     problems.push(
       'It does not end on a question. Close, in cta, with one question the reader can answer from their own work, following from the post.'
     )

@@ -548,7 +548,8 @@ describe('media-post prompt', () => {
             terms: ['brand']
           }
         ],
-        scaffolding: ['Northwind Outfitters']
+        scaffolding: ['Northwind Outfitters'],
+        postStyle: 'story'
       }
     }
     const prompt = buildFixPrompt(

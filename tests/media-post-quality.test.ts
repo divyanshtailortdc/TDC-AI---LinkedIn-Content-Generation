@@ -108,7 +108,8 @@ const analysis: MediaAnalysis = {
         terms: ['dark']
       }
     ],
-    scaffolding: ['Northwind Outfitters', 'Austin to Denver', '794644790001']
+    scaffolding: ['Northwind Outfitters', 'Austin to Denver', '794644790001'],
+    postStyle: 'story'
   }
 }
 
@@ -200,14 +201,22 @@ describe('checking a post written from a video', () => {
     assert.deepStrictEqual(mediaPostProblems(post, { ...check, analysis: researched }), [])
     assert.ok(mediaPostProblems(post, check).length > 0, 'without research the figure is invented')
 
+    // An insight post makes its own point on the video's topic.
+    const explained: MediaAnalysis = {
+      ...researched,
+      message: { ...researched.message, postStyle: 'insight' }
+    }
     const prompt = buildWritePrompt(ctx, {
-      analysis: researched,
+      analysis: explained,
       targets: [{ platform: 'linkedin', formatId: 'linkedin.post' }],
       notes: ''
     })
     assert.ok(!prompt.includes(transcript) && !prompt.includes('<transcript>'))
     assert.ok(prompt.includes('Parcel Monitor: "62% of online shoppers'))
-    assert.ok(prompt.includes('The video is the starting point, never the content.'))
+    assert.ok(prompt.includes('someone who watched the video and then reads the post feels both are about the same topic'))
+    assert.ok(prompt.includes('Shape: the fresh hook'))
+    assert.ok(!prompt.includes('every lead and supporting feature'))
+    assert.ok(!prompt.includes('one short paragraph per group of what the media demonstrates'))
   })
 
   it('counts the hashtags recent posts use, and sends back one made up for the post', () => {
@@ -400,6 +409,61 @@ describe('checking a post written from a video', () => {
     has(/^"They just get it without leaving your brand\." says again what "That is where they leave your brand\." already said\./)
     // What it covers is not the problem.
     assert.ok(!problems.some(p => /leaves out|too short/.test(p)), problems.join('\n'))
+  })
+
+  it('passes a product showcase: hook, the product, a feature line per group, an invitation', () => {
+    const showcaseCheck = {
+      ...check,
+      analysis: {
+        ...analysis,
+        message: { ...analysis.message, postStyle: 'showcase' as const }
+      }
+    }
+    const showcase = draft({
+      hook: "The customer experience doesn't end at checkout. That's where it starts.",
+      body: [
+        'What happens after the order decides whether a buyer comes back.',
+        'Meet Track360, a tracking page that keeps shoppers with your store after they buy.',
+        'Everything they see after checkout, in one place:',
+        [
+          '🎨 Branded Tracking Pages: customers follow their parcel on a page with your logo and colours.',
+          '📱 Mobile Preview: check how the page reads on a phone before it goes live.',
+          '🛍️ Offers While They Wait: a banner or a discount for the next order sits beside the parcel status.',
+          '🔗 Private Preview Link: your team checks saved edits before they go public.'
+        ].join('\n\n'),
+        'Because the moment a buyer checks their parcel is a moment they are already looking at you.',
+        'Track every order. Answer before they ask. Win the next sale.'
+      ].join('\n\n'),
+      cta: 'Discover Track360.',
+      hashtags: ['Track360', 'Ecommerce', 'OrderTracking']
+    })
+    assert.deepStrictEqual(mediaPostProblems(showcase, showcaseCheck), [])
+    // The same post for content picked as a story reads like a feature sheet.
+    assert.ok(mediaPostProblems(showcase, check).some(p => /feature sheet|end on a question/.test(p)))
+    // A line per feature control is too many.
+    const long = draft({
+      ...showcase,
+      body: `${showcase.body}\n\n🌙 Light And Dark: match the store whichever look it uses.\n\n🖼️ Logo Upload: your logo on the page.`
+    })
+    assert.ok(
+      mediaPostProblems(long, showcaseCheck).some(p => /^It lists 6 feature lines\./.test(p))
+    )
+    // The style picked for the content sets the rules the writer gets.
+    const prompt = buildWritePrompt(ctx, {
+      analysis: { ...showcaseCheck.analysis, fromReference: true },
+      targets: [{ platform: 'linkedin', formatId: 'linkedin.post' }],
+      notes: ''
+    })
+    assert.ok(prompt.includes('WRITING A PRODUCT SHOWCASE'))
+    assert.ok(!prompt.includes('WRITING FROM A REFERENCE VIDEO'))
+    assert.ok(prompt.includes('three to 5 feature lines'))
+    const story = buildWritePrompt(ctx, {
+      analysis: { ...analysis, fromReference: true },
+      targets: [{ platform: 'linkedin', formatId: 'linkedin.post' }],
+      notes: ''
+    })
+    assert.ok(!story.includes('WRITING A PRODUCT SHOWCASE'))
+    assert.ok(story.includes('one short paragraph per group of what the media demonstrates'))
   })
 
   it('sends back capabilities the video does not show, unless the notes say so', () => {
