@@ -251,6 +251,7 @@ export function SetupFrame({
   description,
   hideStepCount = false,
   headerAction,
+  cardAction,
   children
 }: {
   identity: ReactNode
@@ -273,6 +274,8 @@ export function SetupFrame({
   hideStepCount?: boolean
   /** An extra button at the header's right, before Next (Start tour). */
   headerAction?: ReactNode
+  /** A button in the step card's top right, beside "Step 1 of 6" (Reanalyze with AI). */
+  cardAction?: ReactNode
   children: ReactNode
 }) {
   const step = SETUP_STEPS[stepIndex]!
@@ -462,8 +465,8 @@ export function SetupFrame({
             )}
 
             <section className="border-border bg-surface flex min-h-0 min-w-0 flex-col rounded-xl border shadow-xs">
-              <div className="flex shrink-0 items-start justify-between gap-4 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
-                <div className="min-w-0">
+              <div className="flex shrink-0 flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 pt-4 pb-3 sm:px-6 sm:pt-5">
+                <div className="min-w-48 flex-1">
                   <h1 className="text-foreground text-lg font-bold tracking-tight">
                     {title ?? step.title}
                   </h1>
@@ -471,10 +474,15 @@ export function SetupFrame({
                     {description ?? step.description}
                   </p>
                 </div>
-                {!hideStepCount && (
-                  <span className="border-border bg-surface text-foreground shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium">
-                    Step {stepIndex + 1} of {SETUP_STEPS.length}
-                  </span>
+                {(cardAction || !hideStepCount) && (
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                    {cardAction}
+                    {!hideStepCount && (
+                      <span className="border-border bg-surface text-foreground shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium">
+                        Step {stepIndex + 1} of {SETUP_STEPS.length}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
               <div className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4 sm:px-6 sm:pb-5">

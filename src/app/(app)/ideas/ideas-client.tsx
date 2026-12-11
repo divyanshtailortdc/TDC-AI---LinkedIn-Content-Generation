@@ -1171,10 +1171,11 @@ export function IdeasClient({
           )}
 
           {!showGeneratingOnly && (
-            <div className="pt-2 pb-8">
+            <div className="pb-8">
               <Pagination
                 {...pageInfo}
                 noun="ideas"
+                variant="footer"
                 query={filterQuery({ status, platform })}
               />
             </div>

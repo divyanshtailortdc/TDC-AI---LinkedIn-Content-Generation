@@ -8,8 +8,9 @@ import { getStepIndex, SETUP_STEPS } from './steps'
 import { IDENTITY_PATH } from '@/lib/identity-path'
 import { initialsOf } from '@/lib/initials'
 
-// Shown on the profile step only. Loaded there, so the other steps do not
-// carry the analysis form and its review dialogs in their bundle.
+// Shown on the profile step only, as Reanalyze with AI in the step card.
+// Loaded there, so the other steps do not carry the analysis form and its
+// review dialogs in their bundle.
 const AiSetupCard = dynamic(() =>
   import('@/components/ai-setup/ai-setup-card').then(m => m.AiSetupCard)
 )
@@ -79,10 +80,8 @@ export function SetupShell({
           draftKey={account.id}
         />
       }
-      aside={
-        isProfile ? (
-          <AiSetupCard account={account} variant="assistant" />
-        ) : undefined
+      cardAction={
+        isProfile ? <AiSetupCard account={account} variant="modal" /> : undefined
       }
     >
       {children}

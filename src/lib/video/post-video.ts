@@ -29,6 +29,8 @@ import {
   RECORDER_PROVIDER,
   UPLOADED_VIDEO_PROVIDER
 } from './models'
+import { loadBrandTheme } from '~/lib/ai/context'
+import { videoLookFor } from './look-source'
 import { recorder } from './providers/recorder'
 import { findFfmpeg, RendererUnavailableError } from './render/binaries'
 import { parsePlan, plannedSeconds, planVideo } from './render/plan'
@@ -82,6 +84,58 @@ export async function canRecordHere(): Promise<boolean> {
   }
 }
 
+/**
+ * Where a video being made is, saved on its row as it goes, for the post
+ * page: its scene pictures, then its parts recorded, then the file saved.
+ */
+export interface VideoProgress {
+  step: 'pictures' | 'recording' | 'saving'
+  /** Pictures made, or parts recorded, so far; absent before the first count. */
+  done?: number
+  total?: number
+}
+
+function progressOf(value: unknown): VideoProgress | null {
+  if (!value || typeof value !== 'object') return null
+  const { step, done, total } = value as Record<string, unknown>
+  if (step !== 'pictures' && step !== 'recording' && step !== 'saving') {
+    return null
+  }
+  return {
+    step,
+    ...(typeof done === 'number' && typeof total === 'number' && total > 0
+      ? { done, total }
+      : {})
+  }
+}
+
+/**
+ * Saves a video's progress in order, one write after another, merged into
+ * its metadata. A write that fails is only logged: progress is for show.
+ */
+function progressWriter(id: string) {
+  let chain: Promise<unknown> = Promise.resolve()
+  const set = (progress: VideoProgress) => {
+    chain = chain.then(() =>
+      db
+        .update(postVideosTable)
+        .set({
+          metadata: sql`${postVideosTable.metadata} || jsonb_build_object('progress', ${JSON.stringify(progress)}::jsonb)`
+        })
+        .where(
+          and(
+            eq(postVideosTable.id, id),
+            eq(postVideosTable.status, 'generating')
+          )
+        )
+        .catch(err => console.warn(`Progress of video ${id} not saved:`, err))
+    )
+  }
+  /** Waits for the writes so far, before a write of the whole metadata. */
+  const flush = () => chain.then(() => {})
+  return { set, flush }
+}
+
 export interface VideoView {
   id: string
   version: number
@@ -95,6 +149,8 @@ export interface VideoView {
   downloadUrl: string | null
   /** A recording made in the look of their posts there: "Instagram". */
   lookFrom: string | null
+  /** Where a video being made is; null before it has started, and once done. */
+  progress: VideoProgress | null
 }
 
 export interface VideoState {
@@ -207,7 +263,9 @@ export async function viewOf(row: PostVideo, fileName: string): Promise<VideoVie
       : null,
     lookFrom: isPlatformId(row.metadata?.lookFrom)
       ? PLATFORMS[row.metadata.lookFrom].name
-      : null
+      : null,
+    progress:
+      row.status === 'generating' ? progressOf(row.metadata?.progress) : null
   }
 }
 
@@ -280,6 +338,26 @@ export async function markReady(
 }
 
 /**
+ * Starts choosing the look of the identity's posts for this video, without
+ * waiting: the recording later finds the same choice under way or made
+ * (look-source.ts keeps it by stamp). Never throws.
+ */
+function warmVideoLook(draft: VideoDraft) {
+  void (async () => {
+    const brand = await loadBrandTheme(draft.accountId)
+    await withAiSpend(
+      { source: 'posts', accountId: draft.accountId, draftId: draft.id },
+      () =>
+        videoLookFor({
+          accountId: draft.accountId,
+          platform: videoSpecOf(draft.formatId).platform,
+          brand
+        })
+    )
+  })().catch(err => console.warn('The video look could not be chosen early:', err))
+}
+
+/**
  * Records a video on this server, once: the claim (a lease on
  * lastCheckedAt) keeps a page poll and the job pass from recording it
  * twice, and lets another try once a recording's function died. Never
@@ -338,10 +416,13 @@ async function record(
     await fail(row.id, 'The video could not be recorded. Try again.')
     return
   }
+  // Progress lives in its own writes; never carried in a whole-metadata one
+  const { progress: _progress, ...claimedMetadata } = claimed.metadata
   const metadata: Record<string, unknown> = {
-    ...claimed.metadata,
+    ...claimedMetadata,
     renderAttempts: attempts
   }
+  const progress = progressWriter(row.id)
 
   // First, once per video: pictures for the hook and a few lines, made like
   // their posts. Kept in the metadata, so a later attempt records with them
@@ -352,6 +433,11 @@ async function record(
       accountId: draft.accountId,
       draftId: draft.id
     }
+    progress.set({ step: 'pictures' })
+    // The look of their posts is chosen meanwhile, so the recording finds it
+    // ready (it is kept in this process). Not on Vercel: the recording may be
+    // handed to another function there, which would choose it again.
+    if (!onVercel()) warmVideoLook(draft)
     let made: Awaited<ReturnType<typeof makeSceneImages>>
     try {
       made = await withAiSpend(spend, () =>
@@ -359,7 +445,9 @@ async function record(
           plan: parsePlan(row.prompt),
           draft,
           platform: videoSpecOf(draft.formatId).platform,
-          caption: videoScriptOf(draft).caption || draft.hook
+          caption: videoScriptOf(draft).caption || draft.hook,
+          onProgress: (done, total) =>
+            progress.set({ step: 'pictures', done, total })
         })
       )
     } catch (err) {
@@ -380,11 +468,13 @@ async function record(
       ...(made.error ? { sceneError: made.error } : {})
     }
     const late = Date.now() - now > RECORD_AFTER_SCENES_MS
+    await progress.flush()
     await db
       .update(postVideosTable)
       .set({
         metadata: late
-          ? metadataNow
+          ? // Its pictures are made; the next poll or job pass records it
+            { ...metadataNow, progress: { step: 'recording' } }
           : { ...metadataNow, renderAttempts: attempts + 1 },
         // Late: handed back for the next poll or job pass to record
         ...(late ? { lastCheckedAt: null } : {}),
@@ -399,6 +489,7 @@ async function record(
     if (late) return
   }
   const scenes = (metadataNow.scenes as SceneImage[] | undefined) ?? []
+  progress.set({ step: 'recording' })
 
   let video
   try {
@@ -410,10 +501,13 @@ async function record(
           prompt: row.prompt,
           accountId: draft.accountId,
           platform: videoSpecOf(draft.formatId).platform,
-          scenes
+          scenes,
+          onProgress: (done, total) =>
+            progress.set({ step: 'recording', done, total })
         })
     )
   } catch (err) {
+    await progress.flush()
     if (err instanceof RendererUnavailableError && onVercel()) {
       // This function was deployed without the browser (only the video and
       // job routes carry it): hand it back for one that has it.
@@ -441,6 +535,7 @@ async function record(
     return
   }
 
+  progress.set({ step: 'saving' })
   let videoUrl: string
   try {
     videoUrl = await storeDraftFile(draft.id, {
@@ -450,9 +545,11 @@ async function record(
     })
   } catch (err) {
     console.error(`Could not store video ${row.id}:`, err)
+    await progress.flush()
     await fail(row.id, 'The video was recorded but could not be saved. Try again.')
     return
   }
+  await progress.flush()
   await markReady(row, draft.id, {
     videoUrl,
     mediaType: video.mediaType,

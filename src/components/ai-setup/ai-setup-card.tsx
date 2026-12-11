@@ -10,7 +10,9 @@ import {
 } from '@/lib/ai/skills/profile-setup/schema'
 import { Lightbulb, ListChecks, RefreshCw, Sparkles, X } from 'lucide-react'
 import { usePathname, useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useHasMounted } from '@/lib/hooks/use-has-mounted'
 import { AnalyzeForm } from './analyze-form'
 import {
   clearDraft,
@@ -47,10 +49,11 @@ export function AiSetupCard({
   onAccountTypeChange
 }: {
   /**
-   * "rail" is the card beside most steps. "assistant" is the Profile step's
-   * panel on the right, with a Pro Tip beneath it.
+   * "rail" is the card beside most steps. "assistant" is a panel of its own.
+   * "modal" is the Profile step's Reanalyze with AI button, which opens the
+   * assistant in a modal.
    */
-  variant?: 'rail' | 'assistant'
+  variant?: 'rail' | 'assistant' | 'modal'
   account?: ({ id: string; accountType?: string } & Urls) | null
   /**
    * Create page only: the type shown so far, whether the user picked it, and
@@ -68,6 +71,10 @@ export function AiSetupCard({
   const draft = useIdentitySetupDraft(draftKey)
   const [reanalyzing, setReanalyzing] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(false)
+  const modalPanel = useRef<HTMLDivElement>(null)
+  // The modal is put on document.body, which exists only after mount.
+  const mounted = useHasMounted()
 
   // A draft made on the create page belongs to the account it just created.
   // Its profile was saved with the account, so only the other sections remain,
@@ -118,24 +125,53 @@ export function AiSetupCard({
   }, [account, draft, hasSuggestions, reviewOpen])
 
   const showForm = !hasReviewable || reanalyzing
-  const assistant = variant === 'assistant'
+  const modal = variant === 'modal'
+  const assistant = variant === 'assistant' || modal
+
+  // The modal closes on Escape, and takes focus when it opens.
+  useEffect(() => {
+    if (!modalOpen) return
+    modalPanel.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [modalOpen])
 
   const formUrls: Urls | undefined = !assistant && !account ? urls : undefined
 
   const card = (
     <section
-      className={`border-border bg-surface flex flex-col rounded-xl border p-5 shadow-xs ${
-        assistant ? '' : 'xl:h-full'
-      }`}
+      className={
+        modal
+          ? 'flex flex-col p-5'
+          : `border-border bg-surface flex flex-col rounded-xl border p-5 shadow-xs ${
+              assistant ? '' : 'xl:h-full'
+            }`
+      }
     >
       {assistant ? (
         <header className="flex items-center gap-2.5">
           <span className="bg-accent/10 text-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
             <Sparkles className="h-4 w-4" />
           </span>
-          <h2 className="text-foreground text-sm font-semibold">
+          <h2
+            id={modal ? 'ai-profile-assistant-title' : undefined}
+            className="text-foreground text-sm font-semibold"
+          >
             AI Profile Assistant
           </h2>
+          {modal && (
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              aria-label="Close"
+              className="text-muted hover:bg-surface-hover hover:text-foreground ml-auto rounded-lg p-1.5"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </header>
       ) : (
         <h2 className="text-foreground flex shrink-0 items-center gap-2 text-sm font-semibold">
@@ -158,7 +194,7 @@ export function AiSetupCard({
                 : 'Add your company details. AI will suggest updates for you to review.'}
           </p>
           <AnalyzeForm
-            variant={variant}
+            variant={modal ? 'assistant' : variant}
             accountId={account?.id}
             // Re-analyze starts empty, not from what was analyzed last time,
             // and so do its links: the saved ones are a click away, so an
@@ -215,7 +251,10 @@ export function AiSetupCard({
           )}
           <button
             type="button"
-            onClick={() => setReviewOpen(true)}
+            onClick={() => {
+              setModalOpen(false)
+              setReviewOpen(true)
+            }}
             className={`${primaryButton} mt-4`}
           >
             <ListChecks className="h-3.5 w-3.5" />
@@ -256,11 +295,53 @@ export function AiSetupCard({
 
   return (
     <>
-      {
-        <div className="space-y-4">
-          {card}
-        </div>
-     }
+      {modal ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            title={hasReviewable ? 'AI suggestions are ready to review' : undefined}
+            className="border-border bg-surface text-foreground hover:bg-surface-hover relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
+          >
+            <Sparkles className="text-accent h-3.5 w-3.5" />
+            Reanalyze with AI
+            {hasReviewable && (
+              <span
+                aria-label="Suggestions ready"
+                className="bg-accent absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full"
+              />
+            )}
+          </button>
+          {/* Kept mounted while closed (hidden), so an analysis that is
+              running finishes and is saved when the modal is closed. */}
+          {mounted &&
+            createPortal(
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="ai-profile-assistant-title"
+                aria-hidden={!modalOpen}
+                className={`fixed inset-0 z-50 items-center justify-center bg-black/70 p-4 backdrop-blur-xs ${
+                  modalOpen ? 'flex' : 'hidden'
+                }`}
+                onClick={e => {
+                  if (e.target === e.currentTarget) setModalOpen(false)
+                }}
+              >
+                <div
+                  ref={modalPanel}
+                  tabIndex={-1}
+                  className="border-border bg-surface max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border shadow-2xl outline-none"
+                >
+                  {card}
+                </div>
+              </div>,
+              document.body
+            )}
+        </>
+      ) : (
+        <div className="space-y-4">{card}</div>
+      )}
 
       {account && reviewOpen && draft && (
         <ReviewSuggestionsDialog

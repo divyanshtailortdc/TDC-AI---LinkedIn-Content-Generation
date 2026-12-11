@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Fragment, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { FOCUS_RING } from '@/components/ui/tone'
 import { cn } from '@/lib/cn'
 import { pageNumbers, type PageInfo } from '@/lib/pagination'
 
@@ -13,6 +14,9 @@ import { pageNumbers, type PageInfo } from '@/lib/pagination'
  * A list paged on the server (see loadPage) gets ?page= links, kept alongside
  * `query`: the other params it was loaded with, such as its filter. A list
  * paged in the browser (see paginate) passes `onPageChange` and gets buttons.
+ *
+ * `variant="footer"` is the Posts list's pager, for a page's main list: under
+ * a rule, shown for one page too, with square Previous and Next arrows.
  */
 export function Pagination({
   page,
@@ -22,7 +26,8 @@ export function Pagination({
   noun,
   query = {},
   onPageChange,
-  scrollTarget
+  scrollTarget,
+  variant = 'compact'
 }: PageInfo & {
   /** What the list holds, in the plural: "runs", "ideas". */
   noun: string
@@ -33,9 +38,11 @@ export function Pagination({
    * content. Otherwise the panel the list scrolls in goes back to its top.
    */
   scrollTarget?: RefObject<HTMLElement | null>
+  variant?: 'compact' | 'footer'
 }) {
   const pathname = usePathname()
-  if (pageCount <= 1) return null
+  const footer = variant === 'footer'
+  if (footer ? total === 0 : pageCount <= 1) return null
 
   const first = (page - 1) * pageSize + 1
   const last = Math.min(page * pageSize, total)
@@ -121,6 +128,86 @@ export function Pagination({
     return goTo(target, label, cn(STEP_CLASS, 'hover:bg-surface-hover'), content)
   }
 
+  if (footer) {
+    const arrow = (target: number, label: 'Previous' | 'Next') => {
+      const icon =
+        label === 'Previous' ? (
+          <ChevronLeft aria-hidden className="h-4 w-4" />
+        ) : (
+          <ChevronRight aria-hidden className="h-4 w-4" />
+        )
+      if (target < 1 || target > pageCount) {
+        return (
+          <span
+            aria-disabled
+            aria-label={`${label} page`}
+            className={cn(FOOTER_ARROW_CLASS, 'text-muted cursor-not-allowed opacity-60')}
+          >
+            {icon}
+          </span>
+        )
+      }
+      return goTo(
+        target,
+        `${label} page`,
+        cn(FOOTER_ARROW_CLASS, 'hover:bg-surface-hover', FOCUS_RING),
+        icon
+      )
+    }
+    return (
+      <nav
+        aria-label="Pagination"
+        className="border-border mt-8 flex flex-wrap items-center justify-between gap-3 border-t pt-6"
+      >
+        <p className="text-muted text-[13px] tabular-nums">
+          <span className="text-foreground font-semibold">
+            {first}–{last}
+          </span>{' '}
+          of {total}
+        </p>
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {arrow(page - 1, 'Previous')}
+          {pageNumbers(page, pageCount).map((n, i) =>
+            n === null ? (
+              <span
+                key={`gap-${i}`}
+                aria-hidden
+                className="text-muted w-5 text-center text-xs"
+              >
+                …
+              </span>
+            ) : n === page ? (
+              <span
+                key={n}
+                aria-current="page"
+                className={cn(
+                  FOOTER_NUMBER_CLASS,
+                  'border-foreground/20 bg-surface-hover text-foreground'
+                )}
+              >
+                {n}
+              </span>
+            ) : (
+              <Fragment key={n}>
+                {goTo(
+                  n,
+                  `Page ${n}`,
+                  cn(
+                    FOOTER_NUMBER_CLASS,
+                    'border-border bg-surface text-muted hover:text-foreground hover:bg-surface-hover',
+                    FOCUS_RING
+                  ),
+                  n
+                )}
+              </Fragment>
+            )
+          )}
+          {arrow(page + 1, 'Next')}
+        </div>
+      </nav>
+    )
+  }
+
   return (
     <nav
       aria-label="Pagination"
@@ -168,3 +255,9 @@ const STEP_CLASS =
 
 const NUMBER_CLASS =
   'inline-flex h-7 min-w-7 items-center justify-center rounded-lg px-2 text-xs font-medium tabular-nums transition-colors'
+
+const FOOTER_ARROW_CLASS =
+  'border-border bg-surface text-foreground flex h-8 w-8 items-center justify-center rounded-lg border transition-colors'
+
+const FOOTER_NUMBER_CLASS =
+  'inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-[13px] font-semibold tabular-nums transition-colors'

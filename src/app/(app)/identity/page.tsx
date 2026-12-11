@@ -106,8 +106,8 @@ export default async function IdentityPage() {
               Your profile now describes {account.name}, but your voice,
               knowledge, goals and ideas were set up for {setUpFor.name}.
             </span>{' '}
-            Click Re-analyze in the AI Profile Assistant with {account.name}
-            &apos;s details: the review then offers to switch everything over.
+            Click Reanalyze with AI and analyze {account.name}&apos;s
+            details: the review then offers to switch everything over.
             {heldBack.length > 0 && (
               <>
                 {' '}
@@ -131,8 +131,8 @@ export default async function IdentityPage() {
               {otherLinks.join(', ')} {otherLinks.length === 1 ? 'does' : 'do'}{' '}
               not look like {account.name}&apos;s.
             </span>{' '}
-            If this identity was changed from another company, click Re-analyze
-            in the AI Profile Assistant with {account.name}&apos;s details and
+            If this identity was changed from another company, click
+            Reanalyze with AI, analyze {account.name}&apos;s details and
             switch it, so the old links, goals and knowledge are replaced. If
             the link is right, you can ignore this.
           </p>

@@ -26,7 +26,8 @@ import { showToast } from '@/components/toast-notification'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { SIMILAR_POST_ENABLED } from '@/lib/reference-post/types'
 import type { IdentitySummary } from '@/lib/identity'
-import { PAGE_SIZE, pageNumbers, paginate, parsePage } from '@/lib/pagination'
+import { Pagination } from '@/components/pagination'
+import { PAGE_SIZE, paginate, parsePage } from '@/lib/pagination'
 import { getPlatform, PLATFORM_IDS, type PlatformId } from '@/lib/platforms'
 import { platformPostText } from '@/lib/post-text'
 import { formatPostCost, formatTokens, type PostUsage } from '@/lib/post-usage'
@@ -41,8 +42,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Copy,
   ExternalLink,
@@ -1078,8 +1077,6 @@ export function PostsClientInner({
     !filterRunId &&
     searchQuery.trim().length === 0
 
-  const shownFrom = pageInfo.total === 0 ? 0 : (pageInfo.page - 1) * LIST_PAGE_SIZE + 1
-  const shownTo = Math.min(pageInfo.page * LIST_PAGE_SIZE, pageInfo.total)
   const goToPage = (next: number) => {
     writeParams({ page: next > 1 ? String(next) : null }, 'push')
     scrollRef.current?.scrollTo({ top: 0 })
@@ -1504,68 +1501,12 @@ export function PostsClientInner({
           {sortOrder !== 'oldest' && loadOlder}
 
           {/* PAGINATION */}
-          {filteredPosts.length > 0 && (
-            <nav
-              aria-label="Pagination"
-              className="border-border mt-8 flex flex-wrap items-center justify-between gap-3 border-t pt-6"
-            >
-              <p className="text-muted text-[13px] tabular-nums">
-                <span className="text-foreground font-semibold">
-                  {shownFrom}–{shownTo}
-                </span>{' '}
-                of {pageInfo.total}
-              </p>
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  disabled={pageInfo.page <= 1}
-                  onClick={() => goToPage(pageInfo.page - 1)}
-                  aria-label="Previous page"
-                  className={cn(
-                    'border-border bg-surface text-foreground hover:bg-surface-hover disabled:text-muted flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                    FOCUS_RING
-                  )}
-                >
-                  <ChevronLeft aria-hidden className="h-4 w-4" />
-                </button>
-                {pageNumbers(pageInfo.page, pageInfo.pageCount).map((n, i) =>
-                  n === null ? (
-                    <span key={`gap-${i}`} aria-hidden className="text-muted w-5 text-center text-xs">
-                      …
-                    </span>
-                  ) : (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-current={n === pageInfo.page ? 'page' : undefined}
-                      onClick={() => goToPage(n)}
-                      className={cn(
-                        'h-8 min-w-8 cursor-pointer rounded-lg px-2 text-[13px] font-semibold tabular-nums transition-colors',
-                        FOCUS_RING,
-                        n === pageInfo.page
-                          ? 'border-foreground/20 bg-surface-hover text-foreground border'
-                          : 'border-border bg-surface text-muted hover:text-foreground hover:bg-surface-hover border'
-                      )}
-                    >
-                      {n}
-                    </button>
-                  )
-                )}
-                <button
-                  type="button"
-                  disabled={pageInfo.page >= pageInfo.pageCount}
-                  onClick={() => goToPage(pageInfo.page + 1)}
-                  aria-label="Next page"
-                  className={cn(
-                    'border-border bg-surface text-foreground hover:bg-surface-hover disabled:text-muted flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                    FOCUS_RING
-                  )}
-                >
-                  <ChevronRight aria-hidden className="h-4 w-4" />
-                </button>
-              </div>
-            </nav>
-          )}
+          <Pagination
+            {...pageInfo}
+            noun="posts"
+            variant="footer"
+            onPageChange={goToPage}
+          />
 
           {/* Only while posts are ticked: how many, Select all (every post
               the filters show, on every page), and Delete. Unticking the

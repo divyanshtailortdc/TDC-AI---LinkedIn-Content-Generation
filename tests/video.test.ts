@@ -701,3 +701,14 @@ describe('a video with pictures made for its scenes', () => {
     assert.deepEqual(issues.map(isBlockingLookIssue), [true, false, true, true, false])
   })
 })
+
+describe('recording a video quickly', () => {
+  it('records with one browser on a small server, and up to three on a bigger one', async () => {
+    const { recordingPages } = await import('../src/lib/video/render/record')
+    assert.equal(recordingPages(1), 1)
+    assert.equal(recordingPages(2), 1)
+    assert.equal(recordingPages(4), 2)
+    assert.equal(recordingPages(12), 3)
+    assert.equal(recordingPages(64), 3)
+  })
+})

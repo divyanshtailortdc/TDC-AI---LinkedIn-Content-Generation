@@ -25,5 +25,7 @@ export interface VideoRecorder {
     platform: PlatformId
     /** Pictures made for some scenes (../scenes.ts), by segment key; stored in the bucket. */
     scenes?: Array<{ key: string; url: string }>
+    /** After each part of the video is recorded: how many of how many. */
+    onProgress?: (done: number, total: number) => void
   }): Promise<RenderedVideo>
 }

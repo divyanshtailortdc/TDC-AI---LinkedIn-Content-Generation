@@ -5,7 +5,9 @@ import { requireUser } from '@/lib/session'
 import { setupAction } from '@/lib/setup-action'
 import {
   deleteGoalForActor,
+  deleteGoalsForActor,
   insertGoalForActor,
+  insertGoalsForActor,
   resumeGoalForActor,
   suggestGoalsForActor,
   updateGoalForActor,
@@ -38,6 +40,22 @@ export async function createGoal(
     )
     revalidateGoals()
     return {}
+  })
+}
+
+/** Saves the ticked suggested goals in one go; returns the titles saved. */
+export async function createGoals(
+  rawAccountId: string,
+  rawPayloads: GoalPayload[]
+) {
+  const user = await requireUser()
+  return setupAction(async () => {
+    const { goals } = await insertGoalsForActor(
+      { userId: user.id, accountId: rawAccountId },
+      rawPayloads
+    )
+    revalidateGoals()
+    return { titles: goals.map(g => g.title) }
   })
 }
 
@@ -74,6 +92,19 @@ export async function resumeGoal(rawGoalId: string, rawAccountId: string) {
     await resumeGoalForActor({ userId: user.id, accountId: rawAccountId }, rawGoalId)
     revalidateGoals()
     return {}
+  })
+}
+
+/** Deletes the picked goals in one go; returns the ids deleted. */
+export async function deleteGoals(rawGoalIds: string[], rawAccountId: string) {
+  const user = await requireUser()
+  return setupAction(async () => {
+    const { deleted } = await deleteGoalsForActor(
+      { userId: user.id, accountId: rawAccountId },
+      rawGoalIds
+    )
+    revalidateGoals()
+    return { deleted }
   })
 }
 

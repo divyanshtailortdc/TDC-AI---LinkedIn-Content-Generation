@@ -26,7 +26,7 @@ import {
   parseSetupPayload,
   SetupInputError
 } from '@/lib/setup-payloads'
-import { and, desc, eq, ne } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import type { ActorContext } from './context'
 
@@ -147,6 +147,47 @@ export async function insertGoalForActor(
   return { goal: created! }
 }
 
+/**
+ * Saves several goals at once (the suggested goals the user ticked), in one
+ * transaction: all are saved, or none when one is invalid or repeats a
+ * title. Active, as a goal made by hand is.
+ */
+export async function insertGoalsForActor(
+  actor: ActorContext,
+  rawPayloads: unknown
+) {
+  const accountId = parseSetupPayload(AccountIdSchema, actor.accountId)
+  await requireOwnedAccount(actor.userId, accountId)
+  const payloads = parseSetupPayload(
+    z.array(GoalPayloadSchema).min(1, 'Pick a goal to save.').max(20),
+    rawPayloads
+  )
+  const existing = await db
+    .select({ title: goalsTable.title })
+    .from(goalsTable)
+    .where(eq(goalsTable.accountId, accountId))
+  const titles = existing.map(r => r.title)
+  for (const payload of payloads) {
+    validateGoalPayload(payload)
+    // Neither a saved goal's title nor another one of these
+    if (hasGoalTitle(titles, payload.title)) {
+      throw new SetupInputError(duplicateGoalMessage(payload.title))
+    }
+    titles.push(payload.title)
+  }
+  const created = await db
+    .insert(goalsTable)
+    .values(
+      payloads.map(payload => ({
+        accountId,
+        ...toGoalColumns(payload),
+        isActive: true
+      }))
+    )
+    .returning({ id: goalsTable.id, title: goalsTable.title })
+  return { goals: created }
+}
+
 export async function updateGoalForActor(
   actor: ActorContext,
   rawGoalId: string,
@@ -202,6 +243,36 @@ export async function deleteGoalForActor(
     .returning({ id: goalsTable.id, title: goalsTable.title })
   if (!deleted) throw new SetupInputError('Goal not found.')
   return { goal: deleted }
+}
+
+/** At most this many goals are deleted in one request. */
+const MAX_BULK_DELETE = 200
+
+/**
+ * Deletes several of the identity's goals at once (Select, then Delete).
+ * Ids that are not this identity's goals are left alone. Returns how many
+ * were deleted.
+ */
+export async function deleteGoalsForActor(
+  actor: ActorContext,
+  rawGoalIds: unknown
+) {
+  const goalIds = parseSetupPayload(
+    z.array(GoalIdSchema).min(1, 'Pick a goal to delete.').max(MAX_BULK_DELETE),
+    rawGoalIds
+  )
+  const accountId = parseSetupPayload(AccountIdSchema, actor.accountId)
+  await requireOwnedAccount(actor.userId, accountId)
+  const deleted = await db
+    .delete(goalsTable)
+    .where(
+      and(
+        inArray(goalsTable.id, [...new Set(goalIds)]),
+        eq(goalsTable.accountId, accountId)
+      )
+    )
+    .returning({ id: goalsTable.id })
+  return { deleted: deleted.map(d => d.id) }
 }
 
 export async function suggestGoalsForActor(
