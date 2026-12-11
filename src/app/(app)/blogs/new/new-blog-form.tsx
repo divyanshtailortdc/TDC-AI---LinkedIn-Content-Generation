@@ -253,6 +253,7 @@ export function NewBlogForm({
                   required={!video?.suggestedTopic}
                   rows={2}
                   maxRows={8}
+                  autoGrow={false}
                   maxLength={BLOG_LIMITS.topic}
                   value={topic}
                   onChange={event => setTopic(event.target.value)}
@@ -520,6 +521,7 @@ export function NewBlogForm({
                 <TextArea
                   aria-label="Extra instructions"
                   rows={3}
+                  autoGrow={false}
                   maxLength={BLOG_LIMITS.instructions}
                   value={instructions}
                   onChange={event => setInstructions(event.target.value)}
