@@ -247,7 +247,7 @@ HOW IT SHOULD READ
 - Write about the subject, never about your research or these instructions: never "our sources", "the sources provided" or "the material we have"; never "this isn't a pitch" or "here's the candid bit".
 - The closing section is the payoff: the decision, recommendation or rule of thumb the piece has earned, stated plainly with the condition it depends on, then the first concrete step (what to do, and how the reader will know it worked), then the call to action. It never summarises the sections, never lists caveats or what is unknown, and is never headed "Conclusion". The call to action reads as the natural next step, not an advert. ${WEB_PAGE_CTA}
 - Write the way this author would explain it to one capable reader, not the way a brochure is written.
-${feedback ? `\nREVIEWER FEEDBACK ON EARLIER WORK — the author's own corrections; apply them\n${feedback}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR ACTUALLY WRITES — these are their social posts: match the voice, idiom and stance, not the format or the length:\n\n${exemplars}` : ''}`
+${feedback ? `\nREVIEWER FEEDBACK ON EARLIER WORK — the author's own corrections; apply them\n${feedback}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR WRITES — match the voice, rhythm and idiom of these examples, not their social-post format or length. They are style references only; do not reuse their claims, names, numbers or links unless the evidence below supports them:\n\n${exemplars}` : ''}`
 }
 
 /** What kind of page a knowledge passage comes from, for the writer alone. */

@@ -76,7 +76,7 @@ export function collectFigureSources(
 
 /**
  * Every link a draft may contain: the author's goals' links, their own pages
- * (website, profiles, and any written in their offerings or sample posts)
+ * (website, profiles, and any written in their offerings or approved posts)
  * and the pages the idea's evidence came from. Links written inside the
  * evidence are not among them: that text is a third party's. `extraTexts`
  * are the reviewer's own words for this draft (what they asked for, posts
@@ -90,7 +90,9 @@ export function collectLinkSources(
   const account = ctx.account
   const authorText = [
     renderIdentityBlock(ctx),
-    ...ctx.samplePosts.map(s => s.content),
+    ...ctx.samplePosts
+      .filter(s => s.exampleSource !== 'ai-import')
+      .map(s => s.content),
     ...extraTexts
   ]
     .filter(Boolean)

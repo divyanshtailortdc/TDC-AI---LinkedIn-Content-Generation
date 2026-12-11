@@ -54,11 +54,13 @@ export const STEP_CONTENT: Record<OnboardingStepKey, StepContent> = {
   },
   knowledge: {
     title: 'Add to your knowledge base',
-    summary: 'Articles, case studies or notes your posts can take facts from.',
+    summary:
+      'Articles and case studies for facts, plus optional writing examples that teach your style.',
     why: 'Posts grounded in sources you stand behind are more specific and more accurate.',
     how: [
       'Choose Add a link, paste the address of an article or case study and click Fetch. Or choose Paste text.',
       'Check the preview, then click Save.',
+      'To reuse past AI writing, open Import past AI writing, fetch a public chat link or paste the text, then keep only examples you want future posts to resemble.',
       'Add as many as you like. Optional: you can skip this and add sources later.'
     ],
     time: 'About 2 minutes a source',

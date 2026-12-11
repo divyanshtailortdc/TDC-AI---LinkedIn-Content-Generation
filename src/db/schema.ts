@@ -299,6 +299,40 @@ export const samplePostsTable = pgTable('sample_posts', {
 )
 
 // ---------------------------------------------------------------------------
+// 4a. AI Writing Example Imports — reviewed examples for writing style only
+// ---------------------------------------------------------------------------
+
+/**
+ * A snapshot imported from a public AI conversation link. These examples
+ * teach writing style and are never part of knowledge retrieval or citations.
+ */
+export const writingExampleImportsTable = pgTable(
+  'writing_example_imports',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    sourceUrl: text('source_url'),
+    sourceTitle: text('source_title').notNull(),
+    sourceProvider: varchar('source_provider', { length: 100 }).notNull(),
+    examples: jsonb('examples').$type<string[]>().notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('writing_example_imports_account_idx').on(
+      table.accountId,
+      table.createdAt
+    ),
+    uniqueIndex('writing_example_imports_account_url_uq').on(
+      table.accountId,
+      table.sourceUrl
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // 5. Audiences (1:N with Account) — target reader profiles
 // ---------------------------------------------------------------------------
 
@@ -2819,6 +2853,7 @@ export const accounts = accountsTable
 export const voiceConfigs = voiceConfigsTable
 export const offerings = offeringsTable
 export const samplePosts = samplePostsTable
+export const writingExampleImports = writingExampleImportsTable
 export const audiences = audiencesTable
 export const knowledgeDocuments = knowledgeDocumentsTable
 export const goals = goalsTable
@@ -2856,6 +2891,8 @@ export type NewOffering = typeof offeringsTable.$inferInsert
 
 export type SamplePost = typeof samplePostsTable.$inferSelect
 export type NewSamplePost = typeof samplePostsTable.$inferInsert
+export type WritingExampleImport = typeof writingExampleImportsTable.$inferSelect
+export type NewWritingExampleImport = typeof writingExampleImportsTable.$inferInsert
 
 export type Audience = typeof audiencesTable.$inferSelect
 export type NewAudience = typeof audiencesTable.$inferInsert

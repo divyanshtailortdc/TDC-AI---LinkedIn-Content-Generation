@@ -33,7 +33,10 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import {
   deleteKnowledgeDocument,
+  deleteWritingExampleImport,
+  fetchWritingExamplePreview,
   fetchUrlPreview,
+  saveWritingExamples,
   saveKnowledgeDocument
 } from './actions'
 
@@ -50,14 +53,38 @@ type KnowledgeDoc = {
   oldNews?: boolean
 }
 
+type WritingExampleImport = {
+  id: string
+  sourceUrl: string | null
+  sourceTitle: string
+  sourceProvider: string
+  examples: string[]
+  isActive: boolean
+  updatedAt: Date | string
+}
+
+type WritingExamplePreview = {
+  url: string | null
+  title: string
+  content: string
+  wordCount: number
+}
+
+function splitWritingExamples(content: string): string[] {
+  return content
+    .split(/^\s*(?:---+|===+|_{3,})\s*$/m)
+    .map(example => example.trim())
+    .filter(example => example.length > 20)
+}
+
 export function KnowledgeClient({
   accountId,
-  accountName,
-  initialDocs
+  initialDocs,
+  initialWritingExampleImports
 }: {
   accountId: string
-  accountName: string
   initialDocs: KnowledgeDoc[]
+  initialWritingExampleImports: WritingExampleImport[]
 }) {
   const [tab, setTab] = useState<'url' | 'artifact'>('url')
 
@@ -94,6 +121,15 @@ export function KnowledgeClient({
   // Artifact state
   const [artifactTitle, setArtifactTitle] = useState('')
   const [artifactContent, setArtifactContent] = useState('')
+
+  // Public AI chat import, kept separate from factual knowledge documents.
+  const [writingExampleMode, setWritingExampleMode] = useState<'link' | 'paste'>('link')
+  const [writingExampleUrl, setWritingExampleUrl] = useState('')
+  const [writingExamplePreview, setWritingExamplePreview] =
+    useState<WritingExamplePreview | null>(null)
+  const [isFetchingWritingExamples, setIsFetchingWritingExamples] = useState(false)
+  const [pastedExampleTitle, setPastedExampleTitle] = useState('')
+  const [pastedExampleContent, setPastedExampleContent] = useState('')
 
   // Action status
   const [isSaving, setIsSaving] = useState(false)
@@ -346,6 +382,91 @@ export function KnowledgeClient({
     }
   }
 
+  const handleFetchWritingExamples = async () => {
+    if (!writingExampleUrl.trim()) {
+      setError('Enter a public AI conversation link to fetch.')
+      return
+    }
+    setError(null)
+    setIsFetchingWritingExamples(true)
+    setWritingExamplePreview(null)
+    try {
+      const res = await fetchWritingExamplePreview(writingExampleUrl.trim())
+      if (!res.success || !res.title || !res.content) {
+        throw new Error(
+          res.error || 'Could not read this conversation. You can paste the text instead.'
+        )
+      }
+      setWritingExamplePreview({
+        url: res.url ?? writingExampleUrl.trim(),
+        title: res.title,
+        content: res.content,
+        wordCount: res.wordCount || res.content.split(/\s+/).filter(Boolean).length
+      })
+    } catch (err: any) {
+      setError(err.message || 'Could not fetch this public conversation.')
+    } finally {
+      setIsFetchingWritingExamples(false)
+    }
+  }
+
+  const handleSaveWritingExamples = async () => {
+    const preview = writingExampleMode === 'link' ? writingExamplePreview : null
+    const title = (preview?.title ?? pastedExampleTitle).trim()
+    const content = preview?.content ?? pastedExampleContent
+    if (!title || !content.trim()) {
+      setError('Add a title and the writing you want us to learn from.')
+      return
+    }
+    const examples = splitWritingExamples(content)
+    if (examples.length === 0) {
+      setError('Keep at least one example with 21 or more characters.')
+      return
+    }
+    if (examples.length > 4) {
+      setError('Save up to four examples at a time. Remove extra conversation turns or combine them.')
+      return
+    }
+    if (examples.some(example => example.length > 12_000)) {
+      setError('Each writing example must be 12,000 characters or less.')
+      return
+    }
+    if (examples.reduce((sum, example) => sum + example.length, 0) > 40_000) {
+      setError('Keep the examples under 40,000 characters in total.')
+      return
+    }
+
+    setError(null)
+    setIsSaving(true)
+    try {
+      const saved = await saveWritingExamples({
+        accountId,
+        sourceUrl: preview?.url ?? null,
+        sourceTitle: title,
+        examples
+      })
+      if (!saved.success) throw new Error(saved.error)
+      showToast({
+        type: 'success',
+        title: 'Writing Examples Saved',
+        message: 'Future posts and blogs can now use these examples for style.'
+      })
+      setWritingExampleUrl('')
+      setWritingExamplePreview(null)
+      setPastedExampleTitle('')
+      setPastedExampleContent('')
+    } catch (err: any) {
+      setError(err.message || 'Failed to save writing examples.')
+      showToast({
+        type: 'error',
+        title: 'Save Failed',
+        message: err.message || 'Failed to save writing examples.'
+      })
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
   // Confirmed by the ConfirmPopover around the delete button.
   const handleDelete = async (docId: string) => {
     setDeletingId(docId)
@@ -369,6 +490,28 @@ export function KnowledgeClient({
     }
   }
 
+  const handleDeleteWritingExampleImport = async (importId: string) => {
+    setDeletingId(importId)
+    try {
+      const deleted = await deleteWritingExampleImport(importId, accountId)
+      if (!deleted.success) throw new Error(deleted.error)
+      showToast({
+        type: 'info',
+        title: 'Writing Examples Removed',
+        message: 'The saved copy was removed. The original share link is unchanged.'
+      })
+    } catch (err: any) {
+      setError(err.message || 'Failed to remove writing examples.')
+      showToast({
+        type: 'error',
+        title: 'Delete Failed',
+        message: err.message || 'Failed to remove writing examples.'
+      })
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
   // A saved knowledge base is read-only until the header's Edit; Cancel clears
   // whatever was typed. Suggestions from the AI setup keep the step open.
   const editing = useStepView({
@@ -378,6 +521,10 @@ export function KnowledgeClient({
       setUrlPreview(null)
       setArtifactTitle('')
       setArtifactContent('')
+      setWritingExampleUrl('')
+      setWritingExamplePreview(null)
+      setPastedExampleTitle('')
+      setPastedExampleContent('')
       setError(null)
     }
   })
@@ -517,6 +664,182 @@ export function KnowledgeClient({
           )}
         </section>
       )}
+
+      <section
+        className={`border-border bg-surface space-y-5 rounded-xl border p-6 ${
+          editing ? '' : 'hidden'
+        }`}
+      >
+        <div>
+          <h2 className="text-foreground text-base font-semibold">
+            Import past AI writing
+          </h2>
+          <p className="text-muted mt-1 max-w-3xl text-sm leading-relaxed">
+            Fetch a public ChatGPT, Claude or other AI conversation link, then review the text.
+            Keep only outputs you want future writing to resemble; remove prompts and unrelated turns.
+            The newest four saved examples guide style, not factual claims.
+          </p>
+          <p className="text-muted mt-2 text-xs leading-relaxed">
+            We save a copy here. Revoking the original share link will not remove that copy; delete this import below when you want it removed.
+          </p>
+        </div>
+
+        <div className="bg-surface-hover border-border flex w-fit items-center gap-1 rounded-lg border p-1">
+          <button
+            type="button"
+            onClick={() => setWritingExampleMode('link')}
+            className={`h-7 rounded-md px-3 text-xs font-semibold transition-colors ${
+              writingExampleMode === 'link'
+                ? 'bg-surface text-foreground shadow-sm'
+                : 'text-muted hover:text-foreground'
+            }`}
+          >
+            Public link
+          </button>
+          <button
+            type="button"
+            onClick={() => setWritingExampleMode('paste')}
+            className={`h-7 rounded-md px-3 text-xs font-semibold transition-colors ${
+              writingExampleMode === 'paste'
+                ? 'bg-surface text-foreground shadow-sm'
+                : 'text-muted hover:text-foreground'
+            }`}
+          >
+            Paste conversation
+          </button>
+        </div>
+
+        {writingExampleMode === 'link' ? (
+          <div className="space-y-4">
+            <div className="flex gap-3">
+              <TextField
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={writingExampleUrl}
+                onChange={event => setWritingExampleUrl(event.target.value)}
+                placeholder="https://chatgpt.com/share/... or https://claude.ai/share/..."
+                className="flex-1 px-3.5"
+              />
+              <button
+                type="button"
+                onClick={handleFetchWritingExamples}
+                disabled={isFetchingWritingExamples || !writingExampleUrl.trim()}
+                className="bg-accent hover:bg-accent-hover text-background flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors disabled:opacity-50"
+              >
+                {isFetchingWritingExamples ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Fetching…
+                  </>
+                ) : (
+                  'Fetch'
+                )}
+              </button>
+            </div>
+
+            {writingExamplePreview && (
+              <div className="border-border bg-surface-hover space-y-4 rounded-xl border p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
+                    {writingExamplePreview.wordCount} words fetched
+                  </span>
+                  <a
+                    href={writingExamplePreview.url ?? undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-muted inline-flex max-w-xs items-center gap-1 truncate text-xs hover:text-accent"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    {writingExamplePreview.url}
+                  </a>
+                </div>
+                <div>
+                  <label className="text-foreground mb-1 block text-xs font-medium">
+                    Title
+                  </label>
+                  <TextField
+                    value={writingExamplePreview.title}
+                    onChange={event =>
+                      setWritingExamplePreview({
+                        ...writingExamplePreview,
+                        title: event.target.value
+                      })
+                    }
+                    className="bg-surface py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="text-foreground mb-1 block text-xs font-medium">
+                    Conversation text
+                  </label>
+                  <TextArea
+                    rows={10}
+                    value={writingExamplePreview.content}
+                    onChange={event =>
+                      setWritingExamplePreview({
+                        ...writingExamplePreview,
+                        content: event.target.value
+                      })
+                    }
+                    className="bg-surface p-3 font-mono text-xs"
+                  />
+                  <p className="text-muted mt-1.5 text-xs">
+                    For several approved outputs, put a line containing --- between them. Up to four are saved.
+                  </p>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveWritingExamples}
+                    disabled={isSaving}
+                    className="bg-accent hover:bg-accent-hover text-background flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors disabled:opacity-50"
+                  >
+                    {isSaving ? 'Saving…' : 'Save writing examples'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <label className="text-foreground mb-1.5 block text-xs font-medium">
+                Title
+              </label>
+              <TextField
+                value={pastedExampleTitle}
+                onChange={event => setPastedExampleTitle(event.target.value)}
+                placeholder="e.g. ChatGPT examples for LinkedIn posts"
+                className="px-3.5"
+              />
+            </div>
+            <div>
+              <label className="text-foreground mb-1.5 block text-xs font-medium">
+                Conversation text or approved outputs
+              </label>
+              <TextArea
+                rows={10}
+                value={pastedExampleContent}
+                onChange={event => setPastedExampleContent(event.target.value)}
+                placeholder="Remove prompts and unrelated turns. Separate up to four approved outputs with a line containing ---"
+                className="p-3.5 font-mono text-xs"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleSaveWritingExamples}
+                disabled={isSaving || !pastedExampleTitle.trim() || !pastedExampleContent.trim()}
+                className="bg-accent hover:bg-accent-hover text-background flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors disabled:opacity-50"
+              >
+                {isSaving ? 'Saving…' : 'Save writing examples'}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Ingestion Panel */}
       <section
@@ -689,6 +1012,100 @@ export function KnowledgeClient({
                 )}
               </button>
             </div>
+          </div>
+        )}
+      </section>
+
+      <section className="scroll-mt-4 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-foreground flex items-center gap-2 text-base font-semibold">
+            <Sparkles className="text-accent h-4 w-4" />
+            Writing examples ({initialWritingExampleImports.reduce((sum, item) => sum + item.examples.length, 0)})
+          </h2>
+        </div>
+        {initialWritingExampleImports.length === 0 ? (
+          <div className="border-border bg-surface rounded-xl border border-dashed py-8 text-center">
+            <p className="text-foreground text-sm font-medium">No writing examples yet</p>
+            <p className="text-muted mt-1 text-xs">
+              Add a reviewed AI output above to help future writing match your style.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {initialWritingExampleImports.map(item => (
+              <article
+                key={item.id}
+                className="border-border bg-surface space-y-3 rounded-xl border p-5"
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold uppercase text-violet-600 dark:bg-violet-950/40 dark:text-violet-400">
+                        {item.sourceProvider}
+                      </span>
+                      <h3 className="text-foreground truncate text-sm font-semibold">
+                        {item.sourceTitle}
+                      </h3>
+                      <span className="text-muted text-xs">
+                        {item.examples.length} {item.examples.length === 1 ? 'example' : 'examples'}
+                      </span>
+                      {!item.isActive && (
+                        <span className="bg-surface-hover text-muted rounded-full px-2 py-0.5 text-[11px] font-medium">
+                          Not used after identity change
+                        </span>
+                      )}
+                      {item.sourceUrl && (
+                        <a
+                          href={item.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-muted hover:text-accent"
+                          title="Open original share link"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
+                    <p className="text-muted text-xs">
+                      {item.isActive ? 'Style reference only' : 'Archived style reference'} · saved copy from {(item.updatedAt instanceof Date ? item.updatedAt : new Date(item.updatedAt)).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <ConfirmPopover
+                    title="Delete these writing examples?"
+                    description="The saved copy is removed from future generation. The original public link is unchanged."
+                    confirmLabel="Delete"
+                    onConfirm={() => handleDeleteWritingExampleImport(item.id)}
+                    disabled={deletingId === item.id}
+                  >
+                    <button
+                      type="button"
+                      disabled={deletingId === item.id}
+                      className={`text-muted p-1 transition-colors hover:text-rose-500 ${
+                        editing ? '' : 'hidden'
+                      }`}
+                      title="Delete writing examples"
+                    >
+                      {deletingId === item.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </button>
+                  </ConfirmPopover>
+                </div>
+                <div className="space-y-2">
+                  {item.examples.map((example, index) => (
+                    <p
+                      key={`${item.id}-${index}`}
+                      className="bg-surface-hover text-muted line-clamp-3 rounded-lg p-3 text-xs leading-relaxed"
+                    >
+                      <span className="text-foreground font-semibold">Example {index + 1}: </span>
+                      {example}
+                    </p>
+                  ))}
+                </div>
+              </article>
+            ))}
           </div>
         )}
       </section>

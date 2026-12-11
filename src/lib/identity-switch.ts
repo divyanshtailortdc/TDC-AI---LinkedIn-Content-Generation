@@ -16,6 +16,7 @@ import {
   samplePostsTable,
   schedulesTable,
   voiceConfigsTable,
+  writingExampleImportsTable,
   type Guardrails
 } from '@/db/schema'
 import {
@@ -129,6 +130,7 @@ export type SwitchSummary = {
   websitesRemoved: number
   ideasRejected: number
   samplePostsRetired: number
+  writingExamplesRetired: number
   insightsCleared: number
   /** Platforms whose insights were kept: their link stays the same. */
   insightsKept: PlatformId[]
@@ -212,6 +214,7 @@ export type SwitchPreview = {
   openIdeas: number
   activeGoals: string[]
   samplePosts: number
+  writingExamples: number
   /** The voice or a platform holds a style learned from the old posts. */
   learnedStyle: boolean
   /** The analyzed profile on each platform; a switch keeps the ones whose link stays. */
@@ -238,6 +241,7 @@ export async function switchPreview(
     [ideas],
     goals,
     [samples],
+    [writingExamples],
     voice,
     prefs,
     insights,
@@ -284,6 +288,15 @@ export async function switchPreview(
       .from(samplePostsTable)
       .where(
         and(eq(samplePostsTable.accountId, accountId), eq(samplePostsTable.isActive, true))
+      ),
+    database
+      .select({ n: count() })
+      .from(writingExampleImportsTable)
+      .where(
+        and(
+          eq(writingExampleImportsTable.accountId, accountId),
+          eq(writingExampleImportsTable.isActive, true)
+        )
       ),
     database
       .select({
@@ -359,6 +372,7 @@ export async function switchPreview(
     openIdeas: Number(ideas?.n ?? 0),
     activeGoals: goals.map(g => g.title),
     samplePosts: Number(samples?.n ?? 0),
+    writingExamples: Number(writingExamples?.n ?? 0),
     learnedStyle: Boolean(
       voice[0]?.rubric?.trim() ||
         voice[0]?.raw?.trim() ||
@@ -520,6 +534,16 @@ export async function switchIdentityData(
         and(eq(samplePostsTable.accountId, accountId), eq(samplePostsTable.isActive, true))
       )
       .returning({ id: samplePostsTable.id })
+    const writingExamplesRetired = await tx
+      .update(writingExampleImportsTable)
+      .set({ isActive: false, updatedAt: now })
+      .where(
+        and(
+          eq(writingExampleImportsTable.accountId, accountId),
+          eq(writingExampleImportsTable.isActive, true)
+        )
+      )
+      .returning({ id: writingExampleImportsTable.id })
 
     // Where it posts stays; how each platform sounds, and the guardrails,
     // are the new company's.
@@ -694,6 +718,7 @@ export async function switchIdentityData(
       websitesRemoved: websitesRemoved.length,
       ideasRejected: ideasRejected.length,
       samplePostsRetired: samplePostsRetired.length,
+      writingExamplesRetired: writingExamplesRetired.length,
       insightsCleared: clearedIds.length,
       insightsKept: keptInsights.map(row => row.platform).filter(isPlatformId),
       newslettersRemoved: newslettersRemoved.length,

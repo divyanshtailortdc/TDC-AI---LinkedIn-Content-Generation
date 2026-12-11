@@ -9,6 +9,10 @@ import {
   saveKnowledgeDocumentForActor,
   type KnowledgeDocumentInput
 } from '@/lib/services/knowledge'
+import {
+  deleteWritingExampleImportForActor,
+  saveWritingExamplesForActor
+} from '@/lib/services/writing-examples'
 import { revalidatePath } from 'next/cache'
 
 export async function fetchUrlPreview(url: string) {
@@ -41,6 +45,35 @@ export async function fetchUrlPreview(url: string) {
   }
 }
 
+export async function fetchWritingExamplePreview(url: string) {
+  await requireUser()
+  try {
+    const scraped = await scrapeUrl(url)
+    if (looksLikePlaceholderPage(scraped.title, scraped.content)) {
+      return {
+        success: false,
+        error:
+          'This share page did not expose the conversation text. Try another public link or choose Paste conversation.'
+      }
+    }
+    return {
+      success: true,
+      url: /^[a-z][a-z0-9+.-]*:/i.test(url.trim())
+        ? url.trim()
+        : `https://${url.trim()}`,
+      title: scraped.title,
+      content: scraped.content,
+      wordCount: scraped.wordCount
+    }
+  } catch {
+    return {
+      success: false,
+      error:
+        'Could not read this public conversation link. Try another share link or choose Paste conversation.'
+    }
+  }
+}
+
 export async function saveKnowledgeDocument(rawPayload: KnowledgeDocumentInput) {
   const user = await requireUser()
   return setupAction(async () => {
@@ -66,5 +99,34 @@ export async function deleteKnowledgeDocument(
     revalidatePath(IDENTITY_PATH)
     revalidatePath('/')
     return {}
+  })
+}
+
+export async function saveWritingExamples(rawPayload: unknown) {
+  const user = await requireUser()
+  return setupAction(async () => {
+    const res = await saveWritingExamplesForActor(user.id, rawPayload)
+    revalidatePath(`${IDENTITY_PATH}/knowledge`)
+    revalidatePath(`${IDENTITY_PATH}/voice`)
+    revalidatePath('/')
+    return res
+  })
+}
+
+export async function deleteWritingExampleImport(
+  rawImportId: string,
+  rawAccountId: string
+) {
+  const user = await requireUser()
+  return setupAction(async () => {
+    const res = await deleteWritingExampleImportForActor(
+      user.id,
+      rawAccountId,
+      rawImportId
+    )
+    revalidatePath(`${IDENTITY_PATH}/knowledge`)
+    revalidatePath(`${IDENTITY_PATH}/voice`)
+    revalidatePath('/')
+    return res
   })
 }

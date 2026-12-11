@@ -12,6 +12,7 @@ import {
   postDraftsTable,
   preferencesTable,
   samplePostsTable,
+  writingExampleImportsTable,
   voiceConfigsTable,
   type Idea
 } from '@/db/schema'
@@ -106,6 +107,7 @@ export async function loadGenerationContext(
     audiences,
     knowledgeDocs,
     samplePosts,
+    writingExampleImports,
     allGoals,
     preferences,
     history,
@@ -139,6 +141,14 @@ export async function loadGenerationContext(
     db.query.samplePostsTable.findMany({
       where: eq(samplePostsTable.accountId, accountId)
     }),
+    db.query.writingExampleImportsTable.findMany({
+      where: and(
+        eq(writingExampleImportsTable.accountId, accountId),
+        eq(writingExampleImportsTable.isActive, true)
+      ),
+      orderBy: [desc(writingExampleImportsTable.updatedAt)],
+      limit: 4
+    }),
     db.query.goalsTable.findMany({ where: eq(goalsTable.accountId, accountId) }),
     db.query.preferencesTable.findFirst({
       where: eq(preferencesTable.accountId, accountId)
@@ -151,6 +161,24 @@ export async function loadGenerationContext(
   if (!account) {
     throw new Error(`Account ${accountId} not found`)
   }
+
+  // Keep imported examples out of factual knowledge. The newest four become
+  // few-shot writing examples for posts and blogs.
+  const importedExamples = writingExampleImports
+    .flatMap(share =>
+      share.examples.map((content, index) => ({
+        id: `${share.id}:${index}`,
+        accountId: share.accountId,
+        content,
+        performedWell: false,
+        engagementNote: null,
+        isActive: true,
+        platform: 'linkedin',
+        createdAt: share.updatedAt,
+        exampleSource: 'ai-import' as const
+      }))
+    )
+    .slice(0, 4)
 
   // Paused goals from before the identity was switched to another company
   // are the old company's: no prompt lists them, and no post may link where
@@ -176,7 +204,10 @@ export async function loadGenerationContext(
     // Saved news past its age stays in the Knowledge base, but no prompt,
     // retrieval or evidence reads it (src/lib/intel/settings.ts).
     knowledgeDocs: knowledgeDocs.filter(doc => !isOldNews(doc)),
-    samplePosts: samplePosts.filter(s => s.isActive),
+    samplePosts: [
+      ...importedExamples,
+      ...samplePosts.filter(s => s.isActive)
+    ],
     goals,
     selectedGoals,
     primaryGoal: selectedGoals[0] ?? null,
