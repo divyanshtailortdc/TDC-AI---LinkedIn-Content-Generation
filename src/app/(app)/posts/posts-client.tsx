@@ -36,6 +36,7 @@ import { isOnPlatform } from '@/lib/publishing/status'
 import type { BackgroundPattern, ImageStyleChoice } from '@/lib/brand/theme'
 import Link from 'next/link'
 import {
+  AlignLeft,
   ArrowRight,
   ArrowUpDown,
   CalendarClock,
@@ -66,8 +67,10 @@ import {
   Send,
   SquareCheck,
   Trash2,
+  Video as VideoIcon,
   X,
-  XCircle
+  XCircle,
+  type LucideIcon
 } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
 import {
@@ -168,6 +171,11 @@ export interface PostDetail {
   } | null
   /** Why drafting could not make this post's image, when it tried and failed. */
   mediaFailure?: string | null
+  /**
+   * Its newest ready video (uploaded, edited from the user's files, or
+   * recorded), for its card; null when it has none. The card loads its link.
+   */
+  video?: { durationSeconds: number; width: number; height: number } | null
   lintFindings: LintFinding[]
   /** When it was marked posted (by hand on Schedule, or by publishing), as ISO. */
   postedAt?: string | null
@@ -1589,49 +1597,112 @@ type PostItemProps = {
 }
 
 /**
- * A post image, loaded once the card scrolls near the screen. The list ships
- * without image bytes (they can be large), so each comes from the media
- * route, once per image for the whole visit.
+ * Links to a post's pictures and video, loaded once its card scrolls near the
+ * screen. The list ships without them (image bytes can be large, and links
+ * are signed), so each comes from its route, once for the whole visit.
  */
-const thumbnailCache = new Map<string, { at: number; url: Promise<string | null> }>()
-/** Signed image links expire; one is reused for this long. */
-const THUMBNAIL_TTL_MS = 45 * 60_000
-function loadThumbnail(endpoint: string): Promise<string | null> {
-  const cached = thumbnailCache.get(endpoint)
+const linkCache = new Map<string, { at: number; value: Promise<unknown> }>()
+/** Signed links expire; one is reused for this long. */
+const LINK_TTL_MS = 45 * 60_000
+
+type LinkBody = Record<string, unknown>
+
+function loadLink<T>(
+  endpoint: string,
+  pick: (body: LinkBody) => T | null
+): Promise<T | null> {
+  const cached = linkCache.get(endpoint)
   let pending =
-    cached && Date.now() - cached.at < THUMBNAIL_TTL_MS ? cached.url : null
+    cached && Date.now() - cached.at < LINK_TTL_MS
+      ? (cached.value as Promise<T | null>)
+      : null
   if (!pending) {
     pending = fetch(endpoint)
       .then(res => res.json())
-      .then(body =>
-        body?.success && typeof body.imageUrl === 'string' ? body.imageUrl : null
-      )
+      .then((body: LinkBody | null) => (body?.success ? pick(body) : null))
       .catch(() => null)
-      .then(url => {
-        // A failure is tried again next time the image is shown.
-        if (!url) thumbnailCache.delete(endpoint)
-        return url
+      .then(value => {
+        // A failure is tried again next time it is shown.
+        if (value === null) linkCache.delete(endpoint)
+        return value
       })
-    thumbnailCache.set(endpoint, { at: Date.now(), url: pending })
+    linkCache.set(endpoint, { at: Date.now(), value: pending })
   }
   return pending
 }
 
+/** What the media routes answer: { imageUrl }, { videoUrl } or { imageUrls }. */
+const pickImage = (body: LinkBody) =>
+  typeof body.imageUrl === 'string' ? body.imageUrl : null
+const pickVideo = (body: LinkBody) =>
+  typeof body.videoUrl === 'string' ? body.videoUrl : null
+const pickSlides = (body: LinkBody) => {
+  const urls = Array.isArray(body.imageUrls)
+    ? body.imageUrls.filter((url): url is string => typeof url === 'string')
+    : []
+  return urls.length > 0 ? urls : null
+}
+
 /**
- * Where a post's card picture comes from: its first slide when it goes out as
- * a carousel, else its image; null when it has neither.
+ * A media link, loaded once `ref`'s element scrolls near the screen. A link
+ * that stops loading (expired) is fetched again, once, through `onBroken`.
  */
-function thumbnailSourceOf(
-  post: PostDetail
-): { endpoint: string; whole: boolean } | null {
-  const media = resolveMediaFormat(formatOf(post.formatId), post.mediaFormat, {
-    image: Boolean(post.media)
-  })
-  if (media === 'carousel' && (post.slideCount ?? 0) > 0) {
-    return { endpoint: `/api/posts/${post.id}/slides?cover`, whole: true }
+function useLazyLink<T>(endpoint: string, pick: (body: LinkBody) => T | null) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [value, setValue] = useState<T | null>(null)
+  const [failed, setFailed] = useState(false)
+  const retried = useRef(false)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    let cancelled = false
+    // The list scrolls inside its own box, which is the root to measure
+    // against for the margin to start loading just before a card shows.
+    const root = element.closest<HTMLElement>('[data-posts-scroll]')
+    const observer = new IntersectionObserver(
+      entries => {
+        if (!entries.some(e => e.isIntersecting)) return
+        observer.disconnect()
+        void loadLink(endpoint, pick).then(loaded => {
+          if (cancelled) return
+          if (loaded !== null) setValue(loaded)
+          else setFailed(true)
+        })
+      },
+      { root, rootMargin: '300px' }
+    )
+    observer.observe(element)
+    return () => {
+      cancelled = true
+      observer.disconnect()
+    }
+  }, [endpoint, pick])
+  const onBroken = () => {
+    linkCache.delete(endpoint)
+    setValue(null)
+    if (retried.current) {
+      setFailed(true)
+      return
+    }
+    retried.current = true
+    void loadLink(endpoint, pick).then(loaded =>
+      loaded !== null ? setValue(loaded) : setFailed(true)
+    )
   }
-  if (post.media?.id) return { endpoint: `/api/media/${post.media.id}`, whole: false }
-  return null
+  return { ref, value, failed, onBroken }
+}
+
+/** Shown while a picture loads, and in its place when it cannot. */
+function MediaPending({ failed }: { failed: boolean }) {
+  return (
+    <div className="text-muted flex h-full w-full items-center justify-center">
+      {failed ? (
+        <ImageOff className="h-5 w-5" />
+      ) : (
+        <ImageIcon className="h-5 w-5 animate-pulse" />
+      )}
+    </div>
+  )
 }
 
 function Thumbnail({
@@ -1650,38 +1721,9 @@ function Thumbnail({
    */
   whole?: boolean
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [url, setUrl] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
-  // A link that no longer loads (expired) is fetched again, once.
-  const [retried, setRetried] = useState(false)
-  useEffect(() => {
-    const element = ref.current
-    if (!element) return
-    let cancelled = false
-    // The list scrolls inside its own box, which is the root to measure
-    // against for the margin to start loading just before a card shows.
-    const root = element.closest<HTMLElement>('[data-posts-scroll]')
-    const observer = new IntersectionObserver(
-      entries => {
-        if (!entries.some(e => e.isIntersecting)) return
-        observer.disconnect()
-        void loadThumbnail(endpoint).then(loaded => {
-          if (cancelled) return
-          if (loaded) setUrl(loaded)
-          else setFailed(true)
-        })
-      },
-      { root, rootMargin: '300px' }
-    )
-    observer.observe(element)
-    return () => {
-      cancelled = true
-      observer.disconnect()
-    }
-  }, [endpoint])
+  const { ref, value: url, failed, onBroken } = useLazyLink(endpoint, pickImage)
   return (
-    <div ref={ref} className={`bg-surface-hover relative overflow-hidden ${className ?? ''}`}>
+    <div ref={ref} className={cn('bg-surface-hover relative overflow-hidden', className)}>
       {url && whole && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -1697,63 +1739,372 @@ function Thumbnail({
           src={url}
           alt={alt}
           className={`relative h-full w-full ${whole ? 'object-contain' : 'object-cover'}`}
-          onError={() => {
-            thumbnailCache.delete(endpoint)
-            setUrl(null)
-            if (retried) {
-              setFailed(true)
-              return
-            }
-            setRetried(true)
-            void loadThumbnail(endpoint).then(loaded =>
-              loaded ? setUrl(loaded) : setFailed(true)
-            )
-          }}
+          onError={onBroken}
         />
       ) : (
-        <div className="text-muted flex h-full w-full items-center justify-center">
-          {failed ? (
-            <ImageOff className="h-5 w-5" />
-          ) : (
-            <ImageIcon className="h-5 w-5 animate-pulse" />
-          )}
-        </div>
+        <MediaPending failed={failed} />
       )}
     </div>
   )
 }
 
-/** The badge on a card's picture: what kind of media the post carries. */
-function mediaBadge(post: PostDetail): { label: string; video: boolean } | null {
-  const spec = FORMATS[formatOf(post.formatId)]
-  if (spec.structure === 'script') {
-    const seconds = videoScriptOf(post).seconds
-    const kind = spec.platform === 'youtube' ? 'Short' : 'Reel'
-    const length = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-    return { label: `${length} ${kind}`, video: true }
-  }
-  // What goes out with the text (resolveMediaFormat): only a carousel's
-  // slides need saying.
-  const media = resolveMediaFormat(formatOf(post.formatId), post.mediaFormat, {
-    image: Boolean(post.media)
-  })
-  if (media === 'carousel') {
-    const count = post.slideCount ?? 0
-    return { label: count ? `${count} slides` : 'Carousel', video: false }
-  }
-  // A single image says so itself.
-  return null
+/** The play button on a video's frame or placeholder. */
+function PlayBadge({ small = false }: { small?: boolean }) {
+  return (
+    <span
+      className={cn(
+        'flex items-center justify-center rounded-full bg-black/55 text-white shadow-lg ring-1 ring-white/40 backdrop-blur-sm',
+        small ? 'h-6 w-6' : 'h-11 w-11'
+      )}
+    >
+      <Play
+        aria-hidden
+        className={cn('fill-current', small ? 'ml-px h-3 w-3' : 'ml-0.5 h-5 w-5')}
+      />
+    </span>
+  )
 }
 
-/** What a card with no picture says in its place: what it goes out with. */
-function placeholderLabel(post: PostDetail): string {
+/** Where in a video its card's frame is taken from: past a fade-in, when it is long enough. */
+const frameAt = (seconds: number | null) => (seconds && seconds > 3 ? 1 : 0.1)
+
+/**
+ * A frame of a post's video with a play button over it, not a player: the
+ * card opens the post to watch it. Shown whole, over a blurred copy of the
+ * frame, so a 9:16 video reads as one in a wide card.
+ */
+function VideoThumb({
+  postId,
+  seconds,
+  className,
+  small = false
+}: {
+  postId: string
+  seconds: number | null
+  className?: string
+  small?: boolean
+}) {
+  const { ref, value: url, onBroken } = useLazyLink(
+    `/api/posts/${postId}/video-preview`,
+    pickVideo
+  )
+  const backdrop = useRef<HTMLCanvasElement>(null)
+  /** Copies the frame, cropped to fill, onto the blurred backdrop. */
+  const paintBackdrop = (video: HTMLVideoElement) => {
+    const canvas = backdrop.current
+    const context = canvas?.getContext('2d')
+    if (!canvas || !context || !video.videoWidth || !video.videoHeight) return
+    const scale = Math.max(
+      canvas.width / video.videoWidth,
+      canvas.height / video.videoHeight
+    )
+    const width = video.videoWidth * scale
+    const height = video.videoHeight * scale
+    context.drawImage(
+      video,
+      (canvas.width - width) / 2,
+      (canvas.height - height) / 2,
+      width,
+      height
+    )
+  }
+  return (
+    <div ref={ref} className={cn('relative overflow-hidden bg-neutral-900', className)}>
+      <canvas
+        ref={backdrop}
+        width={50}
+        height={20}
+        aria-hidden
+        className="absolute inset-0 h-full w-full scale-110 opacity-60 blur-xl"
+      />
+      {url && (
+        <video
+          src={`${url}#t=${frameAt(seconds)}`}
+          muted
+          playsInline
+          preload="metadata"
+          tabIndex={-1}
+          aria-hidden
+          className="relative h-full w-full object-contain"
+          onLoadedData={e => paintBackdrop(e.currentTarget)}
+          onSeeked={e => paintBackdrop(e.currentTarget)}
+          onError={onBroken}
+        />
+      )}
+      <span className="absolute inset-0 flex items-center justify-center">
+        <PlayBadge small={small} />
+      </span>
+    </div>
+  )
+}
+
+/**
+ * A carousel's first slide, large, with the next two beside it and how many
+ * more it has on the last of them. Slides are drawn 4:5 (SLIDE_SIZE).
+ */
+function CarouselThumb({
+  postId,
+  count,
+  alt,
+  className
+}: {
+  postId: string
+  count: number
+  alt: string
+  className?: string
+}) {
+  const { ref, value: urls, failed, onBroken } = useLazyLink(
+    `/api/posts/${postId}/slides?preview`,
+    pickSlides
+  )
+  const [first, ...rest] = urls ?? []
+  const more = Math.max(0, count - 1 - rest.length)
+  return (
+    <div ref={ref} className={cn('bg-surface-hover relative overflow-hidden', className)}>
+      {first ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={first}
+            alt=""
+            aria-hidden
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-xl"
+          />
+          <div className="relative flex h-full items-center justify-center gap-1.5 p-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={first}
+              alt={alt}
+              onError={onBroken}
+              className="aspect-4/5 h-full shrink-0 rounded-md object-cover shadow-md"
+            />
+            {rest.length > 0 && (
+              <div className="flex h-full shrink-0 flex-col justify-center gap-1.5">
+                {rest.map((url, index) => (
+                  <div key={index} className="relative aspect-4/5 h-[calc(50%-0.1875rem)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={url}
+                      alt=""
+                      aria-hidden
+                      onError={onBroken}
+                      className="h-full w-full rounded object-cover shadow-md"
+                    />
+                    {index === rest.length - 1 && more > 0 && (
+                      <span className="absolute inset-0 flex items-center justify-center rounded bg-black/55 text-sm font-semibold text-white">
+                        +{more}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      ) : (
+        <MediaPending failed={failed} />
+      )}
+    </div>
+  )
+}
+
+/**
+ * What goes out with a post's text (resolveMediaFormat), as its card shows
+ * it: a video, a carousel's slides, one image, or the text alone. An image
+ * set aside by "Text only" does not go out, so it is not shown.
+ */
+type CardMedia =
+  | {
+      kind: 'video'
+      /** It has a ready video to show a frame of. */
+      ready: boolean
+      /** How long it runs: its video's length, else its script's; null when unknown. */
+      seconds: number | null
+      /** 'Reel' or 'Short' for a script to film, else 'Video'. */
+      name: string
+      /** A script to film (a Reel or Short), rather than a video the user gave. */
+      script: boolean
+    }
+  | { kind: 'carousel'; count: number }
+  | { kind: 'image'; mediaId: string | null }
+  | { kind: 'text' }
+
+function cardMediaOf(post: PostDetail): CardMedia {
   const format = formatOf(post.formatId)
-  if (FORMATS[format].structure === 'script') return 'Video script'
+  const spec = FORMATS[format]
   const media = resolveMediaFormat(format, post.mediaFormat, {
     image: Boolean(post.media)
   })
-  if (media === 'text') return 'Text only'
-  return media === 'carousel' ? 'No slides yet' : 'No image yet'
+  if (media === 'video') {
+    const script = spec.structure === 'script'
+    return {
+      kind: 'video',
+      ready: Boolean(post.video),
+      seconds:
+        post.video?.durationSeconds || (script ? videoScriptOf(post).seconds : null),
+      name: script ? (spec.platform === 'youtube' ? 'Short' : 'Reel') : 'Video',
+      script
+    }
+  }
+  if (media === 'carousel') return { kind: 'carousel', count: post.slideCount ?? 0 }
+  if (media === 'image') return { kind: 'image', mediaId: post.media?.id ?? null }
+  return { kind: 'text' }
+}
+
+/** A length in seconds as m:ss. */
+function clock(seconds: number): string {
+  const whole = Math.round(seconds)
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
+/** The icon and words that say what kind of post a card is. */
+function mediaKindOf(media: CardMedia): { icon: LucideIcon; label: string } {
+  switch (media.kind) {
+    case 'video':
+      return {
+        icon: VideoIcon,
+        label: media.seconds ? `${media.name} · ${clock(media.seconds)}` : media.name
+      }
+    case 'carousel':
+      return {
+        icon: Layers,
+        label: media.count ? `Carousel · ${media.count}` : 'Carousel'
+      }
+    case 'image':
+      return { icon: ImageIcon, label: 'Image' }
+    case 'text':
+      return { icon: AlignLeft, label: 'Text' }
+  }
+}
+
+/** The chip on a card's media saying what kind of post it is. */
+function MediaKindChip({
+  media,
+  iconOnly = false,
+  className
+}: {
+  media: CardMedia
+  /** Just the icon (a list row's small picture), its words for screen readers. */
+  iconOnly?: boolean
+  className?: string
+}) {
+  const { icon: Icon, label } = mediaKindOf(media)
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-md bg-black/65 text-[11px] font-semibold whitespace-nowrap text-white tabular-nums backdrop-blur-sm',
+        iconOnly ? 'p-0.5' : 'px-1.5 py-0.5',
+        className
+      )}
+    >
+      <Icon aria-hidden className="h-3 w-3" />
+      <span className={iconOnly ? 'sr-only' : undefined}>{label}</span>
+    </span>
+  )
+}
+
+/** What a card with no media to show says in its place: what it goes out with. */
+function placeholderLabel(media: CardMedia): string {
+  switch (media.kind) {
+    case 'video':
+      return media.script ? 'Video script' : 'Video not ready yet'
+    case 'carousel':
+      return 'No slides yet'
+    case 'image':
+      return 'No image yet'
+    case 'text':
+      return 'Text only'
+  }
+}
+
+/**
+ * A card's media: a frame of its video with a play button, its first
+ * slides, its image, or what it goes out with in their place.
+ */
+function CardMediaView({
+  post,
+  media,
+  className
+}: {
+  post: PostDetail
+  media: CardMedia
+  className?: string
+}) {
+  if (media.kind === 'video' && media.ready) {
+    return <VideoThumb postId={post.id} seconds={media.seconds} className={className} />
+  }
+  if (media.kind === 'carousel' && media.count > 0) {
+    return (
+      <CarouselThumb
+        postId={post.id}
+        count={media.count}
+        alt={post.hook}
+        className={className}
+      />
+    )
+  }
+  if (media.kind === 'image' && media.mediaId) {
+    return (
+      <Thumbnail
+        endpoint={`/api/media/${media.mediaId}`}
+        alt={post.media?.altText || post.hook}
+        className={className}
+      />
+    )
+  }
+  return (
+    // Its words sit a little high, clear of the kind chip on the bottom left.
+    <div
+      className={cn(
+        'bg-surface-hover text-muted flex flex-col items-center justify-center gap-1.5 pb-4',
+        className
+      )}
+    >
+      {media.kind === 'video' ? (
+        <PlayBadge />
+      ) : (
+        <PlatformMark platform={post.platform} className="h-6 w-6 opacity-40" />
+      )}
+      <span className="text-xs">{placeholderLabel(media)}</span>
+    </div>
+  )
+}
+
+/** A list row's small picture: the card's media, its kind as an icon. */
+function RowMediaView({ post, media }: { post: PostDetail; media: CardMedia }) {
+  const size = 'h-12 w-20 rounded-lg'
+  if (media.kind === 'video') {
+    return media.ready ? (
+      <VideoThumb postId={post.id} seconds={media.seconds} className={size} small />
+    ) : (
+      <div className={cn('bg-surface-hover flex items-center justify-center', size)}>
+        <PlayBadge small />
+      </div>
+    )
+  }
+  return (
+    <>
+      {media.kind === 'carousel' && media.count > 0 ? (
+        <Thumbnail
+          endpoint={`/api/posts/${post.id}/slides?cover`}
+          whole
+          alt={post.hook}
+          className={size}
+        />
+      ) : media.kind === 'image' && media.mediaId ? (
+        <Thumbnail
+          endpoint={`/api/media/${media.mediaId}`}
+          alt={post.media?.altText || post.hook}
+          className={size}
+        />
+      ) : (
+        <div className={cn('bg-surface-hover flex items-center justify-center', size)}>
+          <PlatformMark platform={post.platform} className="text-muted h-4 w-4 opacity-50" />
+        </div>
+      )}
+      <MediaKindChip media={media} iconOnly className="absolute right-1 bottom-1" />
+    </>
+  )
 }
 
 /**
@@ -2108,8 +2459,7 @@ function PostCard(props: PostItemProps) {
   const { post, href, mounted, reviewable, selected } = props
   const format = formatOf(post.formatId)
   const spec = FORMATS[format]
-  const badge = mediaBadge(post)
-  const picture = thumbnailSourceOf(post)
+  const media = cardMediaOf(post)
   const figure = postFigure(post)
   return (
     <article
@@ -2149,38 +2499,9 @@ function PostCard(props: PostItemProps) {
           post={post}
           className="absolute top-2 right-2 z-10 bg-white/95 shadow-sm dark:bg-neutral-900/90"
         />
-        {picture ? (
-          <Thumbnail
-            endpoint={picture.endpoint}
-            whole={picture.whole}
-            alt={post.media?.altText || post.hook}
-            className="aspect-5/2 w-full rounded-lg"
-          />
-        ) : (
-          <div className="bg-surface-hover text-muted flex aspect-5/2 w-full flex-col items-center justify-center gap-1.5 rounded-lg">
-            {spec.structure === 'script' ? (
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white">
-                <Play aria-hidden className="ml-0.5 h-4 w-4 fill-current" />
-              </span>
-            ) : (
-              <PlatformMark platform={post.platform} className="h-6 w-6 opacity-40" />
-            )}
-            <span className="text-xs">{placeholderLabel(post)}</span>
-          </div>
-        )}
-        {badge && (
-          <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-xs font-medium text-white backdrop-blur-sm">
-            {!badge.video && <Layers aria-hidden className="h-3 w-3" />}
-            {badge.label}
-          </span>
-        )}
-        {badge?.video && picture && (
-          <span className="absolute inset-0 flex items-center justify-center">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm">
-              <Play aria-hidden className="ml-0.5 h-4 w-4 fill-current" />
-            </span>
-          </span>
-        )}
+        <CardMediaView post={post} media={media} className="aspect-5/2 w-full rounded-lg" />
+        {/* What kind of post it is, on the media's bottom left on every card. */}
+        <MediaKindChip media={media} className="absolute bottom-2 left-2" />
        </div>
       </div>
 
@@ -2229,7 +2550,7 @@ function PostCard(props: PostItemProps) {
 function PostRow(props: PostItemProps) {
   const { post, href, mounted, reviewable, selected } = props
   const spec = FORMATS[formatOf(post.formatId)]
-  const picture = thumbnailSourceOf(post)
+  const media = cardMediaOf(post)
   const figure = postFigure(post)
   return (
     <div
@@ -2241,18 +2562,7 @@ function PostRow(props: PostItemProps) {
       <CardCover {...props} />
       <SelectBox {...props} />
       <div className="pointer-events-none relative shrink-0">
-        {picture ? (
-          <Thumbnail
-            endpoint={picture.endpoint}
-            whole={picture.whole}
-            alt={post.media?.altText || post.hook}
-            className="h-12 w-20 rounded-lg"
-          />
-        ) : (
-          <div className="bg-surface-hover flex h-12 w-20 items-center justify-center rounded-lg">
-            <PlatformMark platform={post.platform} className="text-muted h-4 w-4 opacity-50" />
-          </div>
-        )}
+        <RowMediaView post={post} media={media} />
       </div>
       <div className="pointer-events-none relative min-w-0 flex-1">
         <div className="flex items-center gap-2">

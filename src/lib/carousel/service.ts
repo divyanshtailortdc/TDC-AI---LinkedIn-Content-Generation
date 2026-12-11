@@ -399,6 +399,21 @@ export async function loadCarouselCover(
   return first?.imageUrl ? viewableImageUrl(first.imageUrl) : null
 }
 
+/**
+ * Links to the carousel's first `limit` drawn slides, in order, for the
+ * post's card on the Posts list (the first one large, the rest beside it).
+ */
+export async function loadCarouselPreview(
+  accountId: string,
+  draftId: string,
+  limit: number
+): Promise<string[]> {
+  await ownedPost(accountId, draftId)
+  const rows = await loadSlideRows(db, draftId)
+  const drawn = rows.flatMap(row => (row.imageUrl ? [row.imageUrl] : []))
+  return Promise.all(drawn.slice(0, limit).map(viewableImageUrl))
+}
+
 async function toView(row: PostSlide): Promise<SlideView> {
   let imageUrl: string | null = null
   if (row.imageUrl) {

@@ -13,14 +13,20 @@ import {
   createCarouselForPost,
   loadCarousel,
   loadCarouselCover,
+  loadCarouselPreview,
   redrawCarousel
 } from '~/lib/carousel/service'
+
+/** How many slides a post's card shows: the first large, two beside it. */
+const CARD_PREVIEW_SLIDES = 3
 
 /**
  * A post's carousel slides.
  *
  * GET   the slides, in order, with a link to each drawn image.
- *       ?cover: just { imageUrl } of the first drawn slide, for the list card.
+ *       ?cover: just { imageUrl } of the first drawn slide, for the list row.
+ *       ?preview: just { imageUrls } of the first three drawn slides, for
+ *       the list card.
  * POST  { action: 'generate', instruction?, replace? }  writes and draws the
  *       whole carousel, turning the post into one; takes up to a minute or
  *       two and stops when the browser aborts the request. A post that has
@@ -53,8 +59,22 @@ export async function GET(request: Request, { params }: Params) {
   const who = await identityFor([id])
   if ('response' in who) return who.response
   try {
-    // ?cover: only the first drawn slide's link, for the post's card.
-    if (new URL(request.url).searchParams.has('cover')) {
+    const search = new URL(request.url).searchParams
+    // ?preview: the first few drawn slides' links, for the post's card.
+    if (search.has('preview')) {
+      const imageUrls = await loadCarouselPreview(
+        who.accountId,
+        id,
+        CARD_PREVIEW_SLIDES
+      )
+      if (imageUrls.length === 0) return fail(404, 'No slide drawn yet.')
+      return Response.json(
+        { success: true, imageUrls },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      )
+    }
+    // ?cover: only the first drawn slide's link, for the post's row.
+    if (search.has('cover')) {
       const imageUrl = await loadCarouselCover(who.accountId, id)
       if (!imageUrl) return fail(404, 'No slide drawn yet.')
       return Response.json(
