@@ -2949,144 +2949,435 @@ export function PostDetailClient({
                     </div>
                   ) : (
                   <>
-                  {/* What the next image is made from. Each source has its
-                      own box below, so words typed for one never leak into
-                      another. */}
+                  {/* Describe the next image: where it is made from, then the
+                      words for that source, directly under the image. */}
                   {!mediaBusyHere && (
-                    <div className="space-y-1.5">
-                      <span
-                        id="image-source-label"
-                        className="text-foreground text-xs font-semibold"
-                      >
-                        Make it from
-                      </span>
-                      <div
-                        role="radiogroup"
-                        aria-labelledby="image-source-label"
-                        className={`bg-surface-hover grid gap-1 rounded-lg p-1 ${
-                          activePost.media?.id ? 'grid-cols-3' : 'grid-cols-2'
-                        }`}
-                      >
-                        {(
-                          [
-                            {
-                              value: 'current',
-                              label: 'This image',
-                              Icon: WandSparkles,
-                              title: 'Enhance the current image, or say what to change in it'
-                            },
-                            {
-                              value: 'post',
-                              label: 'The post',
-                              Icon: FileText,
-                              title: 'A new image designed from the post, or from your own words'
-                            },
-                            {
-                              value: 'product',
-                              label: 'A product',
-                              Icon: ShoppingBag,
-                              title: 'A new image of a product, from its link or your description'
-                            }
-                          ] as const
-                        )
-                          .filter(o => o.value !== 'current' || activePost.media?.id)
-                          .map(({ value, label, Icon, title }) => {
-                            const active = madeFrom === value
-                            return (
+                    <div className="space-y-3">
+                      {/* What the next image is made from. Each source has its
+                          own box below, so words typed for one never leak into
+                          another. */}
+                      {!mediaBusyHere && (
+                        <div className="space-y-1.5">
+                          <span
+                            id="image-source-label"
+                            className="text-foreground text-xs font-semibold"
+                          >
+                            Make it from
+                          </span>
+                          <div
+                            role="radiogroup"
+                            aria-labelledby="image-source-label"
+                            className={`bg-surface-hover grid gap-1 rounded-lg p-1 ${
+                              activePost.media?.id ? 'grid-cols-3' : 'grid-cols-2'
+                            }`}
+                          >
+                            {(
+                              [
+                                {
+                                  value: 'current',
+                                  label: 'This image',
+                                  Icon: WandSparkles,
+                                  title: 'Enhance the current image, or say what to change in it'
+                                },
+                                {
+                                  value: 'post',
+                                  label: 'The post',
+                                  Icon: FileText,
+                                  title: 'A new image designed from the post, or from your own words'
+                                },
+                                {
+                                  value: 'product',
+                                  label: 'A product',
+                                  Icon: ShoppingBag,
+                                  title: 'A new image of a product, from its link or your description'
+                                }
+                              ] as const
+                            )
+                              .filter(o => o.value !== 'current' || activePost.media?.id)
+                              .map(({ value, label, Icon, title }) => {
+                                const active = madeFrom === value
+                                return (
+                                  <button
+                                    key={value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    title={title}
+                                    onClick={() => {
+                                      setImageSource(value)
+                                      setMediaError(null)
+                                    }}
+                                    className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors ${FOCUS_RING} ${
+                                      active
+                                        ? 'bg-surface text-foreground font-semibold shadow-xs'
+                                        : 'text-muted hover:text-foreground'
+                                    }`}
+                                  >
+                                    <Icon
+                                      aria-hidden
+                                      className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-accent' : ''}`}
+                                    />
+                                    <span className="truncate">{label}</span>
+                                  </button>
+                                )
+                              })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* "This image": what to change in the current image, or
+                          nothing, to enhance it as it is. Quick picks add the
+                          common fixes to the instruction. */}
+                      {!mediaBusyHere && madeFrom === 'current' && (
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <label
+                              htmlFor="image-edit-prompt"
+                              className="text-foreground block text-sm font-medium"
+                            >
+                              What should change?
+                              <span
+                                title="With nothing typed, the image is enhanced as it is"
+                                className="text-muted text-[13px] font-normal"
+                              >
+                                {' '}
+                                · Optional
+                              </span>
+                            </label>
+                            {editPrompt && (
                               <button
-                                key={value}
                                 type="button"
-                                role="radio"
-                                aria-checked={active}
-                                title={title}
                                 onClick={() => {
-                                  setImageSource(value)
+                                  setEditPrompt('')
                                   setMediaError(null)
                                 }}
-                                className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors ${FOCUS_RING} ${
-                                  active
-                                    ? 'bg-surface text-foreground font-semibold shadow-xs'
-                                    : 'text-muted hover:text-foreground'
-                                }`}
+                                className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
                               >
-                                <Icon
-                                  aria-hidden
-                                  className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-accent' : ''}`}
-                                />
-                                <span className="truncate">{label}</span>
+                                Clear
                               </button>
-                            )
-                          })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* The look of the next image. An edit keeps its image's
-                      look and a reference brings its own, so neither uses it. */}
-                  {!mediaBusyHere && madeFrom !== 'current' && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span
-                          id="image-style-label"
-                          className="text-foreground text-xs font-semibold"
-                        >
-                          Style
-                        </span>
-                        {imageStyle !== brand.style && !styleLocked && (
-                          <button
-                            type="button"
-                            onClick={() => setImageStyle(brand.style)}
-                            title={`Back to the Brand Theme’s ${imageStyleLabel(brand.style)}`}
-                            className={`text-muted hover:text-foreground cursor-pointer rounded-md text-xs ${FOCUS_RING}`}
+                            )}
+                          </div>
+                          <TextArea
+                            id="image-edit-prompt"
+                            maxRows={8}
+                            value={editPrompt}
+                            onChange={e => setEditPrompt(e.target.value)}
+                            // Enter does what the main button does; Shift+Enter
+                            // starts a new line.
+                            onKeyDown={e => {
+                              if (
+                                e.key !== 'Enter' ||
+                                e.shiftKey ||
+                                e.nativeEvent.isComposing
+                              ) {
+                                return
+                              }
+                              e.preventDefault()
+                              if (isMediaLoading || mainButtonBlocked) return
+                              void runMainImageAction()
+                            }}
+                            rows={2}
+                            placeholder='e.g. Brighter light and a clean white background; keep the product exactly as it is'
+                            aria-invalid={editPromptError !== null}
+                            aria-describedby="image-edit-hint"
+                            className="px-3 py-2.5"
+                          />
+                          {editPromptError && (
+                            <p className="text-xs text-rose-600 dark:text-rose-400">
+                              {editPromptError}
+                            </p>
+                          )}
+                          <div
+                            className="flex flex-wrap gap-1.5"
+                            aria-label="Quick changes"
+                            role="group"
                           >
-                            Reset
-                          </button>
-                        )}
-                      </div>
-                      <div
-                        role="radiogroup"
-                        aria-labelledby="image-style-label"
-                        // Each style says what it is in its own tooltip.
-                        title={
-                          styleLocked
-                            ? 'A reference image brings its own look'
-                            : undefined
-                        }
-                        className="flex flex-wrap gap-1.5"
-                      >
-                        {IMAGE_STYLE_CHOICES.map(option => {
-                          const active = imageStyle === option.value
-                          const Icon = IMAGE_STYLE_ICONS[option.value]
-                          return (
-                            <button
-                              key={option.value}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              title={option.description}
-                              disabled={styleLocked}
-                              onClick={() => setImageStyle(option.value)}
-                              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                                active
-                                  ? 'border-accent bg-accent/10 text-foreground font-semibold'
-                                  : 'border-border bg-surface text-muted hover:text-foreground'
+                            {ENHANCE_SUGGESTIONS.map(suggestion => {
+                              const added = editPrompt
+                                .toLowerCase()
+                                .includes(suggestion.instruction.toLowerCase())
+                              return (
+                                <button
+                                  key={suggestion.label}
+                                  type="button"
+                                  disabled={added}
+                                  onClick={() =>
+                                    setEditPrompt(current =>
+                                      withSuggestion(current, suggestion.instruction)
+                                    )
+                                  }
+                                  title={`Adds “${suggestion.instruction}”`}
+                                  className={`border-border bg-surface text-muted hover:text-foreground inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs transition-colors disabled:cursor-default disabled:opacity-50 ${FOCUS_RING}`}
+                                >
+                                  {added ? <Check aria-hidden className="mr-1 h-3 w-3" /> : null}
+                                  {suggestion.label}
+                                </button>
+                              )
+                            })}
+                          </div>
+                          <p id="image-edit-hint" className="text-muted text-xs leading-relaxed">
+                            {editPrompt.trim()
+                              ? 'Only what you ask for changes; the rest of the image stays as it is.'
+                              : 'Nothing typed: Enhance image improves its light, colour and detail and changes nothing else.'}{' '}
+                            It is resized to {activePlatform.name}’s shape.
+                          </p>
+                        </div>
+                      )}
+
+                      {/* "A product": its page (or a photo of it) and/or what it
+                          is. The page's photos make the product look as it is. */}
+                      {!mediaBusyHere && madeFrom === 'product' && (
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <label
+                              htmlFor="image-product-link"
+                              className="text-foreground block text-sm font-medium"
+                            >
+                              Product link
+                              <span
+                                title="A description alone is enough too"
+                                className="text-muted text-[13px] font-normal"
+                              >
+                                {' '}
+                                · Optional
+                              </span>
+                            </label>
+                            {(productLink || productNotes) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProductLink('')
+                                  setProductNotes('')
+                                  setMediaError(null)
+                                }}
+                                className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <TextField
+                            id="image-product-link"
+                            inputMode="url"
+                            autoCapitalize="off"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            value={productLink}
+                            onChange={e => setProductLink(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                              e.preventDefault()
+                              if (isMediaLoading || mainButtonBlocked) return
+                              void runMainImageAction()
+                            }}
+                            placeholder="https://yourshop.com/products/…"
+                            aria-invalid={productLinkError !== null}
+                            className="bg-surface px-3 py-2 text-sm"
+                          />
+                          {productLinkError && (
+                            <p className="text-xs text-rose-600 dark:text-rose-400">
+                              {productLinkError}
+                            </p>
+                          )}
+                          <label
+                            htmlFor="image-product-notes"
+                            className="text-foreground block text-sm font-medium"
+                          >
+                            About the product and the picture
+                            <span className="text-muted text-[13px] font-normal">
+                              {' '}
+                              · {productLink.trim() ? 'Optional' : 'Needed without a link'}
+                            </span>
+                          </label>
+                          <TextArea
+                            id="image-product-notes"
+                            maxRows={8}
+                            value={productNotes}
+                            onChange={e => setProductNotes(e.target.value)}
+                            onKeyDown={e => {
+                              if (
+                                e.key !== 'Enter' ||
+                                e.shiftKey ||
+                                e.nativeEvent.isComposing
+                              ) {
+                                return
+                              }
+                              e.preventDefault()
+                              if (isMediaLoading || mainButtonBlocked) return
+                              void runMainImageAction()
+                            }}
+                            rows={2}
+                            placeholder="e.g. Our insulated steel bottle in matte black, on a desk beside a laptop, soft morning light"
+                            aria-invalid={productNotesError !== null}
+                            aria-describedby="image-product-hint"
+                            className="px-3 py-2.5"
+                          />
+                          {productNotesError && (
+                            <p className="text-xs text-rose-600 dark:text-rose-400">
+                              {productNotesError}
+                            </p>
+                          )}
+                          <p id="image-product-hint" className="text-muted text-xs leading-relaxed">
+                            A link to the product’s page (or straight to its photo) lets the
+                            image show the real product, using the page’s photos and details.
+                            Some shops don’t allow this; describe the product instead.
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Prompt-driven generation */}
+                      {!mediaBusyHere && madeFrom === 'post' && (
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <label
+                              htmlFor="image-prompt"
+                              className="text-foreground block text-sm font-medium"
+                            >
+                              Describe the image
+                              <span
+                                title={
+                                  referenceImage
+                                    ? 'The reference is enough on its own'
+                                    : 'With nothing typed, a new image is designed from the post'
+                                }
+                                className="text-muted text-[13px] font-normal"
+                              >
+                                {' '}
+                                · Optional
+                              </span>
+                            </label>
+                            {(imagePrompt || referenceImage) && (
+                              <button
+                                type="button"
+                                onClick={clearPromptAndReference}
+                                className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <TextArea
+                            id="image-prompt"
+                            maxRows={8}
+                            value={imagePrompt}
+                            onChange={e => setImagePrompt(e.target.value)}
+                            onPaste={handleReferencePaste}
+                            // Enter does what the main button does; Shift+Enter
+                            // starts a new line.
+                            onKeyDown={e => {
+                              if (
+                                e.key !== 'Enter' ||
+                                e.shiftKey ||
+                                e.nativeEvent.isComposing
+                              ) {
+                                return
+                              }
+                              e.preventDefault()
+                              if (isMediaLoading || mainButtonBlocked) return
+                              void (regenerateFromPost
+                                ? handleGenerateFromPost()
+                                : handleGenerateFromPrompt())
+                            }}
+                            rows={2}
+                            placeholder={
+                              referenceImage
+                                ? 'e.g. Keep this layout, but about faster order approvals'
+                                : 'e.g. A sales rep reviewing a quote with a customer on a warehouse floor, morning light'
+                            }
+                            aria-invalid={showPromptError}
+                            aria-describedby={
+                              showPromptError
+                                ? 'image-prompt-error image-prompt-hint'
+                                : 'image-prompt-hint'
+                            }
+                            // Grows with what is typed (and the placeholder), so a
+                            // narrow panel never cuts the example off.
+                            className="px-3 py-2.5"
+                          />
+                          {showPromptError && (
+                            <p
+                              id="image-prompt-error"
+                              className="text-xs text-rose-600 dark:text-rose-400"
+                            >
+                              {promptError}
+                            </p>
+                          )}
+
+                          {referenceImage && (
+                            <div className="bg-surface-hover flex items-center gap-2.5 rounded-lg p-2">
+                              <Image
+                                src={referenceImage}
+                                alt="Reference"
+                                width={40}
+                                height={40}
+                                className="border-border h-10 w-10 shrink-0 rounded border object-cover"
+                                unoptimized
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-foreground truncate text-xs font-medium">
+                                  {referenceImageName}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={clearReferenceImage}
+                                title="Remove reference image"
+                                aria-label="Remove reference image"
+                                className={`text-muted hover:text-foreground cursor-pointer rounded-md p-1 ${FOCUS_RING}`}
+                              >
+                                <X aria-hidden className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+
+                          {/* The word count, and the ways to guide it with an image */}
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                            <span
+                              id="image-prompt-hint"
+                              className={`font-mono tabular-nums ${
+                                countWords(imagePrompt) > IMAGE_PROMPT_MAX_WORDS
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-muted'
                               }`}
                             >
-                              <Icon
-                                className={`h-3.5 w-3.5 ${active ? 'text-accent' : ''}`}
-                              />
-                              {option.label}
-                            </button>
-                          )
-                        })}
-                      </div>
+                              {countWords(imagePrompt)}/{IMAGE_PROMPT_MAX_WORDS}{' '}
+                              words
+                            </span>
+                            {!referenceImage && (
+                              <button
+                                type="button"
+                                onClick={() => referenceInputRef.current?.click()}
+                                title="Attach an image: the new one is made from it and your words, not the post"
+                                className="text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 font-medium"
+                              >
+                                <Paperclip className="h-3.5 w-3.5" />
+                                Attach image
+                              </button>
+                            )}
+                          </div>
+
+                          <input
+                            ref={referenceInputRef}
+                            type="file"
+                            accept={REFERENCE_IMAGE_TYPES}
+                            className="hidden"
+                            onChange={e => {
+                              const file = e.target.files?.[0]
+                              if (file) loadReferenceImage(file)
+                              // Reset so choosing the same file again still fires onChange.
+                              e.target.value = ''
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {/* Generate / Change media: first, so they stay in view on
-                      short screens. The main button takes the spare width;
-                      when the panel is too narrow for both labels, they wrap
-                      onto two full-width rows instead of breaking a label. */}
+                  {/* Generate / Change media: right after what to make, so the
+                      panel reads top to bottom: look, describe, make. The main
+                      button takes the spare width; when the panel is too
+                      narrow for both labels, they wrap onto two full-width
+                      rows instead of breaking a label. */}
                   <div className="flex flex-wrap items-center gap-2.5">
                     {isGenerating && mediaBusyHere ? (
                       <button
@@ -3181,6 +3472,31 @@ export function PostDetailClient({
                     </div>
                   </div>
 
+                  {/* Generation from the post's own text, the typed words
+                        only as direction. With nothing typed, or a reference
+                        attached, the main button already does this. */}
+                  {!mediaBusyHere &&
+                    madeFrom === 'post' &&
+                    !guidedByReference &&
+                    !regenerateFromPost && (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          disabled={isEditing || isMediaLoading}
+                          onClick={handleGenerateFromPost}
+                          title={
+                            isEditing
+                              ? 'Save your edits first so the image matches the post'
+                              : 'Design an image from the post text instead'
+                          }
+                          className={`border-border text-foreground hover:bg-surface-hover flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
+                        >
+                          <FileText className="h-4 w-4" />
+                          <span>Use post text</span>
+                        </button>
+                      </div>
+                    )}
+
                   {/* Stock search input */}
                   {showStockInput && !mediaBusyHere && (
                     <div className="border-border space-y-2 border-t pt-4">
@@ -3265,376 +3581,67 @@ export function PostDetailClient({
                     </div>
                   )}
 
-                  {/* "This image": what to change in the current image, or
-                      nothing, to enhance it as it is. Quick picks add the
-                      common fixes to the instruction. */}
-                  {!mediaBusyHere && madeFrom === 'current' && (
-                    <div className="border-border space-y-3 border-t pt-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <label
-                          htmlFor="image-edit-prompt"
-                          className="text-foreground block text-sm font-medium"
+                  {/* The look of the next image. An edit keeps its image's
+                      look and a reference brings its own, so neither uses it. */}
+                  {!mediaBusyHere && madeFrom !== 'current' && (
+                    <div className="border-border space-y-1.5 border-t pt-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span
+                          id="image-style-label"
+                          className="text-foreground text-xs font-semibold"
                         >
-                          What should change?
-                          <span
-                            title="With nothing typed, the image is enhanced as it is"
-                            className="text-muted text-[13px] font-normal"
-                          >
-                            {' '}
-                            · Optional
-                          </span>
-                        </label>
-                        {editPrompt && (
+                          Style
+                        </span>
+                        {imageStyle !== brand.style && !styleLocked && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditPrompt('')
-                              setMediaError(null)
-                            }}
-                            className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
+                            onClick={() => setImageStyle(brand.style)}
+                            title={`Back to the Brand Theme’s ${imageStyleLabel(brand.style)}`}
+                            className={`text-muted hover:text-foreground cursor-pointer rounded-md text-xs ${FOCUS_RING}`}
                           >
-                            Clear
+                            Reset
                           </button>
                         )}
                       </div>
-                      <TextArea
-                        id="image-edit-prompt"
-                        maxRows={8}
-                        value={editPrompt}
-                        onChange={e => setEditPrompt(e.target.value)}
-                        // Enter does what the main button does; Shift+Enter
-                        // starts a new line.
-                        onKeyDown={e => {
-                          if (
-                            e.key !== 'Enter' ||
-                            e.shiftKey ||
-                            e.nativeEvent.isComposing
-                          ) {
-                            return
-                          }
-                          e.preventDefault()
-                          if (isMediaLoading || mainButtonBlocked) return
-                          void runMainImageAction()
-                        }}
-                        rows={2}
-                        placeholder='e.g. Brighter light and a clean white background; keep the product exactly as it is'
-                        aria-invalid={editPromptError !== null}
-                        aria-describedby="image-edit-hint"
-                        className="px-3 py-2.5"
-                      />
-                      {editPromptError && (
-                        <p className="text-xs text-rose-600 dark:text-rose-400">
-                          {editPromptError}
-                        </p>
-                      )}
                       <div
+                        role="radiogroup"
+                        aria-labelledby="image-style-label"
+                        // Each style says what it is in its own tooltip.
+                        title={
+                          styleLocked
+                            ? 'A reference image brings its own look'
+                            : undefined
+                        }
                         className="flex flex-wrap gap-1.5"
-                        aria-label="Quick changes"
-                        role="group"
                       >
-                        {ENHANCE_SUGGESTIONS.map(suggestion => {
-                          const added = editPrompt
-                            .toLowerCase()
-                            .includes(suggestion.instruction.toLowerCase())
+                        {IMAGE_STYLE_CHOICES.map(option => {
+                          const active = imageStyle === option.value
+                          const Icon = IMAGE_STYLE_ICONS[option.value]
                           return (
                             <button
-                              key={suggestion.label}
+                              key={option.value}
                               type="button"
-                              disabled={added}
-                              onClick={() =>
-                                setEditPrompt(current =>
-                                  withSuggestion(current, suggestion.instruction)
-                                )
-                              }
-                              title={`Adds “${suggestion.instruction}”`}
-                              className={`border-border bg-surface text-muted hover:text-foreground inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs transition-colors disabled:cursor-default disabled:opacity-50 ${FOCUS_RING}`}
+                              role="radio"
+                              aria-checked={active}
+                              title={option.description}
+                              disabled={styleLocked}
+                              onClick={() => setImageStyle(option.value)}
+                              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                active
+                                  ? 'border-accent bg-accent/10 text-foreground font-semibold'
+                                  : 'border-border bg-surface text-muted hover:text-foreground'
+                              }`}
                             >
-                              {added ? <Check aria-hidden className="mr-1 h-3 w-3" /> : null}
-                              {suggestion.label}
+                              <Icon
+                                className={`h-3.5 w-3.5 ${active ? 'text-accent' : ''}`}
+                              />
+                              {option.label}
                             </button>
                           )
                         })}
                       </div>
-                      <p id="image-edit-hint" className="text-muted text-xs leading-relaxed">
-                        {editPrompt.trim()
-                          ? 'Only what you ask for changes; the rest of the image stays as it is.'
-                          : 'Nothing typed: Enhance image improves its light, colour and detail and changes nothing else.'}{' '}
-                        It is resized to {activePlatform.name}’s shape.
-                      </p>
                     </div>
                   )}
-
-                  {/* "A product": its page (or a photo of it) and/or what it
-                      is. The page's photos make the product look as it is. */}
-                  {!mediaBusyHere && madeFrom === 'product' && (
-                    <div className="border-border space-y-3 border-t pt-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <label
-                          htmlFor="image-product-link"
-                          className="text-foreground block text-sm font-medium"
-                        >
-                          Product link
-                          <span
-                            title="A description alone is enough too"
-                            className="text-muted text-[13px] font-normal"
-                          >
-                            {' '}
-                            · Optional
-                          </span>
-                        </label>
-                        {(productLink || productNotes) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setProductLink('')
-                              setProductNotes('')
-                              setMediaError(null)
-                            }}
-                            className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                      <TextField
-                        id="image-product-link"
-                        inputMode="url"
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={productLink}
-                        onChange={e => setProductLink(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
-                          e.preventDefault()
-                          if (isMediaLoading || mainButtonBlocked) return
-                          void runMainImageAction()
-                        }}
-                        placeholder="https://yourshop.com/products/…"
-                        aria-invalid={productLinkError !== null}
-                        className="bg-surface px-3 py-2 text-sm"
-                      />
-                      {productLinkError && (
-                        <p className="text-xs text-rose-600 dark:text-rose-400">
-                          {productLinkError}
-                        </p>
-                      )}
-                      <label
-                        htmlFor="image-product-notes"
-                        className="text-foreground block text-sm font-medium"
-                      >
-                        About the product and the picture
-                        <span className="text-muted text-[13px] font-normal">
-                          {' '}
-                          · {productLink.trim() ? 'Optional' : 'Needed without a link'}
-                        </span>
-                      </label>
-                      <TextArea
-                        id="image-product-notes"
-                        maxRows={8}
-                        value={productNotes}
-                        onChange={e => setProductNotes(e.target.value)}
-                        onKeyDown={e => {
-                          if (
-                            e.key !== 'Enter' ||
-                            e.shiftKey ||
-                            e.nativeEvent.isComposing
-                          ) {
-                            return
-                          }
-                          e.preventDefault()
-                          if (isMediaLoading || mainButtonBlocked) return
-                          void runMainImageAction()
-                        }}
-                        rows={2}
-                        placeholder="e.g. Our insulated steel bottle in matte black, on a desk beside a laptop, soft morning light"
-                        aria-invalid={productNotesError !== null}
-                        aria-describedby="image-product-hint"
-                        className="px-3 py-2.5"
-                      />
-                      {productNotesError && (
-                        <p className="text-xs text-rose-600 dark:text-rose-400">
-                          {productNotesError}
-                        </p>
-                      )}
-                      <p id="image-product-hint" className="text-muted text-xs leading-relaxed">
-                        A link to the product’s page (or straight to its photo) lets the
-                        image show the real product, using the page’s photos and details.
-                        Some shops don’t allow this; describe the product instead.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Prompt-driven generation */}
-                  {!mediaBusyHere && madeFrom === 'post' && (
-                    <div className="border-border space-y-3 border-t pt-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <label
-                          htmlFor="image-prompt"
-                          className="text-foreground block text-sm font-medium"
-                        >
-                          Describe the image
-                          <span
-                            title={
-                              referenceImage
-                                ? 'The reference is enough on its own'
-                                : 'With nothing typed, a new image is designed from the post'
-                            }
-                            className="text-muted text-[13px] font-normal"
-                          >
-                            {' '}
-                            · Optional
-                          </span>
-                        </label>
-                        {(imagePrompt || referenceImage) && (
-                          <button
-                            type="button"
-                            onClick={clearPromptAndReference}
-                            className="text-muted hover:text-foreground cursor-pointer text-xs font-medium"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                      <TextArea
-                        id="image-prompt"
-                        maxRows={8}
-                        value={imagePrompt}
-                        onChange={e => setImagePrompt(e.target.value)}
-                        onPaste={handleReferencePaste}
-                        // Enter does what the main button does; Shift+Enter
-                        // starts a new line.
-                        onKeyDown={e => {
-                          if (
-                            e.key !== 'Enter' ||
-                            e.shiftKey ||
-                            e.nativeEvent.isComposing
-                          ) {
-                            return
-                          }
-                          e.preventDefault()
-                          if (isMediaLoading || mainButtonBlocked) return
-                          void (regenerateFromPost
-                            ? handleGenerateFromPost()
-                            : handleGenerateFromPrompt())
-                        }}
-                        rows={2}
-                        placeholder={
-                          referenceImage
-                            ? 'e.g. Keep this layout, but about faster order approvals'
-                            : 'e.g. A sales rep reviewing a quote with a customer on a warehouse floor, morning light'
-                        }
-                        aria-invalid={showPromptError}
-                        aria-describedby={
-                          showPromptError
-                            ? 'image-prompt-error image-prompt-hint'
-                            : 'image-prompt-hint'
-                        }
-                        // Grows with what is typed (and the placeholder), so a
-                        // narrow panel never cuts the example off.
-                        className="px-3 py-2.5"
-                      />
-                      {showPromptError && (
-                        <p
-                          id="image-prompt-error"
-                          className="text-xs text-rose-600 dark:text-rose-400"
-                        >
-                          {promptError}
-                        </p>
-                      )}
-
-                      {referenceImage && (
-                        <div className="bg-surface-hover flex items-center gap-2.5 rounded-lg p-2">
-                          <Image
-                            src={referenceImage}
-                            alt="Reference"
-                            width={40}
-                            height={40}
-                            className="border-border h-10 w-10 shrink-0 rounded border object-cover"
-                            unoptimized
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-foreground truncate text-xs font-medium">
-                              {referenceImageName}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={clearReferenceImage}
-                            title="Remove reference image"
-                            aria-label="Remove reference image"
-                            className={`text-muted hover:text-foreground cursor-pointer rounded-md p-1 ${FOCUS_RING}`}
-                          >
-                            <X aria-hidden className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-
-                      {/* The word count, and the ways to guide it with an image */}
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-                        <span
-                          id="image-prompt-hint"
-                          className={`font-mono tabular-nums ${
-                            countWords(imagePrompt) > IMAGE_PROMPT_MAX_WORDS
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-muted'
-                          }`}
-                        >
-                          {countWords(imagePrompt)}/{IMAGE_PROMPT_MAX_WORDS}{' '}
-                          words
-                        </span>
-                        {!referenceImage && (
-                          <button
-                            type="button"
-                            onClick={() => referenceInputRef.current?.click()}
-                            title="Attach an image: the new one is made from it and your words, not the post"
-                            className="text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 font-medium"
-                          >
-                            <Paperclip className="h-3.5 w-3.5" />
-                            Attach image
-                          </button>
-                        )}
-                      </div>
-
-                      <input
-                        ref={referenceInputRef}
-                        type="file"
-                        accept={REFERENCE_IMAGE_TYPES}
-                        className="hidden"
-                        onChange={e => {
-                          const file = e.target.files?.[0]
-                          if (file) loadReferenceImage(file)
-                          // Reset so choosing the same file again still fires onChange.
-                          e.target.value = ''
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  {/* Generation from the post's own text, the typed words
-                        only as direction. With nothing typed, or a reference
-                        attached, the main button already does this. */}
-                  {!mediaBusyHere &&
-                    madeFrom === 'post' &&
-                    !guidedByReference &&
-                    !regenerateFromPost && (
-                      <div className="space-y-1">
-                        <button
-                          type="button"
-                          disabled={isEditing || isMediaLoading}
-                          onClick={handleGenerateFromPost}
-                          title={
-                            isEditing
-                              ? 'Save your edits first so the image matches the post'
-                              : 'Design an image from the post text instead'
-                          }
-                          className={`border-border text-foreground hover:bg-surface-hover flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
-                        >
-                          <FileText className="h-4 w-4" />
-                          <span>Use post text</span>
-                        </button>
-                      </div>
-                    )}
 
                   {/* Diagram type, background and website: set once and
                         rarely changed, so folded away until asked for. */}
