@@ -45,6 +45,7 @@ const analysis: MediaAnalysis = {
   visibleText: ['Carrier sites send customers away.', 'Your page keeps them.'],
   mood: 'Calm product demo',
   uncertain: ['What the voice-over says'],
+  spoken: { intent: '', ideas: [], takeaways: [] },
   message: {
     kind: 'product',
     subject: 'Track360 tracking pages',

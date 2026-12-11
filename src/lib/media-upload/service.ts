@@ -47,7 +47,13 @@ import {
 } from '~/lib/video/models'
 import { draftColumnsOf, type MediaPostDraft } from './drafts'
 import { storedAnalysisFields } from './stored-analysis'
-import { inspectImage, inspectVideo, UnreadableMediaError } from './inspect'
+import { transcribeVideo, type HeardVideo } from './transcribe'
+import {
+  inspectImage,
+  inspectVideo,
+  probeVideo,
+  UnreadableMediaError
+} from './inspect'
 import {
   linkStatusProblem,
   pageMediaLinks,
@@ -370,6 +376,12 @@ function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
  * The AI looks at the upload and writes a post per platform. Charged to the
  * identity's post editing. Throws MediaUploadError for a file it cannot read.
  */
+/**
+ * How much of a video's speech is transcribed for its posts: enough for its
+ * message, and inside the route's time limit with the frames and the writing.
+ */
+const MEDIA_POST_TRANSCRIBE_SECONDS = 15 * 60
+
 export async function analyzeUpload(
   accountId: string,
   input: { uploadId: string; platforms: PlatformId[]; notes: string },
@@ -393,6 +405,7 @@ export async function analyzeUpload(
   let pictures
   let frameTimes: number[] | undefined
   let hasAudio = false
+  let heard: HeardVideo | null = null
   if (upload.kind === 'image') {
     const image = await inspectImage(await loadStoredBytes(upload.value))
     if (!image)
@@ -415,7 +428,25 @@ export async function analyzeUpload(
   } else {
     const download = await downloadToTemp(upload.value, abortSignal)
     try {
-      const video = await inspectVideo(download.file, abortSignal)
+      // Its speech is transcribed while its frames are taken: the posts are
+      // written from what it says as well as what it shows.
+      const info = await probeVideo(download.file, abortSignal)
+      const [video, transcript] = await Promise.all([
+        inspectVideo(download.file, abortSignal),
+        info.hasAudio
+          ? withAiSpend({ source: 'posts', accountId }, () =>
+              transcribeVideo(
+                download.file,
+                {
+                  durationSeconds: info.durationSeconds,
+                  maxSeconds: MEDIA_POST_TRANSCRIBE_SECONDS
+                },
+                abortSignal
+              )
+            )
+          : Promise.resolve(null)
+      ])
+      heard = transcript
       facts = {
         kind: 'video',
         width: video.width,
@@ -445,7 +476,9 @@ export async function analyzeUpload(
         height: facts.height,
         durationSeconds: facts.durationSeconds,
         hasAudio,
-        frameTimes
+        frameTimes,
+        transcript: heard?.text ?? '',
+        transcriptNote: heard?.note ?? ''
       },
       pictures,
       targets,

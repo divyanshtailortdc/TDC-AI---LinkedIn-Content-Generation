@@ -7,6 +7,8 @@ import {
   missingFeatures,
   verifiedAnalysis
 } from '../src/lib/ai/skills/media-post/quality'
+import { buildWritePrompt } from '../src/lib/ai/skills/media-post/prompt'
+import { hashtagsInResults } from '../src/lib/ai/skills/media-post/hashtags-in-use'
 import type {
   MediaAnalysis,
   MediaFeature
@@ -50,6 +52,7 @@ const analysis: MediaAnalysis = {
   ],
   mood: 'Clean, calm product demo',
   uncertain: ['What the voice-over says'],
+  spoken: { intent: '', ideas: [], takeaways: [] },
   message: {
     kind: 'product',
     subject: 'Track360 tracking pages',
@@ -145,6 +148,105 @@ describe('checking a post written from a video', () => {
 
   it('passes a post that leads with the reader and ends on a question', () => {
     assert.deepStrictEqual(mediaPostProblems(goodPost, check), [])
+  })
+
+  it("sends back a post that reads the video's speech back, not one that uses its ideas", () => {
+    const transcript =
+      'Every week our support team answers the same question from buyers who want to know where their parcel is right now. ' +
+      'So we built a tracking page that lives on your own store address, and it cut those tickets by 40% in the first month.'
+    const spoken = { ...check, transcript }
+    // Its own take, and the figure as said: passes.
+    const own = draft({
+      ...goodPost,
+      body: `${goodPost.body}\n\nOne store saw 40% fewer "where is my order" tickets in a month.`
+    })
+    assert.deepStrictEqual(mediaPostProblems(own, spoken), [])
+    // The video's opening line as the hook.
+    const hook = mediaPostProblems(
+      draft({ ...goodPost, hook: 'Every week our support team answers the same question from buyers.' }),
+      spoken
+    )
+    assert.ok(hook.some(p => /The hook .* is the video's own words/.test(p)), hook.join('\n'))
+    // A sentence of it in the body.
+    const body = mediaPostProblems(
+      draft({
+        ...goodPost,
+        body: `${goodPost.body}\n\nWe built a tracking page that lives on your own store address.`
+      }),
+      spoken
+    )
+    assert.ok(body.some(p => /is what is said in the video, word for word/.test(p)), body.join('\n'))
+    // Without the transcript, the 40% would be an invented figure.
+    assert.ok(mediaPostProblems(own, check).length > 0)
+  })
+
+  it('keeps a figure that research found, credited, and gives the writer no transcript', () => {
+    const transcript =
+      'Every week our support team answers the same question from buyers who want to know where their parcel is right now.'
+    const researched: MediaAnalysis = {
+      ...analysis,
+      research: [
+        {
+          source: 'Parcel Monitor',
+          url: 'https://example.com/report',
+          quote: '62% of online shoppers check their delivery status at least once a day.'
+        }
+      ]
+    }
+    const post = draft({
+      ...goodPost,
+      body: `${goodPost.body}\n\nParcel Monitor found 62% of online shoppers check delivery status daily.`
+    })
+    assert.deepStrictEqual(mediaPostProblems(post, { ...check, analysis: researched }), [])
+    assert.ok(mediaPostProblems(post, check).length > 0, 'without research the figure is invented')
+
+    const prompt = buildWritePrompt(ctx, {
+      analysis: researched,
+      targets: [{ platform: 'linkedin', formatId: 'linkedin.post' }],
+      notes: ''
+    })
+    assert.ok(!prompt.includes(transcript) && !prompt.includes('<transcript>'))
+    assert.ok(prompt.includes('Parcel Monitor: "62% of online shoppers'))
+    assert.ok(prompt.includes('The video is the starting point, never the content.'))
+  })
+
+  it('counts the hashtags recent posts use, and sends back one made up for the post', () => {
+    const inUse = hashtagsInResults([
+      { title: 'Where is my order? #Ecommerce', snippet: 'Buyers want answers. #CustomerExperience #ecommerce #Logistics' },
+      { title: 'Post-purchase matters', snippet: '#Ecommerce #CustomerExperience #viral #2025' },
+      { title: 'Shipping', snippet: 'Tracking pages #Ecommerce #Logistics #ShopifyTips' },
+      { title: 'Retention', snippet: '#CustomerExperience #Retention #Logistics' },
+      { title: 'D2C', snippet: '#Retention #ShopifyTips #DTC #DTC' },
+      { title: 'More', snippet: 'email#notatag #DTC' }
+    ])
+    assert.deepStrictEqual(inUse.slice(0, 3), [
+      { tag: 'CustomerExperience', uses: 3 },
+      { tag: 'Ecommerce', uses: 3 },
+      { tag: 'Logistics', uses: 3 }
+    ])
+    assert.ok(!inUse.some(h => /viral|2025|notatag/i.test(h.tag)))
+
+    const madeUp = mediaPostProblems(
+      draft({ ...goodPost, hashtags: ['Ecommerce', 'BrandedOrderTrackingPages'] }),
+      check
+    )
+    assert.ok(madeUp.some(p => /#BrandedOrderTrackingPages" is a hashtag nobody follows/.test(p)), madeUp.join('\n'))
+    const listed = mediaPostProblems(
+      draft({ ...goodPost, hashtags: ['Ecommerce', 'BrandedOrderTrackingPages'] }),
+      { ...check, analysis: { ...analysis, hashtagsInUse: [{ tag: 'BrandedOrderTrackingPages', uses: 4 }] } }
+    )
+    assert.ok(!listed.some(p => /nobody follows/.test(p)), listed.join('\n'))
+  })
+
+  it("sends back a hook that is the video's own caption", () => {
+    const problems = mediaPostProblems(
+      draft({ ...goodPost, hook: 'Customers get answers without leaving your brand.' }),
+      check
+    )
+    assert.ok(
+      problems.some(p => /The hook .* is the video's own caption/.test(p)),
+      problems.join('\n')
+    )
   })
 
   it('sends back a post that narrates the video and drops what it demonstrates', () => {

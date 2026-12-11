@@ -107,6 +107,31 @@ export const MediaMessageSchema = z.object({
     )
 })
 
+/**
+ * What is said in a video, from its transcript, in the model's own words:
+ * posts copied the speech sentence by sentence when written straight from
+ * it, so the speech is understood first and the posts are written from
+ * this. Kept with the post, so Regenerate knows it too. All empty when
+ * nothing was heard.
+ */
+export const MediaSpokenSchema = z.object({
+  intent: z
+    .string()
+    .describe(
+      'What the speaker wants the viewer to understand, believe or do, in one sentence of your own words. Empty when there is no transcript.'
+    ),
+  ideas: z
+    .array(z.string())
+    .describe(
+      'The core ideas said in it, most important first, one per item, each a short sentence in your own words (never its sentences); facts, figures and names exactly as said. At most six. Empty when there is no transcript.'
+    ),
+  takeaways: z
+    .array(z.string())
+    .describe(
+      'What the audience can take away or apply from it, one per item, in your own words; only what follows from what is said. At most four. Empty when there is no transcript.'
+    )
+})
+
 export const MediaAnalysisSchema = z.object({
   summary: z
     .string()
@@ -129,9 +154,52 @@ export const MediaAnalysisSchema = z.object({
     .describe(
       'What cannot be told from the media alone (who someone is, where or when it is, what is said), so the posts do not claim it.'
     ),
+  spoken: MediaSpokenSchema.describe(
+    "What is said in the video, from its transcript when one is given, understood before any post is written. Every field empty when there is no transcript."
+  ),
   message: MediaMessageSchema.describe(
     'What the media is for, worked out from all of the above, the notes and the author\'s details, before any post is written.'
   )
+})
+
+/**
+ * A fact found on the web about a video's topic (./research), word for word
+ * from the page or search result it came from: outside evidence a post may
+ * add to the video's message, credited to its source.
+ */
+export const MediaResearchNoteSchema = z.object({
+  source: z.string().max(200),
+  url: z.string().max(2_000),
+  quote: z.string().max(1_000)
+})
+
+/**
+ * A hashtag seen on recent posts about a video's topic (./research), and in
+ * how many of the search results it was: what people tag the topic with now.
+ */
+export const MediaHashtagInUseSchema = z.object({
+  tag: z.string().max(60),
+  uses: z.number().int().min(1)
+})
+
+/**
+ * The analysis as kept with a post: what the model said about the media and
+ * the research found for it, so a rewrite may use the same facts. The model
+ * never writes `research`; it is added after the web is searched.
+ */
+export const StoredMediaAnalysisSchema = MediaAnalysisSchema.extend({
+  research: z.array(MediaResearchNoteSchema).max(10).optional(),
+  hashtagsInUse: z.array(MediaHashtagInUseSchema).max(20).optional()
+})
+
+/** A video looked at and understood, before research and before any post. */
+export const MediaUnderstandingSchema = z.object({
+  analysis: MediaAnalysisSchema,
+  searchTopics: z
+    .array(z.string())
+    .describe(
+      "2 to 3 short search phrases (2 to 4 words each) for the video's wider topic and the audience's field, as people search and tag them (\"ecommerce customer experience\", \"order tracking\"): never a product, brand or person's name from the video."
+    )
 })
 
 export const MediaPostItemSchema = z.object({
@@ -141,7 +209,7 @@ export const MediaPostItemSchema = z.object({
   angle: z
     .string()
     .describe(
-      "Written before the post, never posted: this post's main message in a sentence (the reader's problem or what changes for them), then the groups it covers, strongest first, with the lead demonstration of each."
+      "Written before the post, never posted: this post's main message in a sentence (the reader's problem or what changes for them), from its own perspective rather than the media's opening, wording or order, then the groups it covers, strongest first, with the lead demonstration of each."
     ),
   hook: z.string().describe('The opening line(s) that stop the scroll.'),
   body: z
@@ -228,7 +296,10 @@ export const MediaReelPostSchema = MediaPostSchema.extend({ reel: ReelSchema })
 export type Reel = z.infer<typeof ReelSchema>
 export type MediaFeature = z.infer<typeof MediaFeatureSchema>
 export type MediaMessage = z.infer<typeof MediaMessageSchema>
-export type MediaAnalysis = z.infer<typeof MediaAnalysisSchema>
+export type MediaSpoken = z.infer<typeof MediaSpokenSchema>
+export type MediaResearchNote = z.infer<typeof MediaResearchNoteSchema>
+export type MediaHashtagInUse = z.infer<typeof MediaHashtagInUseSchema>
+export type MediaAnalysis = z.infer<typeof StoredMediaAnalysisSchema>
 export type MediaPostItem = z.infer<typeof MediaPostItemSchema>
 export type MediaPostOutput = z.infer<typeof MediaPostSchema>
 

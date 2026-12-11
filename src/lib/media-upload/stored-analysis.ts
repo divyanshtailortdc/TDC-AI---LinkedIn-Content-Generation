@@ -1,5 +1,5 @@
 import {
-  MediaAnalysisSchema,
+  StoredMediaAnalysisSchema,
   type MediaAnalysis
 } from '~/lib/ai/skills/media-post/schema'
 import { UPLOAD_NOTES_MAX_CHARS, uploadedMediaOf } from './rules'
@@ -26,6 +26,8 @@ function upgraded(value: unknown): unknown {
   if (!message || typeof message !== 'object') return value
   const features = (message as { features?: unknown }).features
   return {
+    // Kept before what is said was transcribed (2026-12-11): nothing heard.
+    spoken: { intent: '', ideas: [], takeaways: [] },
     ...value,
     message: {
       ...message,
@@ -47,7 +49,7 @@ function upgraded(value: unknown): unknown {
 
 /** An analysis as sent back by the browser or read from a post; null when it is not one. */
 export function parseMediaAnalysis(value: unknown): MediaAnalysis | null {
-  const parsed = MediaAnalysisSchema.safeParse(upgraded(value))
+  const parsed = StoredMediaAnalysisSchema.safeParse(upgraded(value))
   if (!parsed.success) return null
   return JSON.stringify(parsed.data).length <= STORED_ANALYSIS_MAX_CHARS
     ? parsed.data
@@ -66,6 +68,7 @@ export function analysisFromSummary(summary: string): MediaAnalysis {
     visibleText: [],
     mood: '',
     uncertain: [],
+    spoken: { intent: '', ideas: [], takeaways: [] },
     message: {
       kind: 'other',
       subject: '',

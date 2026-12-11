@@ -63,7 +63,29 @@ export interface MediaCheckContext {
    * a post naming one is claiming what the media does not show.
    */
   unverified?: readonly MediaFeature[]
+  /**
+   * What is said in the video, when it was transcribed for this writing
+   * (not kept with the post: Regenerate has analysis.spoken instead).
+   */
+  transcript?: string
 }
+
+/** A transcript this long is speech a post could read back; shorter is a line or two. */
+const TRANSCRIPT_SPEECH_WORDS = 30
+/** Words in a row from the speech that mean the post reads it back. */
+const TRANSCRIPT_COPIED_WORDS = 6
+/** Words in a row from the speech that make the hook the video's own line. */
+const TRANSCRIPT_HOOK_COPIED_WORDS = 5
+/** Words in a row from a video's captions that make the hook its title card. */
+const CAPTION_HOOK_COPIED_WORDS = 5
+
+/** What the analysis says was said: ideas and takeaways, as evidence for a post. */
+const spokenTextOf = (analysis: MediaAnalysis) =>
+  [
+    analysis.spoken?.intent ?? '',
+    ...(analysis.spoken?.ideas ?? []),
+    ...(analysis.spoken?.takeaways ?? [])
+  ].filter(Boolean)
 
 /**
  * The linter's warnings that send a post back. Its errors always do; its
@@ -88,6 +110,10 @@ const FIX_WARNINGS = new Set([
   'filler_phrase',
   'repeated_cta'
 ])
+
+/** Longer than this, or more words than MADE_UP_HASHTAG_WORDS, a tag is made up for the post. */
+const MADE_UP_HASHTAG_CHARS = 24
+const MADE_UP_HASHTAG_WORDS = 3
 
 /** Hashtags that tell a feed nothing about the post or who it is for. */
 const GENERIC_HASHTAGS = new Set([
@@ -258,6 +284,8 @@ function capabilityEvidenceOf(check: MediaCheckContext): string {
     ...analysis.details,
     ...analysis.visibleText,
     ...analysis.message.features.flatMap(f => [f.name, f.shown]),
+    ...spokenTextOf(analysis),
+    check.transcript ?? '',
     check.notes
   ]
     .filter(Boolean)
@@ -300,7 +328,11 @@ function figureSourcesOf(check: MediaCheckContext): string {
     }),
     check.notes,
     ...check.analysis.visibleText,
-    ...check.analysis.details
+    ...check.analysis.details,
+    ...spokenTextOf(check.analysis),
+    // What research found on its topic, credited in the post.
+    ...(check.analysis.research ?? []).map(r => r.quote),
+    check.transcript ?? ''
   ]
     .filter(Boolean)
     .join('\n')
@@ -506,12 +538,37 @@ export function mediaPostProblems(
         `It repeats ${retold.length} of the ${thing}'s captions word for word (${quoted(retold.slice(0, 3))}). Say what they add up to, in your own words.`
       )
     }
+    // A video's own opening (its title card or a caption) is not the post's.
+    const captionHook =
+      kind === 'video'
+        ? longestSharedRun(draft.hook, analysis.visibleText)
+        : { length: 0, text: '' }
+    if (captionHook.length >= CAPTION_HOOK_COPIED_WORDS) {
+      problems.push(
+        `The hook "${captionHook.text}" is the video's own caption. Open with your own take on what it means for the reader, not the video's words.`
+      )
+    }
     const noteWords = notes.trim().split(/\s+/).filter(Boolean).length
     if (noteWords >= NOTES_SCRIPT_WORDS) {
       const copied = longestSharedRun(prose, [notes])
       if (copied.length >= NOTES_COPIED_WORDS) {
         problems.push(
           `"${copied.text}" is the notes read out word for word. Use the notes as facts, in your own words.`
+        )
+      }
+    }
+    // The speech is context for an original post, never its text.
+    const transcript = check.transcript?.trim() ?? ''
+    if (transcript.split(/\s+/).length >= TRANSCRIPT_SPEECH_WORDS) {
+      const hookCopied = longestSharedRun(draft.hook, [transcript])
+      const copied = longestSharedRun(prose, [transcript])
+      if (hookCopied.length >= TRANSCRIPT_HOOK_COPIED_WORDS) {
+        problems.push(
+          `The hook "${hookCopied.text}" is the video's own words. Open with your own take on what matters to the reader, not a line from the video.`
+        )
+      } else if (copied.length >= TRANSCRIPT_COPIED_WORDS) {
+        problems.push(
+          `"${copied.text}" is what is said in the video, word for word. Say the idea in your own words, from your own angle; keep only its facts and figures.`
         )
       }
     }
@@ -583,6 +640,22 @@ export function mediaPostProblems(
   if (!casual && generic.length > 0) {
     problems.push(
       `${quoted(generic.map(t => `#${t}`))} ${generic.length === 1 ? 'is' : 'are'} too general to reach anyone. Use hashtags for the post's subject, industry or readers.`
+    )
+  }
+
+  // A long compound made up for this post is followed by no one.
+  const inUse = new Set(
+    (check.analysis.hashtagsInUse ?? []).map(h => h.tag.toLowerCase())
+  )
+  const madeUp = draft.hashtags.filter(
+    tag =>
+      !inUse.has(tag.toLowerCase()) &&
+      (tag.length > MADE_UP_HASHTAG_CHARS ||
+        (tag.match(/\p{Ll}\p{Lu}/gu) ?? []).length + 1 > MADE_UP_HASHTAG_WORDS)
+  )
+  if (!casual && madeUp.length > 0) {
+    problems.push(
+      `${quoted(madeUp.map(t => `#${t}`))} ${madeUp.length === 1 ? 'is a hashtag' : 'are hashtags'} nobody follows. Use established tags people search for this topic and field${inUse.size > 0 ? ', from the hashtags in use listed with the media' : ''}.`
     )
   }
 

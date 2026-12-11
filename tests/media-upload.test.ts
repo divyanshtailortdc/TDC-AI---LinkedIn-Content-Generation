@@ -521,6 +521,7 @@ describe('media-post prompt', () => {
       visibleText: ['Carrier sites send customers away.'],
       mood: 'calm',
       uncertain: ['What the voice-over says'],
+      spoken: { intent: '', ideas: [], takeaways: [] },
       message: {
         kind: 'product',
         subject: 'Track360 tracking pages',
