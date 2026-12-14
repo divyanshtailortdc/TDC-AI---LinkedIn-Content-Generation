@@ -23,6 +23,7 @@ import {
   buildFixPrompt,
   buildInstructions,
   buildPrompt,
+  buildScenesStrategyPrompt,
   buildUnderstandPrompt,
   buildWritePrompt,
   type MediaFacts
@@ -38,6 +39,7 @@ import {
   MediaPostSchema,
   MediaReelPostSchema,
   MediaUnderstandingSchema,
+  VideoScenesStrategySchema,
   type MediaAnalysis,
   type MediaPostItem,
   type Reel
@@ -154,18 +156,40 @@ export async function writeMediaPosts(input: {
       rawAnalysis = input.precomputedUnderstanding.analysis
       searchTopics = input.precomputedUnderstanding.searchTopics
     } else {
-      const understood = await runSkill({
-        stage: 'media_vision',
-        instructions,
-        prompt: buildUnderstandPrompt({ media: input.media, notes: input.notes }),
-        images: input.pictures,
-        schema: MediaUnderstandingSchema,
-        timeoutMs: UNDERSTAND_TIMEOUT_MS,
-        maxRetries: 1,
-        abortSignal: input.abortSignal
-      })
+      // Two calls on the same frames, side by side: in one schema they were
+      // too large for the API to compile (see ./schema). The scenes and
+      // strategy only add to the analysis, so posts are written without them
+      // when that call alone fails.
+      const seen = { media: input.media, notes: input.notes }
+      const [understood, scenes] = await Promise.all([
+        runSkill({
+          stage: 'media_vision',
+          instructions,
+          prompt: buildUnderstandPrompt(seen),
+          images: input.pictures,
+          schema: MediaUnderstandingSchema,
+          timeoutMs: UNDERSTAND_TIMEOUT_MS,
+          maxRetries: 1,
+          abortSignal: input.abortSignal
+        }),
+        runSkill({
+          stage: 'media_vision',
+          instructions,
+          prompt: buildScenesStrategyPrompt(seen),
+          images: input.pictures,
+          schema: VideoScenesStrategySchema,
+          timeoutMs: UNDERSTAND_TIMEOUT_MS,
+          maxRetries: 1,
+          abortSignal: input.abortSignal
+        }).catch(err => {
+          if (input.abortSignal?.aborted) throw err
+          console.warn('Reading the video\'s scenes and strategy failed; writing without them:', err)
+          return null
+        })
+      ])
       usage = addUsage(usage, understood.usage)
-      rawAnalysis = understood.output.analysis
+      if (scenes) usage = addUsage(usage, scenes.usage)
+      rawAnalysis = { ...understood.output.analysis, ...scenes?.output }
       searchTopics = understood.output.searchTopics ?? []
     }
 

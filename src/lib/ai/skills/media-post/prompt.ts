@@ -797,30 +797,60 @@ export function buildUnderstandPrompt(input: {
   media: MediaFacts
   notes: string
 }): string {
-  const { media } = input
-  const transcript = renderTranscript(media)
+  const transcript = renderTranscript(input.media)
+  return [
+    ...understandHeader(input.media, transcript, input.notes),
+    'WHAT TO DO — MULTIMODAL VIDEO UNDERSTANDING',
+    'Write no posts in this step: only understand the video deeply in "analysis". The posts are written later from your analysis alone, by a strategist/writer who never sees the video frames or raw audio, so your analysis must capture visual context, on-screen text (OCR), spoken context, and strategic insights completely in your own words.',
+    'Do NOT treat the transcript as the complete video context: inspect every frame carefully for objects, people, actions, UI workflows, demonstrations, visual transformations, mood, and on-screen text.',
+    '1. Extract all readable on-screen text, caption cards, titles and UI labels verbatim into "visibleText".',
+    transcript
+      ? '2. Fill "spoken" from the transcript (intent, core ideas, takeaways in your own words — never copy sentences verbatim).'
+      : '2. Leave "spoken" empty (no speech/dialogue was transcribed), and rely thoroughly on visual scenes, actions, on-screen text and notes.',
+    '3. Fill "message": what the video is for, problem, stakes (what the problem costs their business), audience, industry, value, every demonstrated capability/feature with the exact frame numbers it appears in (empty frames only if stated in speech or notes alone), its benefit, its business value, its rank and its group, plus overall business impact.',
+    'Never copy transcript sentences into "summary", "details", "spoken" or "message": synthesize what they mean. Only "visibleText" keeps on-screen words verbatim.',
+    'Pick "message.postStyle" from what the video is: showcase (product demo/launch with capabilities), story (moment, transformation, customer narrative, behind-the-scenes, visual story), or insight (educational talk, framework, tip, opinion).',
+    'Then give "searchTopics": 2 to 3 short search phrases for the wider topic and audience field, used to gather supporting research and real hashtags in use.'
+  ].join('\n')
+}
+
+/**
+ * Made at the same time as buildUnderstandPrompt, on the same frames and
+ * transcript: the scene-by-scene breakdown and the strategist's read. One
+ * call asking for both was rejected by the API (its schema compiled too
+ * large); the two answers are merged into one analysis.
+ */
+export function buildScenesStrategyPrompt(input: {
+  media: MediaFacts
+  notes: string
+}): string {
+  const transcript = renderTranscript(input.media)
+  return [
+    ...understandHeader(input.media, transcript, input.notes),
+    'WHAT TO DO — VISUAL SCENES AND CONTENT STRATEGY',
+    'Write no posts in this step. The posts are written later, by a strategist/writer who never sees the video frames or raw audio, from what you give here and from a separate analysis of the same video (its on-screen text, speech, features and message), so capture what the frames show and what the video means for the audience in your own words.',
+    'Do NOT treat the transcript as the complete video context: inspect every frame carefully for objects, people, actions, UI workflows, demonstrations, visual transformations, mood, and on-screen text.',
+    '1. Fill "visualInsights": classify "videoFormat" (product_demo, educational, talking_head, promotional, visual_story, or mixed), document the visual progression in "scenes" (frames, setting, subjects, actions, visualText), and list "visualTakeaways" (especially vital when dialogue is minimal or silent).',
+    '2. Fill "strategy": synthesize the core message, business/audience objective, audience pain points, valuable non-obvious insights, concrete key benefits supported by the video, and 2 to 3 distinct, scroll-stopping storytelling/marketing angles ("recommendedAngles").',
+    'Never copy transcript sentences into "visualInsights" or "strategy": synthesize what they mean. Only a scene\'s "visualText" keeps on-screen words verbatim.'
+  ].join('\n')
+}
+
+/** The video, its transcript and the author's notes, as both understanding calls see them. */
+function understandHeader(
+  media: MediaFacts,
+  transcript: string,
+  notes: string
+): string[] {
   return [
     'MEDIA',
     describeMedia(media),
     ...(transcript ? [transcript] : []),
     '',
     "AUTHOR'S NOTES",
-    renderNotes(input.notes),
-    '',
-    'WHAT TO DO — MULTIMODAL VIDEO UNDERSTANDING',
-    'Write no posts in this step: only understand the video deeply in "analysis". The posts are written later from your analysis alone, by a strategist/writer who never sees the video frames or raw audio, so your analysis must capture visual context, on-screen text (OCR), spoken context, and strategic insights completely in your own words.',
-    'Do NOT treat the transcript as the complete video context: inspect every frame carefully for objects, people, actions, UI workflows, demonstrations, visual transformations, mood, and on-screen text.',
-    '1. Extract all readable on-screen text, caption cards, titles and UI labels verbatim into "visibleText".',
-    '2. Fill "analysis.visualInsights": classify "videoFormat" (product_demo, educational, talking_head, promotional, visual_story, or mixed), document the visual progression in "scenes" (frames, setting, subjects, actions, visualText), and list "visualTakeaways" (especially vital when dialogue is minimal or silent).',
-    transcript
-      ? '3. Fill "spoken" from the transcript (intent, core ideas, takeaways in your own words — never copy sentences verbatim).'
-      : '3. Leave "spoken" empty (no speech/dialogue was transcribed), and rely thoroughly on visual scenes, actions, on-screen text and notes.',
-    '4. Fill "message": what the video is for, problem, stakes (what the problem costs their business), audience, industry, value, every demonstrated capability/feature with the exact frame numbers it appears in (empty frames only if stated in speech or notes alone), its benefit, its business value, its rank and its group, plus overall business impact.',
-    '5. Fill "analysis.strategy": synthesize the core message, business/audience objective, audience pain points, valuable non-obvious insights, concrete key benefits supported by the video, and 2 to 3 distinct, scroll-stopping storytelling/marketing angles ("recommendedAngles").',
-    'Never copy transcript sentences into "summary", "details", "spoken", "message" or "strategy": synthesize what they mean. Only "visibleText" keeps on-screen words verbatim.',
-    'Pick "message.postStyle" from what the video is: showcase (product demo/launch with capabilities), story (moment, transformation, customer narrative, behind-the-scenes, visual story), or insight (educational talk, framework, tip, opinion).',
-    'Then give "searchTopics": 2 to 3 short search phrases for the wider topic and audience field, used to gather supporting research and real hashtags in use.'
-  ].join('\n')
+    renderNotes(notes),
+    ''
+  ]
 }
 
 /**
