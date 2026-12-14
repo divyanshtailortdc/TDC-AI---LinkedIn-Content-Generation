@@ -7,6 +7,7 @@ import {
 } from '../src/lib/ai/skills/media-post/evaluate'
 import {
   buildInstructions,
+  buildScenesStrategyPrompt,
   buildUnderstandPrompt,
   buildWritePrompt,
   renderAnalysis
@@ -231,9 +232,9 @@ describe('knowledge base integration, 5 video archetypes, and quality evaluation
   })
 
   it('supports minimal-dialogue visual videos, talking-head, educational, promo, and product demos in prompts', () => {
-    const silentVisualPrompt = buildUnderstandPrompt({
+    const silentVideo = {
       media: {
-        kind: 'video',
+        kind: 'video' as const,
         width: 1080,
         height: 1920,
         durationSeconds: 18,
@@ -243,11 +244,17 @@ describe('knowledge base integration, 5 video archetypes, and quality evaluation
         transcriptNote: 'No speech was heard in the video.'
       },
       notes: 'Packing ceramic mugs in our workshop.'
-    })
+    }
+    const silentVisualPrompt = buildUnderstandPrompt(silentVideo)
     assert.ok(silentVisualPrompt.includes('Leave "spoken" empty'))
-    assert.ok(silentVisualPrompt.includes('visualInsights'))
-    assert.ok(silentVisualPrompt.includes('visual_story'))
-    assert.ok(silentVisualPrompt.includes('strategy'))
+    // The scenes and strategy are asked for in a call of their own, on the
+    // same frames: one schema holding both was too large to compile.
+    const scenesPrompt = buildScenesStrategyPrompt(silentVideo)
+    assert.ok(scenesPrompt.includes('Packing ceramic mugs in our workshop.'))
+    assert.ok(scenesPrompt.includes('visualInsights'))
+    assert.ok(scenesPrompt.includes('visual_story'))
+    assert.ok(scenesPrompt.includes('strategy'))
+    assert.ok(!silentVisualPrompt.includes('"strategy"'))
 
     const visualAnalysis: MediaAnalysis = {
       summary: 'A behind-the-scenes look at hand-wrapping ceramic mugs for shipping.',

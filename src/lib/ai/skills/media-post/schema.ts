@@ -359,12 +359,26 @@ export const StoredMediaAnalysisSchema = MediaAnalysisSchema.extend({
   fromReference: z.boolean().optional()
 })
 
-/** A video looked at and understood, before research and before any post. */
+/**
+ * The analysis when the model writes it beside something else in one answer.
+ * The scene breakdown and the strategist's read come from a call of their
+ * own (VideoScenesStrategySchema): with them, every schema the analysis is
+ * in was rejected by the API, "The compiled grammar is too large" (tried
+ * against Sonnet 5.5 on 2026-12-14). Adding fields here or to the posts can
+ * bring that back: send the schema once before shipping.
+ */
+const AnalysisCoreSchema = MediaAnalysisSchema.omit({
+  visualInsights: true,
+  strategy: true
+})
+
+/**
+ * A video looked at and understood, before research and before any post.
+ * Asked for beside VideoScenesStrategySchema, on the same frames, and
+ * merged with it (./index).
+ */
 export const MediaUnderstandingSchema = z.object({
-  analysis: MediaAnalysisSchema.extend({
-    visualInsights: VisualInsightsSchema,
-    strategy: VideoStrategySchema
-  }),
+  analysis: AnalysisCoreSchema,
   searchTopics: z
     .array(z.string())
     .describe(
@@ -418,9 +432,24 @@ export const MediaPostItemSchema = z.object({
     )
 })
 
+/**
+ * The second half of a video's understanding, asked for at the same time as
+ * MediaUnderstandingSchema: in one schema the two were too large to compile.
+ */
+export const VideoScenesStrategySchema = z.object({
+  visualInsights: VisualInsightsSchema,
+  strategy: VideoStrategySchema
+})
+
+/**
+ * An image's, a set's or a short video's analysis and posts in one answer.
+ * buildPrompt never asks for the scene breakdown, the strategy or a post's
+ * keyBenefits, so they are left out: with them the schema was too large to
+ * compile, and a short video's still was with keyBenefits alone.
+ */
 export const MediaPostSchema = z.object({
-  analysis: MediaAnalysisSchema,
-  posts: z.array(MediaPostItemSchema)
+  analysis: AnalysisCoreSchema,
+  posts: z.array(MediaPostItemSchema.omit({ keyBenefits: true }))
 })
 
 /**
