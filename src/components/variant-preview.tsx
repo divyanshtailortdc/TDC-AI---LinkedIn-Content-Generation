@@ -56,6 +56,8 @@ export interface PreviewVideo {
   id: string | null
   /** Null while it is loading or being made. */
   url: string | null
+  /** Width divided by height, when the rendered video shape is known. */
+  ratio?: number
   /** Said in its place while there is no url: "Making your video…". */
   note?: string
 }
@@ -71,7 +73,7 @@ export function VideoMedia({
 }) {
   return (
     <div
-      className={`relative ${MEDIA_FRAME} w-full overflow-hidden bg-neutral-950 ${flush ? '' : 'rounded-xl border border-neutral-200 dark:border-border'}`}
+      className={`relative ${MEDIA_FRAME} flex w-full items-center justify-center overflow-hidden bg-neutral-950 ${flush ? '' : 'rounded-xl border border-neutral-200 dark:border-border'}`}
     >
       {video.url ? (
         <video
@@ -81,7 +83,8 @@ export function VideoMedia({
           playsInline
           preload="metadata"
           aria-label="Post video"
-          className="h-full w-full object-contain"
+          style={video.ratio ? { aspectRatio: String(video.ratio) } : undefined}
+          className="block max-h-full max-w-full object-contain"
         />
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-neutral-400">

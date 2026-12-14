@@ -529,3 +529,64 @@ export async function deleteDraftImages(draftId: string) {
 export async function deleteBlogImages(blogId: string) {
   await deletePrefix(`blogs/${blogId}/`, `blog ${blogId}`)
 }
+
+const UPLOAD_SIDECAR_SUFFIX = '.analysis-cache.json'
+
+function sidecarKey(uploadValue: string): string | null {
+  if (!isStoredImage(uploadValue)) return null
+  const key = storedImageKey(uploadValue)
+  if (!key.startsWith('uploads/')) return null
+  return `${key}${UPLOAD_SIDECAR_SUFFIX}`
+}
+
+/** Stores small intermediate JSON metadata alongside an upload; non-fatal on failure. */
+export async function storeUploadSidecar(
+  uploadValue: string,
+  jsonText: string
+): Promise<void> {
+  const bucket = env.STORAGE_BUCKET
+  const key = sidecarKey(uploadValue)
+  if (!bucket || !key) return
+  try {
+    await client().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: Buffer.from(jsonText, 'utf8'),
+        ContentType: 'application/json',
+        CacheControl: 'private, max-age=86400'
+      })
+    )
+  } catch (err) {
+    console.warn(`Could not store upload sidecar for ${uploadValue}:`, err)
+  }
+}
+
+/** Reads stored intermediate JSON metadata for an upload; null when missing. */
+export async function loadUploadSidecar(
+  uploadValue: string
+): Promise<string | null> {
+  const bucket = env.STORAGE_BUCKET
+  const key = sidecarKey(uploadValue)
+  if (!bucket || !key) return null
+  try {
+    const object = await client().send(
+      new GetObjectCommand({ Bucket: bucket, Key: key }),
+      { abortSignal: AbortSignal.timeout(5_000) }
+    )
+    if (!object.Body) return null
+    return Buffer.from(await object.Body.transformToByteArray()).toString('utf8')
+  } catch {
+    return null
+  }
+}
+
+/** Removes the intermediate analysis sidecar once the upload itself is consumed. */
+export async function deleteUploadSidecar(uploadValue: string): Promise<void> {
+  const bucket = env.STORAGE_BUCKET
+  const key = sidecarKey(uploadValue)
+  if (!bucket || !key) return
+  await client()
+    .send(new DeleteObjectCommand({ Bucket: bucket, Key: key }))
+    .catch(() => {})
+}

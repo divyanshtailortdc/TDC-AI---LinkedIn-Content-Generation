@@ -227,8 +227,8 @@ export function VideoReference({
     <div className="space-y-3">
       <TextArea
         aria-label="What the AI should know about the video"
-        rows={1}
-        maxRows={5}
+        rows={2}
+        autoGrow={false}
         maxLength={BLOG_VIDEO_LIMITS.notes}
         value={notes}
         disabled={busy || !available}

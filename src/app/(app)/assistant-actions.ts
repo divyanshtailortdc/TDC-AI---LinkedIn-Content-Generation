@@ -231,8 +231,8 @@ export async function assistantPostPreview(
   const zone = isValidTimeZone(publish.timezone) ? publish.timezone : 'UTC'
   const at = now ? null : localDateTime(publish.when, zone)
   let account: { ready: boolean; name: string | null; problem: string | null }
-  // Through the user's active provider (Buffer unless they chose Postiz).
-  const via = await activeProviderOf(user.id)
+  // Through the identity's active provider (Buffer unless it chose another).
+  const via = await activeProviderOf(user.id, identity.id)
   if (!configuredPlatformsFor(via).some(p => p === post.platform)) {
     account = {
       ready: false,

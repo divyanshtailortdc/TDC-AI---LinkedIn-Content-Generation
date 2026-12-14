@@ -8,8 +8,10 @@ import * as schema from '../src/db/schema'
 import {
   claimIdeaForDrafting,
   DRAFTING_CLAIM_TTL_MS,
+  DraftingStoppedError,
   markIdeaDrafted,
-  releaseDraftingClaim
+  releaseDraftingClaim,
+  stopDrafting
 } from '../src/lib/ai/pipeline/drafting-claim'
 
 // Runs against the local development database; every row it makes is removed.
@@ -140,6 +142,44 @@ describe('an idea is drafted into one post', { skip: !url }, () => {
     // A failure after the save leaves the idea drafted.
     await releaseDraftingClaim(database, ideaId)
     assert.strictEqual(await statusOf(ideaId), 'drafted')
+  })
+
+  it('stops drafting: the idea goes back and a post still being written is dropped', async () => {
+    const ideaId = await newIdea()
+    await claimIdeaForDrafting(database, ideaId)
+    const stopped = await stopDrafting(database, accountId, [ideaId])
+    assert.deepStrictEqual(stopped.map(s => [s.id, s.status]), [[ideaId, 'approved']])
+    // The draft that was under way finishes and tries to save: refused.
+    await assert.rejects(savePost(ideaId), DraftingStoppedError)
+    assert.strictEqual((await postsFor(ideaId)).length, 0)
+    assert.strictEqual(await statusOf(ideaId), 'approved')
+  })
+
+  it('stopping keeps an idea’s earlier posts, leaves finished ideas and other identities alone', async () => {
+    const more = await newIdea()
+    await claimIdeaForDrafting(database, more)
+    await savePost(more)
+    await claimIdeaForDrafting(database, more)
+    const done = await newIdea()
+    await claimIdeaForDrafting(database, done)
+    await savePost(done)
+    const mine = await newIdea()
+    await claimIdeaForDrafting(database, mine)
+    // Another identity's id cannot stop it.
+    const [other] = await database
+      .insert(schema.accountsTable)
+      .values({ name: 'QA Other', accountType: 'personal', handle: `${handle}-o`, headline: 'QA', bio: 'QA', industry: 'Finance' })
+      .returning()
+    assert.deepStrictEqual(await stopDrafting(database, other!.id, [mine]), [])
+    assert.strictEqual(await statusOf(mine), 'drafting')
+
+    const stopped = await stopDrafting(database, accountId, [more, done, mine])
+    assert.deepStrictEqual(
+      stopped.map(s => [s.id, s.status]).sort(),
+      [[more, 'drafted'], [mine, 'approved']].sort()
+    )
+    assert.strictEqual((await postsFor(more)).length, 1)
+    assert.strictEqual(await statusOf(done), 'drafted')
   })
 
   it('saves no post for an idea that was not claimed', async () => {

@@ -58,6 +58,10 @@ const MOTION_TIMEOUT_MS = 20_000
 const STILL_MOTION = 1.5
 /** A still stretch this long or longer is a moment to read. */
 const MIN_HOLD_SECONDS = 0.5
+/** Minimum mean pixel delta (0-255) to consider a sharp transition a scene cut. */
+const SCENE_CUT_MIN_MOTION = 14
+/** Minimum spacing between detected scene-cut timestamps, in seconds. */
+const SCENE_DEBOUNCE_SECONDS = 1.25
 /** The opening, where a video says what it is about: at least this long... */
 const OPENING_SECONDS = 8
 /** ...or this share of the video, and at most this many of its holds. */
@@ -111,6 +115,8 @@ export interface VideoFacts {
   frames: Array<{ atSeconds: number; picture: ModelImage }>
   /** Where the picture holds still; empty when that could not be read. */
   holds: Hold[]
+  /** Timestamps (in seconds) of detected scene transitions/cuts. */
+  sceneCuts: number[]
   /**
    * Where its sound pauses (between sentences, when someone speaks); empty
    * when it has no sound or that could not be read.
@@ -390,15 +396,90 @@ export function pickFrameTimes(
 }
 
 /**
- * Where the video holds still, read from tiny grey frames of all of it. Null
- * when it could not be read in time: the caller frames it evenly instead.
+ * Detects sharp visual transitions (scene cuts or slide switches) from the
+ * per-sample motion signal (`motionBetween`), returning timestamps just after
+ * each transition so sampled frames land cleanly on the new scene.
  */
-async function readHolds(
+export function findSceneCuts(
+  motion: readonly number[],
+  fps: number
+): number[] {
+  if (motion.length < 2 || fps <= 0) return []
+  const sorted = [...motion].sort((a, b) => a - b)
+  const median = sorted[Math.floor(sorted.length / 2)] ?? 0
+  const threshold = Math.max(SCENE_CUT_MIN_MOTION, median * 3.5)
+  const minGapSamples = Math.max(1, Math.round(SCENE_DEBOUNCE_SECONDS * fps))
+
+  const peaks: Array<{ index: number; value: number }> = []
+  for (let i = 0; i < motion.length; i++) {
+    const value = motion[i]!
+    if (value < threshold) continue
+    const prev = i > 0 ? motion[i - 1]! : 0
+    const next = i < motion.length - 1 ? motion[i + 1]! : 0
+    if (value < prev || value < next) continue
+
+    const last = peaks[peaks.length - 1]
+    if (last && i - last.index < minGapSamples) {
+      if (value > last.value) {
+        peaks[peaks.length - 1] = { index: i, value }
+      }
+    } else {
+      peaks.push({ index: i, value })
+    }
+  }
+
+  return peaks.map(p => round2((p.index + 1) / fps))
+}
+
+/**
+ * Picks up to `count` representative frame timestamps combining static holds
+ * (caption cards, paused screens) and scene-transition segments (for dynamic
+ * b-roll, demos, or multi-shot videos without dead-still pauses).
+ */
+export function pickSceneFrameTimes(
+  durationSeconds: number,
+  holds: readonly Hold[],
+  sceneCuts: readonly number[],
+  count: number
+): number[] {
+  if (sceneCuts.length === 0) return pickFrameTimes(durationSeconds, holds, count)
+
+  // Convert each scene between cuts into a candidate representative moment if
+  // no static hold already falls inside that scene.
+  const boundaries = [
+    0,
+    ...sceneCuts.filter(t => t > 0.25 && t < durationSeconds - 0.25),
+    durationSeconds
+  ]
+  const syntheticHolds: Hold[] = [...holds]
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const start = boundaries[i]!
+    const end = boundaries[i + 1]!
+    if (end - start < 0.6) continue
+    const coveredByHold = holds.some(
+      h => (h.start + h.end) / 2 >= start && (h.start + h.end) / 2 <= end
+    )
+    if (!coveredByHold) {
+      // Sample ~35% into the scene (cleanly past any dissolve/cut).
+      const t = start + (end - start) * 0.35
+      syntheticHolds.push({ start: t, end: t + 0.1 })
+    }
+  }
+  syntheticHolds.sort((a, b) => a.start - b.start)
+  return pickFrameTimes(durationSeconds, syntheticHolds, count)
+}
+
+/**
+ * Where the video holds still and where scenes cut, read from tiny grey
+ * frames of all of it in one ffmpeg pass. Null when it could not be read
+ * in time: the caller frames it evenly instead.
+ */
+async function readHoldsAndCuts(
   ffmpeg: string,
   file: string,
   durationSeconds: number,
   signal?: AbortSignal
-): Promise<Hold[] | null> {
+): Promise<{ holds: Hold[]; sceneCuts: number[] } | null> {
   // Two a second is enough to find a caption that stays up for a second.
   const fps = durationSeconds > 300 ? 2 : 4
   const run = await runFfmpeg(
@@ -425,7 +506,10 @@ async function readHolds(
     new Uint8Array(run.stdout),
     MOTION_WIDTH * MOTION_HEIGHT
   )
-  return findHolds(motion, fps)
+  return {
+    holds: findHolds(motion, fps),
+    sceneCuts: findSceneCuts(motion, fps)
+  }
 }
 
 /** The sound's loudness is read in steps this long. */
@@ -546,7 +630,9 @@ export async function readSpeech(
 export async function probeVideo(
   file: string,
   signal?: AbortSignal
-): Promise<Omit<VideoFacts, 'frames' | 'holds' | 'pauses' | 'narrated'>> {
+): Promise<
+  Omit<VideoFacts, 'frames' | 'holds' | 'sceneCuts' | 'pauses' | 'narrated'>
+> {
   const ffmpeg = await findFfmpeg()
   // No output: ffmpeg describes the input, then stops with an error.
   const described = await runFfmpeg(ffmpeg, ['-hide_banner', '-i', file], signal)
@@ -592,19 +678,26 @@ export async function inspectVideo(
   const count = options.frames
     ? Math.max(1, Math.round(options.frames))
     : frameCountFor(info.durationSeconds)
-  let holds: Hold[] | null = null
+  let visualScan: { holds: Hold[]; sceneCuts: number[] } | null = null
   if (info.durationSeconds) {
     try {
-      holds = await readHolds(ffmpeg, file, info.durationSeconds, signal)
+      visualScan = await readHoldsAndCuts(
+        ffmpeg,
+        file,
+        info.durationSeconds,
+        signal
+      )
     } catch (err) {
       signal?.throwIfAborted()
       // Even frames still show the video; this only picks better ones.
-      console.warn('Reading where the video holds still failed:', err)
+      console.warn('Reading where the video holds still or cuts failed:', err)
     }
   }
+  const holds = visualScan?.holds ?? null
+  const sceneCuts = visualScan?.sceneCuts ?? []
   const times =
     holds && info.durationSeconds
-      ? pickFrameTimes(info.durationSeconds, holds, count)
+      ? pickSceneFrameTimes(info.durationSeconds, holds, sceneCuts, count)
       : frameTimes(info.durationSeconds, count)
   // A few at a time, the next started as soon as one ends, kept in order.
   const read: Array<VideoFacts['frames'][number] | null> = []
@@ -677,6 +770,7 @@ export async function inspectVideo(
     ...info,
     frames,
     holds: holds ?? [],
+    sceneCuts,
     pauses,
     narrated: info.durationSeconds
       ? isNarrated(pauses, Math.min(info.durationSeconds, SOUND_MAX_S))

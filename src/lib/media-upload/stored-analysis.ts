@@ -1,5 +1,5 @@
 import {
-  MediaAnalysisSchema,
+  StoredMediaAnalysisSchema,
   type MediaAnalysis
 } from '~/lib/ai/skills/media-post/schema'
 import { UPLOAD_NOTES_MAX_CHARS, uploadedMediaOf } from './rules'
@@ -18,7 +18,9 @@ const STORED_ANALYSIS_MAX_CHARS = 20_000
  * An analysis kept before its features were ranked, grouped and tied to
  * frames (2026-11-27), in today's shape: an important feature becomes a
  * supporting one in a group of its own, its frames unknown. One kept before
- * features were listed at all has none.
+ * features were listed at all has none. One kept before the business layer
+ * (2026-12-11: each feature's value, the industry, the stakes, the impact)
+ * has those empty, and Regenerate writes from the rest.
  */
 function upgraded(value: unknown): unknown {
   if (!value || typeof value !== 'object') return value
@@ -26,8 +28,19 @@ function upgraded(value: unknown): unknown {
   if (!message || typeof message !== 'object') return value
   const features = (message as { features?: unknown }).features
   return {
+    // Kept before what is said was transcribed (2026-12-11): nothing heard.
+    spoken: { intent: '', ideas: [], takeaways: [] },
     ...value,
     message: {
+      industry: '',
+      stakes: '',
+      impact: [],
+      // Kept before the style was picked from the content (2026-12-11):
+      // written as its posts were then.
+      postStyle:
+        (value as { fromReference?: unknown }).fromReference === true
+          ? 'insight'
+          : 'story',
       ...message,
       features: Array.isArray(features)
         ? features.map(f =>
@@ -36,6 +49,7 @@ function upgraded(value: unknown): unknown {
                   frames: [],
                   group: typeof f.name === 'string' ? f.name : '',
                   priority: f.important === true ? 'supporting' : 'minor',
+                  value: '',
                   ...f
                 }
               : f
@@ -47,7 +61,7 @@ function upgraded(value: unknown): unknown {
 
 /** An analysis as sent back by the browser or read from a post; null when it is not one. */
 export function parseMediaAnalysis(value: unknown): MediaAnalysis | null {
-  const parsed = MediaAnalysisSchema.safeParse(upgraded(value))
+  const parsed = StoredMediaAnalysisSchema.safeParse(upgraded(value))
   if (!parsed.success) return null
   return JSON.stringify(parsed.data).length <= STORED_ANALYSIS_MAX_CHARS
     ? parsed.data
@@ -66,14 +80,19 @@ export function analysisFromSummary(summary: string): MediaAnalysis {
     visibleText: [],
     mood: '',
     uncertain: [],
+    spoken: { intent: '', ideas: [], takeaways: [] },
     message: {
       kind: 'other',
       subject: '',
       problem: '',
       audience: '',
+      industry: '',
+      stakes: '',
       value: '',
       features: [],
-      scaffolding: []
+      impact: [],
+      scaffolding: [],
+      postStyle: 'story'
     }
   }
 }

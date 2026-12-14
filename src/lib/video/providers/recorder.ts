@@ -58,19 +58,24 @@ export const recorder: VideoRecorder = {
     prompt,
     accountId,
     platform,
-    scenes = []
+    scenes = [],
+    onProgress
   }): Promise<RenderedVideo> {
     const plan = parsePlan(prompt)
     // First, so a function deployed without them says so before any work.
     const ffmpeg = await findFfmpeg()
     const browser = await findBrowser()
     const brand = await loadBrandTheme(accountId)
-    // The look of their own posts, with the Brand Theme's image style over it
-    const choice = await videoLookFor({ accountId, platform, brand })
+    // The rest needs only the brand: loaded side by side
+    const [choice, fonts, logoBytes, pictures] = await Promise.all([
+      // The look of their own posts
+      videoLookFor({ accountId, platform, brand }),
+      loadCanvasFonts(brand),
+      brand.showLogo && brand.hasLogo ? loadBrandLogo(accountId) : null,
+      scenePictures(scenes)
+    ])
+    // with the Brand Theme's image style over it
     const look = brandedLook(choice.look, brand.visualStyle)
-    const fonts = await loadCanvasFonts(brand)
-    const logoBytes =
-      brand.showLogo && brand.hasLogo ? await loadBrandLogo(accountId) : null
     const theme = videoThemeFor(brand, {
       heading: fonts.heading,
       body: fonts.body,
@@ -85,7 +90,7 @@ export const recorder: VideoRecorder = {
       logoTone: logoBytes ? await logoTone(logoBytes).catch(() => null) : null,
       look,
       photos: choice.photos,
-      scenePictures: await scenePictures(scenes)
+      scenePictures: pictures
     })
     const paced = withPace(plan, PACE_FACTOR[look.pace])
 
@@ -96,7 +101,8 @@ export const recorder: VideoRecorder = {
           browser,
           ffmpeg,
           workDir,
-          log: line => console.log(`[video] ${line}`)
+          log: line => console.log(`[video] ${line}`),
+          onProgress
         })
         return {
           bytes: await readFile(video.file),

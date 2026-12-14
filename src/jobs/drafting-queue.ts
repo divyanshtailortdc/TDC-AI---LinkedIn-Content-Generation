@@ -1,5 +1,6 @@
 import { db } from '@/db'
 import {
+  DraftingStoppedError,
   DRAFTING_HEARTBEAT_MS,
   takeOverAbandonedDraftingClaims,
   touchDraftingClaims
@@ -137,18 +138,47 @@ async function draft({ ideaId, runId }: QueuedIdea) {
   try {
     await draftClaimedIdeaOrRelease(ideaId)
   } catch (err) {
-    // The idea is back to approved, which is what the pages report.
-    console.error(`Drafting idea ${ideaId} failed:`, err)
-    const errors = draftingErrors()
-    errors.set(ideaId, err instanceof Error ? err.message : String(err))
-    // Only the latest few: a long-running process need not keep them all.
-    if (errors.size > 200) errors.delete(errors.keys().next().value!)
+    if (err instanceof DraftingStoppedError) {
+      // Stopped by the reviewer: nothing to report.
+      console.info(`Drafting idea ${ideaId} stopped; nothing was saved.`)
+    } else {
+      reportFailure(ideaId, err)
+    }
   }
   // The run reads "drafting" while any of its ideas is still claimed.
   if (runId) {
     await settleRunAfterDrafting(runId).catch(err =>
       console.error(`Could not settle run ${runId}:`, err)
     )
+  }
+}
+
+function reportFailure(ideaId: string, err: unknown) {
+  // The idea is back to approved, which is what the pages report.
+  console.error(`Drafting idea ${ideaId} failed:`, err)
+  const errors = draftingErrors()
+  errors.set(ideaId, err instanceof Error ? err.message : String(err))
+  // Only the latest few: a long-running process need not keep them all.
+  if (errors.size > 200) errors.delete(errors.keys().next().value!)
+}
+
+/**
+ * Takes stopped ideas out of this process's queue before they start (their
+ * waiters are told, as for a finished idea). Ones already being drafted
+ * finish on their own and are dropped at the save.
+ */
+export function dropFromDraftingQueue(ideaIds: string[]) {
+  const q = queue()
+  const stop = new Set(ideaIds)
+  const dropped = q.waiting.filter(i => stop.has(i.ideaId))
+  q.waiting = q.waiting.filter(i => !stop.has(i.ideaId))
+  for (const idea of dropped) {
+    for (const resolve of q.waiters.get(idea.ideaId) ?? []) resolve()
+    q.waiters.delete(idea.ideaId)
+  }
+  if (q.active.size === 0 && q.waiting.length === 0) {
+    clearInterval(q.heartbeat)
+    q.heartbeat = undefined
   }
 }
 

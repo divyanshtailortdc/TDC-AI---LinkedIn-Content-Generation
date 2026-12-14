@@ -37,15 +37,15 @@ export default async function AppLayout({
   // Everything under this layout is signed-in only. The proxy already sent
   // visitors without a session cookie to /login; this is the real check.
   const user = await requireUser()
-  // Through the user's active provider: Buffer's networks, unless they
-  // chose Postiz (no database read when Postiz is not set up).
-  const via = await activeProviderOf(user.id)
-  const configuredPlatforms = configuredPlatformsFor(via).map(id => ({ id }))
   // The identity being worked on; the user may own several.
   const [identity, identities] = await Promise.all([
     getIdentity(),
     listIdentities()
   ])
+  // Through the identity's active provider: Buffer's networks, unless it
+  // chose another (no database read when only Buffer is set up).
+  const via = await activeProviderOf(user.id, identity?.id)
+  const configuredPlatforms = configuredPlatformsFor(via).map(id => ({ id }))
   const [[{ pending = 0 } = {}], cookieStore, connections, onboarding] =
     await Promise.all([
       // The badge on Ideas: what the active identity still has to approve.

@@ -32,6 +32,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MediaAnalysis } from '~/lib/ai/skills/media-post/schema'
 import { postJson, putFile } from '~/lib/media-upload/browser-upload'
 import {
+  fetchCurrentJob,
+  fetchJob,
+  JOB_POLL_MISSES,
+  JOB_POLL_MS,
+  jobAction,
+  saveJobEdits,
+  SHORT_VIDEO_WATCH_LABELS,
+  stopBackgroundWatch,
+  watchJobInBackground,
+  type ShortVideoJobView
+} from '~/lib/media-upload/job-client'
+import {
   captionOf,
   withRewrittenPart,
   type MediaPostDraft,
@@ -73,7 +85,9 @@ import { createShortVideo } from './actions'
  * and caption them, pick the shape and music, and preview it; then the
  * posts are saved with their videos made on the server, to watch and
  * approve on each post. Uploads go straight to storage, as Create from
- * media's do.
+ * media's do. The planning runs on the server as a job
+ * (src/lib/media-upload/jobs.ts): it carries on when the user leaves the
+ * page, and the files, the edit and the captions are there on return.
  */
 
 type FileItem = {
@@ -129,6 +143,21 @@ export function ShortVideoClient({
   const [analyzing, setAnalyzing] = useState(false)
   const [analyzeError, setAnalyzeError] = useState<string | null>(null)
   const analyzeAbort = useRef<AbortController | null>(null)
+  // The planning on the server, and the poll following it while it runs.
+  const jobRef = useRef<string | null>(null)
+  const [jobStarted, setJobStarted] = useState(false)
+  const following = useRef<{
+    id: string
+    timer: ReturnType<typeof setTimeout> | null
+  } | null>(null)
+  // The user added files before the open job was loaded: theirs win.
+  const touched = useRef(false)
+  // Changes waiting to be kept on the job.
+  const pendingEdits = useRef<{
+    id: string
+    body: Parameters<typeof saveJobEdits>[1]
+  } | null>(null)
+  const editTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [generated, setGenerated] = useState<{
     sources: EditSource[]
     analysis: MediaAnalysis
@@ -173,18 +202,159 @@ export function ShortVideoClient({
       ? { ...storedPlan, aspect: previewAspects[0]! }
       : storedPlan
 
-  // Object URLs are let go with the page.
+  /** Keeps the changes waiting on the job now; `keepalive` as the page goes. */
+  const flushEdits = useCallback(async (keepalive = false) => {
+    if (editTimer.current) clearTimeout(editTimer.current)
+    editTimer.current = null
+    const pending = pendingEdits.current
+    pendingEdits.current = null
+    if (pending) await saveJobEdits(pending.id, pending.body, keepalive)
+  }, [])
+
+  // Object URLs are let go with the page. The planning on the server goes
+  // on, followed from outside the page, and the changes are kept.
   const urls = useRef(new Set<string>())
   useEffect(
     () => () => {
       for (const url of urls.current) URL.revokeObjectURL(url)
       for (const c of uploads.current.values()) c.abort()
       analyzeAbort.current?.abort()
+      const running = following.current
+      if (running?.timer) clearTimeout(running.timer)
+      following.current = null
+      if (running) watchJobInBackground(running.id, SHORT_VIDEO_WATCH_LABELS)
+      void flushEdits(true)
     },
-    []
+    [flushEdits]
   )
 
-  const unsaved = files.length > 0 && !results
+  const stopFollowing = useCallback(() => {
+    const running = following.current
+    if (running?.timer) clearTimeout(running.timer)
+    following.current = null
+  }, [])
+
+  /** Shows a finished job: the edit, the music, and the captions over any kept. */
+  const applyResult = useCallback((job: ShortVideoJobView) => {
+    if (!job.result || !job.plan) return
+    setGenerated({
+      sources: job.result.sources,
+      analysis: job.result.analysis,
+      warnings: job.result.warnings
+    })
+    setPlan(job.plan)
+    setMusic(job.music)
+    if (Object.keys(job.aspects).length > 0) setAspects(job.aspects)
+    setDrafts(prev => ({ ...prev, ...(job.drafts ?? {}) }))
+    setGeneration(g => g + 1)
+  }, [])
+
+  /** Follows a running job until it is done, failed or stopped. */
+  const follow = useCallback(
+    (id: string) => {
+      stopFollowing()
+      stopBackgroundWatch()
+      const mine = { id, timer: null as ReturnType<typeof setTimeout> | null }
+      following.current = mine
+      let misses = 0
+      const tick = async () => {
+        if (following.current !== mine) return
+        let job: ShortVideoJobView
+        try {
+          job = await fetchJob<ShortVideoJobView>(id)
+          misses = 0
+        } catch (err) {
+          if (following.current !== mine) return
+          if (++misses >= JOB_POLL_MISSES) {
+            following.current = null
+            setAnalyzing(false)
+            setAnalyzeError(
+              err instanceof Error
+                ? err.message
+                : 'The planning could not be followed. Reload the page.'
+            )
+            return
+          }
+          mine.timer = setTimeout(() => void tick(), JOB_POLL_MS)
+          return
+        }
+        if (following.current !== mine) return
+        if (job.status === 'running') {
+          mine.timer = setTimeout(() => void tick(), JOB_POLL_MS)
+          return
+        }
+        following.current = null
+        setAnalyzing(false)
+        if (job.status === 'done') applyResult(job)
+        else if (job.status === 'failed')
+          setAnalyzeError(job.error ?? 'The short video could not be planned.')
+      }
+      mine.timer = setTimeout(() => void tick(), JOB_POLL_MS)
+    },
+    [applyResult, stopFollowing]
+  )
+
+  // Back on the page: the planning left running or finished here is picked
+  // up again, with the files, the notes, the edit and the captions.
+  useEffect(() => {
+    const controller = new AbortController()
+    stopBackgroundWatch()
+    fetchCurrentJob<ShortVideoJobView>('short_video', controller.signal)
+      .then(job => {
+        if (!job || touched.current || controller.signal.aborted) return
+        jobRef.current = job.id
+        setJobStarted(true)
+        setFiles(
+          job.files.map(f => ({
+            key: f.uploadId,
+            name: f.fileName ?? (f.kind === 'video' ? 'Clip' : 'Photo'),
+            kind: f.kind,
+            byteSize: f.byteSize,
+            localUrl: f.url ?? '',
+            uploadId: f.uploadId,
+            progress: 1,
+            error: null
+          }))
+        )
+        setNotes(job.notes)
+        setSelected(
+          platforms.filter(p => job.selected.includes(p.id)).map(p => p.id)
+        )
+        if (job.status === 'running') {
+          setAnalyzing(true)
+          follow(job.id)
+        } else if (job.status === 'done') {
+          applyResult(job)
+        } else if (job.status === 'failed') {
+          setAnalyzeError(job.error)
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [applyResult, follow, platforms])
+
+  // The captions and the edit as changed are kept on the job, a moment
+  // after each change.
+  useEffect(() => {
+    const id = jobRef.current
+    if (!id || !generated || results || analyzing) return
+    pendingEdits.current = {
+      id,
+      body: {
+        drafts: Object.values(drafts).filter((d): d is MediaPostDraft => Boolean(d)),
+        platforms: selected,
+        plan: storedPlan,
+        aspects,
+        music: music ? { uploadId: music.uploadId, fileName: music.fileName } : null
+      }
+    }
+    if (editTimer.current) clearTimeout(editTimer.current)
+    editTimer.current = setTimeout(() => void flushEdits(), 800)
+  }, [drafts, selected, storedPlan, aspects, music, generated, results, analyzing, flushEdits])
+
+  // Files not yet planned are lost to a reload; once planning has started,
+  // the job keeps them.
+  const unsaved = files.length > 0 && !results && !jobStarted
   useEffect(() => {
     if (!unsaved) return
     const warn = (e: BeforeUnloadEvent) => e.preventDefault()
@@ -227,6 +397,7 @@ export function ShortVideoClient({
   const addFiles = useCallback(
     (list: File[]) => {
       if (list.length === 0) return
+      touched.current = true
       const problem = validateShortVideoFiles([
         ...files.map(f => ({
           type: f.kind === 'video' ? 'video/mp4' : 'image/jpeg',
@@ -282,25 +453,25 @@ export function ShortVideoClient({
   const uploading = files.some(f => !f.uploadId && !f.error)
   const ready = files.length > 0 && files.every(f => f.uploadId) && !uploading
 
+  /**
+   * Starts the planning on the server and follows it; it goes on if the
+   * user leaves. Planning again replaces the job before it, keeping its
+   * captions.
+   */
   const analyze = async () => {
     if (!ready || selected.length === 0) return
     analyzeAbort.current?.abort()
+    stopFollowing()
     const controller = new AbortController()
     analyzeAbort.current = controller
+    touched.current = true
     setAnalyzing(true)
     setAnalyzeError(null)
     setSubmitError(null)
     setProblems({})
     try {
-      const { result } = await postJson<{
-        result: {
-          sources: EditSource[]
-          analysis: MediaAnalysis
-          posts: MediaPostDraft[]
-          plan: EditPlan
-          warnings: Partial<Record<PlatformId, string>>
-        }
-      }>(
+      await flushEdits()
+      const { job } = await postJson<{ job: ShortVideoJobView }>(
         '/api/media-posts/short-video',
         {
           files: files.map(f => ({ uploadId: f.uploadId, fileName: f.name })),
@@ -309,22 +480,10 @@ export function ShortVideoClient({
         },
         controller.signal
       )
-      setGenerated({
-        sources: result.sources,
-        analysis: result.analysis,
-        warnings: result.warnings
-      })
-      setPlan({
-        ...result.plan,
-        aspect: previewAspects[0] ?? result.plan.aspect
-      })
-      setMusic(null)
-      setDrafts(prev => {
-        const next = { ...prev }
-        for (const post of result.posts) next[post.platform] = post
-        return next
-      })
-      setGeneration(g => g + 1)
+      if (controller.signal.aborted) return
+      jobRef.current = job.id
+      setJobStarted(true)
+      follow(job.id)
     } catch (err) {
       if (controller.signal.aborted) return
       setAnalyzeError(
@@ -332,9 +491,15 @@ export function ShortVideoClient({
           ? err.message
           : 'The short video could not be planned.'
       )
-    } finally {
-      if (!controller.signal.aborted) setAnalyzing(false)
+      setAnalyzing(false)
     }
+  }
+
+  const stopAnalyzing = () => {
+    analyzeAbort.current?.abort()
+    stopFollowing()
+    if (jobRef.current) void jobAction(jobRef.current, 'stop')
+    setAnalyzing(false)
   }
 
   const rewrite = async (platform: PlatformId, part: MediaPostPart) => {
@@ -444,13 +609,18 @@ export function ShortVideoClient({
         summary: generated.analysis.summary,
         analysis: generated.analysis,
         notes,
-        posts: shownDrafts.map(({ formatId: _, ...post }) => post)
+        posts: shownDrafts.map(({ formatId: _, ...post }) => post),
+        jobId: jobRef.current ?? undefined
       })
       if (!outcome.success) {
         setSubmitError(outcome.error)
         setProblems(outcome.problems ?? {})
         return
       }
+      // Saved: the server closed the planning; nothing more to keep there.
+      if (editTimer.current) clearTimeout(editTimer.current)
+      pendingEdits.current = null
+      jobRef.current = null
       setResults(outcome.results)
       showToast({
         type: 'success',
@@ -472,6 +642,14 @@ export function ShortVideoClient({
   const reset = () => {
     for (const c of uploads.current.values()) c.abort()
     analyzeAbort.current?.abort()
+    stopFollowing()
+    // Starting over: the planning kept for these files is let go.
+    if (editTimer.current) clearTimeout(editTimer.current)
+    pendingEdits.current = null
+    if (jobRef.current) void jobAction(jobRef.current, 'close')
+    jobRef.current = null
+    setJobStarted(false)
+    setAnalyzing(false)
     setFiles([])
     setGenerated(null)
     setPlan(null)
@@ -749,13 +927,7 @@ export function ShortVideoClient({
                         <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
                         Watching your files…
                       </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          analyzeAbort.current?.abort()
-                          setAnalyzing(false)
-                        }}
-                      >
+                      <Button variant="secondary" onClick={stopAnalyzing}>
                         Stop
                       </Button>
                     </>
@@ -798,7 +970,11 @@ export function ShortVideoClient({
                         Picking the moments and writing in {identityName}
                         &rsquo;s voice…
                       </p>
-                      <p className="text-xs">This takes up to a minute.</p>
+                      <p className="max-w-sm text-xs">
+                        This takes up to a minute. You can leave this page:
+                        the video keeps being planned, and it is here when you
+                        come back.
+                      </p>
                     </>
                   ) : (
                     <>

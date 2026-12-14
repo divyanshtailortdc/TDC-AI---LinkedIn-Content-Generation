@@ -191,18 +191,23 @@ export function createAssistant(params: {
     })
   }
   // Thinking and effort only: structuredOutputMode is for object output.
-  const { thinking, effort } = handle.providerOptions.anthropic
+  const { thinking, effort } = handle.providerOptions?.anthropic ?? {}
   const agent = new ToolLoopAgent({
     model: handle.model,
     providerOptions: thinking ? { anthropic: { thinking, effort } } : undefined,
-    instructions: {
-      role: 'system',
-      content: assistantInstructions(params.identity, {
-        today: todayIn(params.timezone, params.now),
-        timezone: params.timezone
-      }),
-      providerOptions: EPHEMERAL_CACHE
-    },
+    instructions: handle.providerOptions?.anthropic
+      ? {
+          role: 'system',
+          content: assistantInstructions(params.identity, {
+            today: todayIn(params.timezone, params.now),
+            timezone: params.timezone
+          }),
+          providerOptions: EPHEMERAL_CACHE
+        }
+      : assistantInstructions(params.identity, {
+          today: todayIn(params.timezone, params.now),
+          timezone: params.timezone
+        }),
     tools,
     toolApproval: approvalWhenLoaded(loadedSkills),
     experimental_toolApprovalSecret: approvalSecret(params.actor),

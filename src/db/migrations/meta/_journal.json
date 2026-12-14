@@ -512,6 +512,34 @@
       "when": 1796706387002,
       "tag": "0072_postiz_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796898901415,
+      "tag": "0073_bundle_social",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796971474749,
+      "tag": "0074_nervous_warstar",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797222788715,
+      "tag": "0075_deep_ezekiel_stane",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797224963372,
+      "tag": "0076_greedy_monster_badoon",
+      "breakpoints": true
     }
   ]
 }

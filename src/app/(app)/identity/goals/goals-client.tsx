@@ -40,6 +40,7 @@ import { cn } from '@/lib/cn'
 import { PAGE_SIZE, paginate } from '@/lib/pagination'
 import {
   ArrowRight,
+  Check,
   CheckSquare,
   Compass,
   Edit2,
@@ -61,7 +62,9 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import {
   createGoal,
+  createGoals,
   deleteGoal,
+  deleteGoals,
   resumeGoal,
   suggestGoalsAction,
   updateGoal,
@@ -149,6 +152,9 @@ export function GoalsClient({
   const [actionId, setActionId] = useState<string | null>(null)
   // The goal whose Delete was picked from its menu, waiting on the confirm.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  // Delete for every selected goal: asked first, then pending while it runs.
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null)
   // The goal being edited is already on screen in the form; listing it again
@@ -156,6 +162,9 @@ export function GoalsClient({
   const isEditing = editingGoalId !== null
   const [suggestions, setSuggestions] = useState<GoalSuggestion[] | null>(null)
   const [isSuggesting, setIsSuggesting] = useState(false)
+  // Suggested goals ticked to save together, by title
+  const [pickedSuggestions, setPickedSuggestions] = useState<string[]>([])
+  const [savingSuggestions, setSavingSuggestions] = useState(false)
 
   const savedTitles = initialGoals.map(g => g.title)
   // Takes the AI goal off the draft, so it is not offered again.
@@ -233,6 +242,7 @@ export function GoalsClient({
       const result = await suggestGoalsAction(accountId)
       if (result.success) {
         setSuggestions(result.suggestions)
+        setPickedSuggestions([])
       } else {
         showToast({
           type: 'error',
@@ -242,6 +252,56 @@ export function GoalsClient({
       }
     } finally {
       setIsSuggesting(false)
+    }
+  }
+
+  const toggleSuggestion = (title: string) =>
+    setPickedSuggestions(prev =>
+      prev.includes(title) ? prev.filter(t => t !== title) : [...prev, title]
+    )
+
+  // Saves every ticked suggestion as an active goal, in one request.
+  const handleSaveSuggestions = async () => {
+    if (!suggestions) return
+    const picked = suggestions.filter(s => pickedSuggestions.includes(s.title))
+    if (picked.length === 0) return
+    setSavingSuggestions(true)
+    setError(null)
+    try {
+      const saved = await createGoals(
+        accountId,
+        picked.map(s => ({
+          title: s.title,
+          objectiveType: s.objectiveType,
+          keyMessage: s.keyMessage,
+          desiredAction: s.desiredAction || '',
+          targetUrl: s.targetUrl || '',
+          linkStrategy: 'first_comment',
+          platforms: s.platforms ?? []
+        }))
+      )
+      if (!saved.success) throw new Error(saved.error)
+      showToast({
+        type: 'success',
+        title: picked.length === 1 ? 'Goal Saved' : 'Goals Saved',
+        message:
+          picked.length === 1
+            ? `Goal "${picked[0]!.title}" created successfully.`
+            : `${picked.length} goals created successfully.`
+      })
+      // The rest stay offered; the panel closes once none are left
+      const left = suggestions.filter(s => !pickedSuggestions.includes(s.title))
+      setSuggestions(left.length > 0 ? left : null)
+      setPickedSuggestions([])
+    } catch (err: any) {
+      setError(err.message || 'Failed to save goals')
+      showToast({
+        type: 'error',
+        title: 'Goal Save Failed',
+        message: err.message || 'Failed to save goals'
+      })
+    } finally {
+      setSavingSuggestions(false)
     }
   }
 
@@ -434,6 +494,12 @@ export function GoalsClient({
   const selectedActiveCount = selectedGoalIds.filter(id =>
     activeGoals.some(g => g.id === id)
   ).length
+  // Any goal can be selected to delete it, paused ones too; ideas are only
+  // generated for the active ones among them.
+  const selectedGoals = parsedGoals.filter(g => selectedGoalIds.includes(g.id))
+  const selectedCount = selectedGoals.length
+  const allSelected =
+    parsedGoals.length > 0 && selectedCount === parsedGoals.length
 
   const toggleGoalSelection = (goalId: string) => {
     setSelectedGoalIds(prev =>
@@ -443,8 +509,42 @@ export function GoalsClient({
     )
   }
 
-  const selectAllActive = () => {
-    setSelectedGoalIds(activeGoals.map(g => g.id))
+  /** Every goal, on every page. */
+  const selectAll = () => {
+    setSelectedGoalIds(parsedGoals.map(g => g.id))
+  }
+
+  const handleBulkDelete = async () => {
+    const ids = selectedGoals.map(g => g.id)
+    if (ids.length === 0) return
+    setBulkDeleting(true)
+    try {
+      const res = await deleteGoals(ids, accountId)
+      if (!res.success) throw new Error(res.error)
+      const count = res.deleted.length
+      showToast({
+        type: 'info',
+        title: count === 1 ? 'Goal Deleted' : 'Goals Deleted',
+        message:
+          count === 1 ? 'Goal has been removed.' : `${count} goals have been removed.`
+      })
+      setSelectedGoalIds([])
+      if (editingGoalId && res.deleted.includes(editingGoalId)) {
+        resetForm()
+        setShowNewGoal(false)
+      }
+      setGoalPage(1)
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete goals')
+      showToast({
+        type: 'error',
+        title: 'Delete Failed',
+        message: err.message || 'Failed to delete goals'
+      })
+    } finally {
+      setBulkDeleting(false)
+      setConfirmBulkDelete(false)
+    }
   }
 
   const deselectAll = () => {
@@ -593,13 +693,16 @@ export function GoalsClient({
                 Suggested Goals
               </h2>
               <p className="text-muted mt-1 text-xs">
-                Based on your saved profile. Pick one to fill the form, then
-                review it and save.
+                Based on your saved profile. Tick the ones you want and save
+                them together, or edit one first.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setSuggestions(null)}
+              onClick={() => {
+                setSuggestions(null)
+                setPickedSuggestions([])
+              }}
               aria-label="Dismiss suggestions"
               className="text-muted hover:text-foreground"
             >
@@ -607,16 +710,39 @@ export function GoalsClient({
             </button>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {suggestions.map(s => (
+            {suggestions.map(s => {
+              const picked = pickedSuggestions.includes(s.title)
+              return (
               <div
                 key={s.title}
-                className="border-border bg-surface-hover/40 flex flex-col gap-3 rounded-lg border p-4"
+                // A click anywhere on the card ticks it; its buttons keep theirs
+                onClick={e => {
+                  if ((e.target as HTMLElement).closest('button, input, label')) return
+                  toggleSuggestion(s.title)
+                }}
+                className={cn(
+                  'flex cursor-pointer flex-col gap-3 rounded-lg border p-4 transition-colors',
+                  picked
+                    ? 'border-brand/60 bg-brand/5 ring-brand/30 ring-1'
+                    : 'border-border bg-surface-hover/40 hover:border-foreground/20'
+                )}
               >
-                <span className="bg-accent/10 text-accent self-start rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase">
-                  {OBJECTIVES.find(
-                    o => o.value === s.objectiveType
-                  )?.label.split(' (')[0] ?? s.objectiveType}
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <label className="-m-1.5 flex shrink-0 cursor-pointer p-1.5">
+                    <input
+                      type="checkbox"
+                      checked={picked}
+                      onChange={() => toggleSuggestion(s.title)}
+                      aria-label={`Select ${s.title}`}
+                      className="accent-brand h-4 w-4 cursor-pointer"
+                    />
+                  </label>
+                  <span className="bg-accent/10 text-accent self-start rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase">
+                    {OBJECTIVES.find(
+                      o => o.value === s.objectiveType
+                    )?.label.split(' (')[0] ?? s.objectiveType}
+                  </span>
+                </div>
                 <p className="text-foreground text-sm font-semibold">
                   {s.title}
                 </p>
@@ -641,10 +767,52 @@ export function GoalsClient({
                   onClick={() => handleUseSuggestion(s)}
                   className="border-border text-foreground hover:bg-surface-hover mt-auto h-7 rounded-lg border px-2.5 text-xs font-medium"
                 >
-                  Use This Goal
+                  Edit before saving
                 </button>
               </div>
-            ))}
+              )
+            })}
+          </div>
+          <div className="border-border flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <button
+              type="button"
+              onClick={() =>
+                setPickedSuggestions(
+                  pickedSuggestions.length === suggestions.length
+                    ? []
+                    : suggestions.map(s => s.title)
+                )
+              }
+              className="text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium"
+            >
+              {pickedSuggestions.length === suggestions.length ? (
+                <CheckSquare className="text-accent h-3.5 w-3.5" />
+              ) : pickedSuggestions.length > 0 ? (
+                <SquareMinus className="text-accent h-3.5 w-3.5" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+              {pickedSuggestions.length === suggestions.length
+                ? 'Deselect all'
+                : `Select all (${suggestions.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveSuggestions()}
+              disabled={pickedSuggestions.length === 0 || savingSuggestions}
+              className="bg-accent hover:bg-accent-hover text-background flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingSuggestions ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              {savingSuggestions
+                ? 'Saving…'
+                : pickedSuggestions.length > 0
+                  ? `Save ${pickedSuggestions.length === suggestions.length && suggestions.length > 1 ? 'all ' : ''}${pickedSuggestions.length} goal${pickedSuggestions.length === 1 ? '' : 's'}`
+                  : 'Save selected goals'}
+            </button>
           </div>
         </div>
       )}
@@ -852,27 +1020,23 @@ export function GoalsClient({
               </span>
             </h2>
 
-            {activeCount > 0 && (
+            {parsedGoals.length > 0 && (
               <button
                 type="button"
-                onClick={
-                  selectedActiveCount === activeCount
-                    ? deselectAll
-                    : selectAllActive
-                }
+                onClick={allSelected ? deselectAll : selectAll}
                 className="border-border text-foreground hover:bg-surface-hover flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors"
               >
                 {/* Reads like a checkbox: empty, partly or fully ticked. */}
-                {selectedActiveCount === activeCount ? (
+                {allSelected ? (
                   <CheckSquare className="text-accent h-3.5 w-3.5" />
-                ) : selectedActiveCount > 0 ? (
+                ) : selectedCount > 0 ? (
                   <SquareMinus className="text-accent h-3.5 w-3.5" />
                 ) : (
                   <Square className="text-muted h-3.5 w-3.5" />
                 )}
-                {selectedActiveCount === activeCount
+                {allSelected
                   ? 'Deselect all'
-                  : `Select all (${activeCount})`}
+                  : `Select all (${parsedGoals.length})`}
               </button>
             )}
           </div>
@@ -896,10 +1060,9 @@ export function GoalsClient({
                   return (
                     <div
                       key={g.id}
-                      // A click anywhere on an active card ticks it; its own
-                      // buttons and the checkbox keep their click.
+                      // A click anywhere on a card ticks it; its own buttons
+                      // and the checkbox keep their click.
                       onClick={e => {
-                        if (!g.isActive) return
                         if (
                           (e.target as HTMLElement).closest(
                             'button, a, input, label, [role="menu"]'
@@ -915,29 +1078,25 @@ export function GoalsClient({
                           ? 'border-brand/60 bg-brand/5 ring-brand/30 ring-1'
                           : g.isActive
                             ? 'border-border bg-surface hover:border-foreground/20'
-                            : 'border-border bg-surface/50',
-                        g.isActive && 'cursor-pointer'
+                            : 'border-border bg-surface/50 hover:border-foreground/20',
+                        'cursor-pointer'
                       )}
                     >
                       {/* Checkbox, objective and the card's menu */}
                       <div className="flex items-center gap-2.5">
                         <label
-                          className={cn(
-                            '-m-1.5 flex shrink-0 p-1.5',
-                            g.isActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                          )}
+                          className="-m-1.5 flex shrink-0 cursor-pointer p-1.5"
                           title={
-                            g.isActive
-                              ? isSelected
-                                ? 'Deselect goal'
-                                : 'Select goal to generate ideas'
-                              : 'Paused. Resume the goal to select it.'
+                            isSelected
+                              ? 'Deselect goal'
+                              : g.isActive
+                                ? 'Select goal to generate ideas or delete it'
+                                : 'Select goal to delete it. Resume it to generate ideas.'
                           }
                         >
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            disabled={!g.isActive}
                             onChange={() => toggleGoalSelection(g.id)}
                             aria-label={`Select ${g.displayTitle}`}
                             className="accent-brand h-4 w-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
@@ -1056,6 +1215,7 @@ export function GoalsClient({
               <Pagination
                 {...goalPageInfo}
                 noun="goals"
+                variant="footer"
                 onPageChange={setGoalPage}
                 scrollTarget={goalListRef}
               />
@@ -1083,33 +1243,72 @@ export function GoalsClient({
         />
       )}
 
+      {confirmBulkDelete && selectedCount > 0 && (
+        <ConfirmDialog
+          title={
+            selectedCount === 1
+              ? 'Delete this goal?'
+              : allSelected
+                ? `Delete all ${selectedCount} goals?`
+                : `Delete ${selectedCount} goals?`
+          }
+          description={
+            selectedGoals.some(g => (usage[g.id]?.ideas ?? 0) > 0)
+              ? `${selectedCount === 1 ? 'The goal' : 'These goals'} will be permanently removed. Ideas already made for them keep their message, so their posts still land it.`
+              : `${selectedCount === 1 ? 'The goal' : 'These goals'} will be permanently removed.`
+          }
+          confirmLabel={selectedCount === 1 ? 'Delete' : `Delete ${selectedCount}`}
+          pendingLabel="Deleting…"
+          pending={bulkDeleting}
+          onCancel={() => setConfirmBulkDelete(false)}
+          onConfirm={handleBulkDelete}
+        />
+      )}
+
       {/* Selection bar, pinned to the bottom of the step while it scrolls */}
-      {!isEditing && activeCount > 0 && (
+      {!isEditing && (activeCount > 0 || selectedCount > 0) && (
         <div className="border-border bg-surface/95 sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t px-4 py-3 backdrop-blur sm:-mx-6 sm:-mb-5 sm:px-6">
           <p className="text-sm">
             <span className="text-foreground font-semibold tabular-nums">
-              {selectedActiveCount > 0
-                ? `${selectedActiveCount} goal${selectedActiveCount === 1 ? '' : 's'} selected`
+              {selectedCount > 0
+                ? `${selectedCount} goal${selectedCount === 1 ? '' : 's'} selected`
                 : 'No goals selected'}
             </span>
             <span className="text-muted hidden sm:inline">
               {' '}
               ·{' '}
-              {selectedActiveCount > 0
-                ? 'Generate ideas for the goals you picked'
+              {selectedCount > 0
+                ? selectedActiveCount > 0
+                  ? 'Generate ideas for the active ones, or delete them'
+                  : 'Delete them, or resume them to generate ideas'
                 : 'Pick goals, or generate for all active goals'}
             </span>
           </p>
-          <button
-            type="button"
-            onClick={handleGenerateForSelected}
-            className="bg-accent hover:bg-accent-hover text-background flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors"
-          >
-            {selectedActiveCount > 0
-              ? `Generate Ideas (${selectedActiveCount} selected)`
-              : `Generate Ideas (all ${activeCount})`}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmBulkDelete(true)}
+              disabled={bulkDeleting}
+              className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/40 px-3 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {allSelected && selectedCount > 1
+                ? 'Delete all'
+                : `Delete (${selectedCount})`}
+            </button>
+          )}
+          {activeCount > 0 && (
+            <button
+              type="button"
+              onClick={handleGenerateForSelected}
+              className="bg-accent hover:bg-accent-hover text-background flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium shadow-sm transition-colors"
+            >
+              {selectedActiveCount > 0
+                ? `Generate Ideas (${selectedActiveCount} selected)`
+                : `Generate Ideas (all ${activeCount})`}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
     </div>

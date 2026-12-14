@@ -145,16 +145,17 @@ export async function loadOnboardingFacts(
         scopes: platformConnectionsTable.scopes,
         bufferConnectionId: platformConnectionsTable.bufferConnectionId,
         postizConnectionId: platformConnectionsTable.postizConnectionId,
+        bundleTeamRef: platformConnectionsTable.bundleTeamRef,
         publishingProvider: platformConnectionsTable.publishingProvider
       })
       .from(platformConnectionsTable)
       .where(
         and(
           eq(platformConnectionsTable.accountId, accountId),
-          // Only the owner's active provider's (Buffer's unless they chose Postiz).
+          // Only the identity's active provider's (Buffer's unless it chose another).
           eq(
             platformConnectionsTable.publishingProvider,
-            activeProviderSql(platformConnectionsTable.userId)
+            activeProviderSql(platformConnectionsTable.userId, platformConnectionsTable.accountId)
           )
         )
       ),
@@ -257,7 +258,7 @@ export async function loadOnboardingFacts(
       canPublish: Boolean(
         connection &&
         connection.status === 'connected' &&
-        (connection.bufferConnectionId || connection.postizConnectionId) &&
+        (connection.bufferConnectionId || connection.postizConnectionId || connection.bundleTeamRef) &&
         canPublish(connection)
       )
     }

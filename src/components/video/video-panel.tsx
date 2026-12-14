@@ -7,9 +7,14 @@ import {
   videoSpecOf,
   type VideoFormatId
 } from '@/lib/video/formats'
-import type { VideoState, VideoView } from '@/lib/video/post-video'
+import type {
+  VideoProgress,
+  VideoState,
+  VideoView
+} from '@/lib/video/post-video'
 import {
   AlertTriangle,
+  Check,
   Clapperboard,
   Download,
   Loader2,
@@ -26,11 +31,30 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  */
 
 const POLL_MS = 5_000
-/**
- * What a video usually takes, for the progress bar: pictures for a few of
- * its scenes are made first, then it is recorded.
- */
-const TYPICAL_SECONDS = 150
+
+/** The steps of making a video, as the server reports them, in order. */
+const STEPS: Array<{ step: VideoProgress['step']; label: string; unit: string }> = [
+  { step: 'pictures', label: 'Making scene pictures', unit: 'pictures' },
+  { step: 'recording', label: 'Recording the video', unit: 'parts' },
+  { step: 'saving', label: 'Saving the file', unit: '' }
+]
+/** The share of the bar each step ends at: pictures take most of the time. */
+const STEP_ENDS: Record<VideoProgress['step'], [number, number]> = {
+  pictures: [3, 60],
+  recording: [60, 95],
+  saving: [95, 98]
+}
+
+/** How far along the bar is: within its step, by what has been counted. Pure. */
+function progressPercent(progress: VideoProgress | null): number {
+  if (!progress) return 2
+  const [from, to] = STEP_ENDS[progress.step]
+  const share =
+    progress.total && progress.done !== undefined
+      ? Math.min(1, progress.done / progress.total)
+      : 0
+  return Math.round(from + (to - from) * share)
+}
 
 const primaryButton =
   'bg-accent text-background hover:bg-accent-hover inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50'
@@ -326,36 +350,65 @@ export function VideoPanel({
 
 function Progress({ view, now }: { view: VideoView; now: number }) {
   const elapsed = Math.max(0, (now - Date.parse(view.startedAt)) / 1000)
-  // No percentage is reported: an estimate from the usual time, which slows
-  // down near the end rather than claiming to be done.
-  const estimate = Math.min(
-    95,
-    Math.round((1 - Math.exp(-elapsed / TYPICAL_SECONDS)) * 100)
-  )
+  const progress = view.progress
+  const percent = progressPercent(progress)
+  const current = progress
+    ? STEPS.findIndex(s => s.step === progress.step)
+    : -1
   return (
     <div className="bg-surface-hover mx-auto flex aspect-9/16 max-h-80 flex-col items-center justify-center gap-3 rounded-xl px-6 text-center">
       <Loader2 className="text-accent h-7 w-7 animate-spin" />
       <div>
         <p className="text-foreground text-sm font-semibold">
-          Making your video…
+          {progress ? 'Making your video…' : 'Starting…'}
         </p>
         <p className="text-muted mt-1 text-xs">
-          {clock(elapsed)} elapsed · usually two to three minutes
+          {clock(elapsed)} elapsed · usually three to four minutes
         </p>
       </div>
       <div
         className="bg-border h-1.5 w-full max-w-48 overflow-hidden rounded-full"
         role="progressbar"
-        aria-label="Estimated progress"
-        aria-valuenow={estimate}
+        aria-label="Progress"
+        aria-valuenow={percent}
         aria-valuemin={0}
         aria-valuemax={100}
       >
         <div
           className="bg-accent h-full rounded-full transition-[width] duration-1000"
-          style={{ width: `${estimate}%` }}
+          style={{ width: `${percent}%` }}
         />
       </div>
+      <ol className="w-full max-w-52 space-y-1 text-left text-[11px]">
+        {STEPS.map((s, i) => {
+          const done = i < current
+          const active = i === current
+          const count =
+            active && progress?.total && s.unit
+              ? ` (${progress.done ?? 0} of ${progress.total} ${s.unit})`
+              : ''
+          return (
+            <li
+              key={s.step}
+              className={cn(
+                'flex items-center gap-1.5',
+                active ? 'text-foreground font-medium' : 'text-muted',
+                !done && !active && 'opacity-60'
+              )}
+            >
+              {done ? (
+                <Check className="text-accent h-3 w-3 shrink-0" />
+              ) : active ? (
+                <Loader2 className="text-accent h-3 w-3 shrink-0 animate-spin" />
+              ) : (
+                <span className="border-border h-3 w-3 shrink-0 rounded-full border" />
+              )}
+              {s.label}
+              {count}
+            </li>
+          )
+        })}
+      </ol>
       <p className="text-muted text-[11px]">
         You can leave this page; it keeps going.
       </p>

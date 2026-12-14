@@ -16,11 +16,13 @@ import { createPortal } from 'react-dom'
 import type { PreviewVideo } from '@/components/variant-preview'
 import type { EditedVideoState } from '~/lib/video/edit/edited-video'
 import {
+  ASPECT_SIZE,
   planProblem,
   planSeconds,
-  regeneratedPlan,
+  type EditAspect,
   type EditPlan
 } from '~/lib/video/edit/plan'
+import { FramedVideo } from './framed-video'
 import { ShortVideoEditor, type UploadedMusic } from './short-video-editor'
 
 /** How often the panel asks while a video is being made. */
@@ -28,6 +30,10 @@ const POLL_MS = 4000
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`
+
+/** Width over height of a shape the video is made in. */
+const ratioOf = (aspect: EditAspect) =>
+  ASPECT_SIZE[aspect].width / ASPECT_SIZE[aspect].height
 
 /** The post's edited video as the server has it now. */
 async function fetchState(
@@ -118,7 +124,7 @@ export function EditedVideoPanel({
     onPreviewVideo(
       postId,
       ready?.videoUrl
-        ? { id: ready.id, url: ready.videoUrl }
+        ? { id: ready.id, url: ready.videoUrl, ratio: ratioOf(state.plan.aspect) }
         : state.running
           ? { id: null, url: null, note: 'Making your video… usually a minute or two.' }
           : state.failed
@@ -189,7 +195,7 @@ export function EditedVideoPanel({
     setSaving(false)
   }
 
-  /** The same edit made again, rendered anew with the latest layout. */
+  /** Made again, rendered anew; an edit never changed is composed afresh (regenerateEditedVideo). */
   const regenerate = async () => {
     setRegenerating(true)
     await start({ regenerate: true })
@@ -199,10 +205,6 @@ export function EditedVideoPanel({
   const ready = state?.ready
   const failed = state?.failed
   const canEdit = Boolean(state) && !locked && !state?.unavailable
-  // Regenerate zooms the clips when this edit crops away most of them.
-  const refits = state
-    ? regeneratedPlan(state.plan).fit !== state.plan.fit
-    : false
 
   return (
     <div className="border-border bg-surface space-y-3 rounded-2xl border p-4 shadow-sm">
@@ -225,7 +227,7 @@ export function EditedVideoPanel({
               onClick={() => void regenerate()}
               loading={regenerating}
               disabled={running || regenerating}
-              title="Make this video again with the latest layout"
+              title="Make this video again with the latest rendering. An edit you never changed is composed afresh from your files."
             >
               {!regenerating && (
                 <RefreshCw aria-hidden className="h-3.5 w-3.5" />
@@ -269,17 +271,6 @@ export function EditedVideoPanel({
               {ready ? ' The one below stays until it is ready.' : ''}
             </p>
           )}
-          {refits && canEdit && !state.running && (
-            <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-              <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Your clips are wider than this video, so only their middle
-                third shows, enlarged and soft. Regenerate video shows more of
-                each clip, sharp, across the middle of the frame, with the words
-                above it.
-              </span>
-            </p>
-          )}
           {failed && !state.running && (
             <div className="flex flex-wrap items-start gap-2 rounded-xl bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
               <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
@@ -301,13 +292,14 @@ export function EditedVideoPanel({
           )}
           {ready?.videoUrl ? (
             <>
-              <video
+              {/* In its own shape: what plays here is the file as made. */}
+              <FramedVideo
                 key={ready.id}
                 src={ready.videoUrl}
-                controls
-                playsInline
-                preload="metadata"
-                className="max-h-[28rem] w-full rounded-xl bg-black object-contain"
+                ratio={ratioOf(state.plan.aspect)}
+                maxHeight="28rem"
+                label="Short video"
+                className="rounded-xl"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-muted">

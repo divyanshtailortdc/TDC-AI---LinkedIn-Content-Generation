@@ -71,6 +71,8 @@ export async function makeSceneImages(req: {
   platform: PlatformId
   /** The caption posted beside the video, for the checks. */
   caption: string
+  /** After each picture is made: how many of how many. */
+  onProgress?: (done: number, total: number) => void
   abortSignal?: AbortSignal
 }): Promise<SceneImagesResult> {
   const picks = pickSceneSegments(req.plan)
@@ -117,10 +119,11 @@ export async function makeSceneImages(req: {
       medium: 'video',
       // Reels and Shorts put their buttons over the lower corners
       logoCorner: 'top-left',
+      onMade: req.onProgress,
       abortSignal: req.abortSignal
     })
     if ('error' in made) return none(made.error, made.usage)
-    const scenes: SceneImage[] = []
+    const kept: Array<{ key: string; image: NonNullable<(typeof made.slides)[number]['image']> }> = []
     const issues: string[] = []
     for (const [i, slide] of made.slides.entries()) {
       const pick = picks[i]!
@@ -136,15 +139,19 @@ export async function makeSceneImages(req: {
         continue
       }
       issues.push(...slide.issues)
-      scenes.push({
-        key: pick.key,
-        url: await storeDraftFile(req.draft.id, {
-          buffer: slide.image.buffer,
-          mediaType: slide.image.mediaType,
-          extension: extensionOf(slide.image.mediaType)
-        })
-      })
+      kept.push({ key: pick.key, image: slide.image })
     }
+    // Stored side by side, in their scenes' order
+    const scenes: SceneImage[] = await Promise.all(
+      kept.map(async ({ key, image }) => ({
+        key,
+        url: await storeDraftFile(req.draft.id, {
+          buffer: image.buffer,
+          mediaType: image.mediaType,
+          extension: extensionOf(image.mediaType)
+        })
+      }))
+    )
     return {
       scenes,
       issues,

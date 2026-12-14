@@ -15,6 +15,7 @@ const SUMMARY_COLUMNS = {
   memberId: platformConnectionsTable.memberId,
   bufferConnectionId: platformConnectionsTable.bufferConnectionId,
   postizConnectionId: platformConnectionsTable.postizConnectionId,
+  bundleTeamRef: platformConnectionsTable.bundleTeamRef,
   publishingProvider: platformConnectionsTable.publishingProvider,
   name: platformConnectionsTable.name,
   pictureUrl: platformConnectionsTable.pictureUrl,
@@ -31,8 +32,8 @@ const SUMMARY_COLUMNS = {
 
 /**
  * The identity's publishing connections as the browser may see them, one per
- * platform it ever connected, through its owner's active provider (Buffer's
- * when they never chose; the other provider's stay saved, unseen here). Read
+ * platform it ever connected, through the identity's active provider
+ * (Buffer's when never chosen; the others' stay saved, unseen here). Read
  * once per request: the app layout (for a post's Publish controls) and
  * Settings → Integrations both ask while rendering the same page.
  */
@@ -46,7 +47,7 @@ export const getCurrentConnections = cache(
           eq(platformConnectionsTable.accountId, accountId),
           eq(
             platformConnectionsTable.publishingProvider,
-            activeProviderSql(platformConnectionsTable.userId)
+            activeProviderSql(platformConnectionsTable.userId, platformConnectionsTable.accountId)
           )
         )
       )

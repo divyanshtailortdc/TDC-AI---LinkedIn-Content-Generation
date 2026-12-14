@@ -3,7 +3,7 @@
 import { db } from '@/db'
 import { getIdentity, requireIdentityId } from '@/lib/identity'
 import { getPlatform } from '@/lib/platforms'
-import { anyBufferConfig, postizConfig } from '@/lib/publishing/config'
+import { anyBufferConfig, bundleConfig, postizConfig } from '@/lib/publishing/config'
 import { ConnectionError, disconnect } from '@/lib/publishing/connection'
 import { PlatformApiError } from '@/lib/publishing/errors'
 import { canPublishTo } from '@/lib/publishing/platform'
@@ -15,7 +15,6 @@ import {
   setChannelExcluded,
   syncPostizChannels
 } from '@/lib/publishing/postiz/connection'
-import { getPostizConnection } from '@/lib/publishing/postiz/token'
 import {
   PROVIDER_NAMES,
   ProviderSwitchError,
@@ -195,11 +194,14 @@ export async function disconnectPostizAccount(): Promise<Result<{ cancelled: num
 }
 
 /**
- * Makes `to` the provider the user's posts go out through, if `from` still is
- * (the page's view; a stale one is refused). Switching to Postiz needs a
- * working Postiz connection; to Buffer, Buffer set up on this server. Posts
- * waiting to go out through the old provider are cancelled; nothing is
- * deleted or disconnected.
+ * Makes `to` the provider the active identity's posts go out through, if
+ * `from` still is (the page's view; a stale one is refused). Only that
+ * identity changes; the user's other identities keep theirs. Switching to
+ * Postiz needs a working Postiz connection; to Direct connect, Direct
+ * connect set up on this server (accounts are connected after switching);
+ * to Buffer, Buffer set up. Posts waiting to go out through the old provider
+ * are cancelled, so nothing goes out twice; nothing is deleted or
+ * disconnected.
  */
 export async function switchProvider(
   from: string,
@@ -213,13 +215,16 @@ export async function switchProvider(
     const result = await switchPublishingProvider(db, user.id, {
       from,
       to,
-      ready: async tx => {
-        if (to === 'postiz') {
-          if (!postizConfig()) throw new ProviderSwitchError(NOT_SET_UP, 'not_ready')
-          const connection = await getPostizConnection(tx, user.id)
-          if (connection?.status !== 'connected') {
-            throw new ProviderSwitchError('Connect Postiz first, then switch to it.', 'not_ready')
+      accountId: await requireIdentityId(),
+      ready: async () => {
+        if (to === 'bundle') {
+          if (!bundleConfig()) {
+            throw new ProviderSwitchError('Direct connect is not set up on this server.', 'not_ready')
           }
+        } else if (to === 'postiz') {
+          // Not connected yet is fine: only the active provider's card is
+          // shown, so Postiz is connected after switching to it.
+          if (!postizConfig()) throw new ProviderSwitchError(NOT_SET_UP, 'not_ready')
         } else if (!anyBufferConfig()) {
           throw new ProviderSwitchError('Buffer is not set up on this server.', 'not_ready')
         }

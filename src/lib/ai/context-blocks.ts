@@ -186,13 +186,18 @@ export type ContextKnowledgeDocument = Omit<
   'content' | 'contentHash'
 >
 
+/** An approved import is a style example, never a claim or evidence source. */
+export type GenerationSamplePost = SamplePost & {
+  exampleSource?: 'ai-import'
+}
+
 export interface GenerationContext {
   account: Account
   voice: VoiceConfig | null
   offerings: Offering[]
   audiences: Audience[]
   knowledgeDocs: ContextKnowledgeDocument[]
-  samplePosts: SamplePost[]
+  samplePosts: GenerationSamplePost[]
   /** Every goal the account has. Only goal suggestions read it, to avoid repeats. */
   goals: Goal[]
   /**

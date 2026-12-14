@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { Browser, type BrowserBinary } from './browser'
 import { formatRhythm } from './look'
@@ -39,6 +40,19 @@ export interface RecordOptions {
   /** Leave each segment's frames and concat list in workDir, to debug. */
   keepFrames?: boolean
   log?: (line: string) => void
+  /** Browsers recording segments at once; by default, what the machine has room for. */
+  pages?: number
+  /** After each segment is recorded and encoded: how many of how many. */
+  onProgress?: (done: number, total: number) => void
+}
+
+/**
+ * Browsers to record with at once: one per two CPUs, at most three, and
+ * one on a small server (a Vercel function), where a second would only
+ * share its CPU and memory. Pure.
+ */
+export function recordingPages(cpus = availableParallelism()): number {
+  return cpus >= 4 ? Math.min(3, Math.floor(cpus / 2)) : 1
 }
 
 export interface RecordedVideo {
@@ -225,16 +239,57 @@ export async function recordVideo(
     ])
   }
 
-  const page = await Browser.launch({
-    binary: options.browser,
-    viewport: STAGE_VIEWPORT,
-    pixelRatio: STAGE_PIXEL_RATIO,
-    profileDir: path.join(workDir, 'profile')
+  // A video with pictures made for its scenes plays every segment, the
+  // hook and call to action too, as a scene, joined by transitions
+  const pictured = Object.keys(theme.scenePictures).length > 0
+  const rhythm = pictured
+    ? { ...formatRhythm(theme.format), cards: false, cuts: true }
+    : formatRhythm(theme.format)
+  const segments = segmentsOf(plan, rhythm.cards)
+  const total = segments.filter(s => s.kind === 'scene').length
+  // Scenes without a picture of their own sit on one of the others, blurred
+  const backdrops = backdropKeys(
+    segments.map(s => s.key),
+    Object.keys(theme.scenePictures)
+  )
+  // The slide's words, with the ones the look highlights marked
+  const slideOf = (scene: PlannedScene) =>
+    JSON.stringify({
+      ...scene,
+      hl: emphasisOf(scene.headline),
+      ...(backdrops[scene.key] ? { backdrop: backdrops[scene.key] } : {})
+    })
+  const cardOf = (card: PlannedCard, key: string): Card => ({
+    ...(card.kicker ? { num: card.kicker } : {}),
+    title: card.title,
+    ...(card.subtitle ? { subtitle: card.subtitle } : {}),
+    ...(key === 'outro' && theme.footer ? { footer: theme.footer } : {}),
+    ...(theme.logo ? { logo: theme.logo } : {})
   })
-  const recorded: RecordedVideo['segments'] = []
-  let rhythm = formatRhythm(theme.format)
-  try {
-    const stage = new Stage(page, {
+  const document = stageDocument(theme)
+
+  /** A browser with the stage loaded, at rest: every segment starts from one. */
+  const openStage = async (n: number) => {
+    const page = await Browser.launch({
+      binary: options.browser,
+      viewport: STAGE_VIEWPORT,
+      pixelRatio: STAGE_PIXEL_RATIO,
+      profileDir: path.join(workDir, `profile-${n}`)
+    })
+    try {
+      const stage = newStage(page)
+      await page.setContent(document.html)
+      await page.eval(document.script)
+      await page.eval('window.__ready()')
+      await stage.inject()
+      return { page, stage }
+    } catch (err) {
+      await page.close()
+      throw err
+    }
+  }
+  const newStage = (page: Browser) =>
+    new Stage(page, {
       theme: {
         background: theme.card,
         text: theme.cardText,
@@ -251,122 +306,131 @@ export async function recordVideo(
         upper: theme.upper
       }
     })
-    const document = stageDocument(theme)
-    await page.setContent(document.html)
-    await page.eval(document.script)
-    await page.eval('window.__ready()')
-    await stage.inject()
 
-    // A video with pictures made for its scenes plays every segment, the
-    // hook and call to action too, as a scene, joined by transitions
-    const pictured = Object.keys(theme.scenePictures).length > 0
-    rhythm = pictured
-      ? { ...formatRhythm(theme.format), cards: false, cuts: true }
-      : formatRhythm(theme.format)
-    const segments = segmentsOf(plan, rhythm.cards)
-    const total = segments.filter(s => s.kind === 'scene').length
-    // Scenes without a picture of their own sit on one of the others, blurred
-    const backdrops = backdropKeys(
-      segments.map(s => s.key),
-      Object.keys(theme.scenePictures)
-    )
-    // The slide's words, with the ones the look highlights marked
-    const slideOf = (scene: PlannedScene) =>
-      JSON.stringify({
-        ...scene,
-        hl: emphasisOf(scene.headline),
-        ...(backdrops[scene.key] ? { backdrop: backdrops[scene.key] } : {})
-      })
-    const cardOf = (card: PlannedCard, key: string): Card => ({
-      ...(card.kicker ? { num: card.kicker } : {}),
-      title: card.title,
-      ...(card.subtitle ? { subtitle: card.subtitle } : {}),
-      ...(key === 'outro' && theme.footer ? { footer: theme.footer } : {}),
-      ...(theme.logo ? { logo: theme.logo } : {})
-    })
-
-    const take = async (segment: Segment, dir: string) => {
-      if (segment.kind === 'card') {
-        await page.eval(`window.__slide(null, 0, ${total})`)
-        // Cleared at once, so a retake's card fades in again instead of
-        // starting with the last take's text already showing
-        await stage.curtain(false, { title: '' })
-        await stage.curtainText(false, 0)
-        await stage.record(dir)
-        await stage.curtain(false, cardOf(segment.card, segment.key), 300)
-        await stage.curtainText(true, segment.card.holdMs)
-        // The opening card's text leaves before the first slide
-        if (segment.key === 'intro') await stage.curtainText(false, 450)
-      } else if (rhythm.cuts) {
-        // A cut: the slide is there from the clip's first frame and its
-        // words come in; the join blends the next clip in over its end
-        const pictureHere = Boolean(theme.scenePictures[segment.scene.key])
-        const hold =
-          // A picture's own words need time to be read
-          Math.max(segment.scene.holdMs, pictureHere ? PICTURE_HOLD_MS : 0) +
-          // and the next clip's transition covers this one's last moment
-          (segment.index < total - 1 ? TRANSITION_S * 1000 : 0)
-        const scene = { ...segment.scene, holdMs: hold }
-        await page.eval(
-          `window.__slide(${slideOf(scene)}, ${segment.index}, ${total})`
-        )
-        await stage.curtain(true)
-        await stage.record(dir)
-        await stage.change('window.__go()')
-        const captionAt = Math.min(FADE_MS, hold / 3)
-        // A pictured scene carries its words in the picture
-        if (scene.caption && !rhythm.captionInPage && !pictureHere) {
-          await stage.wait(captionAt)
-          await stage.caption({ subtitle: scene.caption })
-          await stage.wait(hold - captionAt)
-        } else {
-          await stage.wait(hold)
-        }
-        const clip = await stage.stop()
-        // Hidden off the record; the next clip starts from rest without it
-        await stage.caption(null)
-        return clip
-      } else {
-        await page.eval(
-          `window.__slide(${slideOf(segment.scene)}, ${segment.index}, ${total})`
-        )
-        await stage.record(dir)
-        // No card: start on the card colour and fade straight in
-        await stage.curtain(false, { title: '' }, 250)
-        // The export fades in over this wait and out over the one after the
-        // caption hides; the words rise in under the fade
-        await stage.curtain(true)
-        await stage.change('window.__go()')
-        await stage.wait(FADE_MS)
-        if (segment.scene.caption && !rhythm.captionInPage)
-          await stage.caption({ subtitle: segment.scene.caption })
-        await stage.wait(segment.scene.holdMs - 2 * FADE_MS)
-        await stage.caption(null)
-        await stage.wait(FADE_MS)
-        await stage.curtain(false, { title: '' }, 150)
-      }
-      return stage.stop()
-    }
-
-    for (const segment of segments) {
-      const dir = path.join(workDir, 'clips', segment.key)
-      const file = path.join(workDir, 'encoded', `${segment.key}.mp4`)
-      const result = await take(segment, dir)
-      await encodeClip(dir, result.marks, file)
-      // The frames are encoded: free the space (/tmp is small on Vercel)
-      if (!options.keepFrames) await rm(dir, { recursive: true, force: true })
-      log(
-        `Recorded ${segment.key}: ${result.seconds.toFixed(1)} s, ${result.frames} frames`
+  const take = async (
+    segment: Segment,
+    dir: string,
+    { page, stage }: { page: Browser; stage: Stage }
+  ) => {
+    if (segment.kind === 'card') {
+      await page.eval(`window.__slide(null, 0, ${total})`)
+      // Cleared at once, so a retake's card fades in again instead of
+      // starting with the last take's text already showing
+      await stage.curtain(false, { title: '' })
+      await stage.curtainText(false, 0)
+      await stage.record(dir)
+      await stage.curtain(false, cardOf(segment.card, segment.key), 300)
+      await stage.curtainText(true, segment.card.holdMs)
+      // The opening card's text leaves before the first slide
+      if (segment.key === 'intro') await stage.curtainText(false, 450)
+    } else if (rhythm.cuts) {
+      // A cut: the slide is there from the clip's first frame and its
+      // words come in; the join blends the next clip in over its end
+      const pictureHere = Boolean(theme.scenePictures[segment.scene.key])
+      const hold =
+        // A picture's own words need time to be read
+        Math.max(segment.scene.holdMs, pictureHere ? PICTURE_HOLD_MS : 0) +
+        // and the next clip's transition covers this one's last moment
+        (segment.index < total - 1 ? TRANSITION_S * 1000 : 0)
+      const scene = { ...segment.scene, holdMs: hold }
+      await page.eval(
+        `window.__slide(${slideOf(scene)}, ${segment.index}, ${total})`
       )
-      recorded.push({
-        key: segment.key,
-        seconds: result.seconds,
-        frames: result.frames
-      })
+      await stage.curtain(true)
+      await stage.record(dir)
+      await stage.change('window.__go()')
+      const captionAt = Math.min(FADE_MS, hold / 3)
+      // A pictured scene carries its words in the picture
+      if (scene.caption && !rhythm.captionInPage && !pictureHere) {
+        await stage.wait(captionAt)
+        await stage.caption({ subtitle: scene.caption })
+        await stage.wait(hold - captionAt)
+      } else {
+        await stage.wait(hold)
+      }
+      const clip = await stage.stop()
+      // Hidden off the record; the next clip starts from rest without it
+      await stage.caption(null)
+      return clip
+    } else {
+      await page.eval(
+        `window.__slide(${slideOf(segment.scene)}, ${segment.index}, ${total})`
+      )
+      await stage.record(dir)
+      // No card: start on the card colour and fade straight in
+      await stage.curtain(false, { title: '' }, 250)
+      // The export fades in over this wait and out over the one after the
+      // caption hides; the words rise in under the fade
+      await stage.curtain(true)
+      await stage.change('window.__go()')
+      await stage.wait(FADE_MS)
+      if (segment.scene.caption && !rhythm.captionInPage)
+        await stage.caption({ subtitle: segment.scene.caption })
+      await stage.wait(segment.scene.holdMs - 2 * FADE_MS)
+      await stage.caption(null)
+      await stage.wait(FADE_MS)
+      await stage.curtain(false, { title: '' }, 150)
     }
-  } finally {
-    await page.close()
+    return stage.stop()
   }
+
+  // Each segment starts from a stage at rest, so they are recorded side by
+  // side, one browser each, and every clip is encoded while the next is
+  // recorded: the same frames, in a fraction of the time.
+  const recorded: Array<RecordedVideo['segments'][number]> = []
+  const encodes: Promise<void>[] = []
+  let failure: unknown = null
+  let next = 0
+  let done = 0
+  const worker = async (n: number) => {
+    const opened = await openStage(n)
+    try {
+      while (failure === null && next < segments.length) {
+        const i = next++
+        const segment = segments[i]!
+        const dir = path.join(workDir, 'clips', segment.key)
+        const file = path.join(workDir, 'encoded', `${segment.key}.mp4`)
+        const result = await take(segment, dir, opened)
+        recorded[i] = {
+          key: segment.key,
+          seconds: result.seconds,
+          frames: result.frames
+        }
+        encodes.push(
+          encodeClip(dir, result.marks, file)
+            .then(async () => {
+              // The frames are encoded: free the space (/tmp is small on Vercel)
+              if (!options.keepFrames)
+                await rm(dir, { recursive: true, force: true })
+              log(
+                `Recorded ${segment.key}: ${result.seconds.toFixed(1)} s, ${result.frames} frames`
+              )
+              options.onProgress?.(++done, segments.length)
+            })
+            .catch(err => {
+              failure ??= err
+            })
+        )
+      }
+    } catch (err) {
+      failure ??= err
+    } finally {
+      await opened.page.close()
+    }
+  }
+  const workers = Math.max(
+    1,
+    Math.min(options.pages ?? recordingPages(), segments.length)
+  )
+  await Promise.all(
+    Array.from({ length: workers }, (_, n) =>
+      worker(n).catch(err => {
+        failure ??= err
+      })
+    )
+  )
+  await Promise.all(encodes)
+  if (failure !== null) throw failure
 
   const master = path.join(workDir, 'master.mp4')
   const clips = recorded.map(s => path.join(workDir, 'encoded', `${s.key}.mp4`))

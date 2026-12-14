@@ -8,6 +8,7 @@ import { parsePage } from '@/lib/pagination'
 import { and, count, desc, eq, ne } from 'drizzle-orm'
 import { env } from '~/env'
 import { isOldNews } from '~/lib/intel/settings'
+import { listWritingExampleImports } from '@/lib/services/writing-examples'
 import { KnowledgeClient } from './knowledge-client'
 import { KnowledgeViews, parseKnowledgeView } from './knowledge-views'
 import { loadNewsletterStories, parseNewsletterQuery } from './newsletter-data'
@@ -95,33 +96,36 @@ export default async function KnowledgePage({
 
   // Not `content`: the full text of every document would ship to the browser,
   // and the list shows only the summary and claims.
-  const docs = await db
-    .select({
-      id: knowledgeDocumentsTable.id,
-      title: knowledgeDocumentsTable.title,
-      sourceType: knowledgeDocumentsTable.sourceType,
-      sourceUrl: knowledgeDocumentsTable.sourceUrl,
-      summary: knowledgeDocumentsTable.summary,
-      keyClaims: knowledgeDocumentsTable.keyClaims,
-      wordCount: knowledgeDocumentsTable.wordCount,
-      publishedAt: knowledgeDocumentsTable.publishedAt,
-      createdAt: knowledgeDocumentsTable.createdAt
-    })
-    .from(knowledgeDocumentsTable)
-    .where(and(eq(knowledgeDocumentsTable.accountId, id), notSitePage))
-    .orderBy(desc(knowledgeDocumentsTable.createdAt))
+  const [docs, writingExampleImports] = await Promise.all([
+    db
+      .select({
+        id: knowledgeDocumentsTable.id,
+        title: knowledgeDocumentsTable.title,
+        sourceType: knowledgeDocumentsTable.sourceType,
+        sourceUrl: knowledgeDocumentsTable.sourceUrl,
+        summary: knowledgeDocumentsTable.summary,
+        keyClaims: knowledgeDocumentsTable.keyClaims,
+        wordCount: knowledgeDocumentsTable.wordCount,
+        publishedAt: knowledgeDocumentsTable.publishedAt,
+        createdAt: knowledgeDocumentsTable.createdAt
+      })
+      .from(knowledgeDocumentsTable)
+      .where(and(eq(knowledgeDocumentsTable.accountId, id), notSitePage))
+      .orderBy(desc(knowledgeDocumentsTable.createdAt)),
+    listWritingExampleImports(id)
+  ])
 
   return (
     <SetupShell
       key="documents"
       account={account}
-      hasSavedData={docs.length > 0}
+      hasSavedData={docs.length > 0 || writingExampleImports.length > 0}
     >
       {views}
       <KnowledgeClient
         accountId={account.id}
-        accountName={account.name}
         initialDocs={docs.map(doc => ({ ...doc, oldNews: isOldNews(doc) }))}
+        initialWritingExampleImports={writingExampleImports}
       />
     </SetupShell>
   )

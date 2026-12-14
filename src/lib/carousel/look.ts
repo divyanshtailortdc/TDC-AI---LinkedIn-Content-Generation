@@ -219,6 +219,8 @@ export async function makeLookSlides(req: {
    * keep it in (a video's buttons cover its lower corners).
    */
   logoCorner?: Exclude<LookCorner, 'none'>
+  /** After each image is made: how many of how many. */
+  onMade?: (done: number, total: number) => void
   abortSignal?: AbortSignal
 }): Promise<
   { slides: LookSlide[]; usage: CallUsage } | { error: string; usage: CallUsage }
@@ -297,9 +299,11 @@ export async function makeLookSlides(req: {
 
   const made: LookSlide[] = new Array(total)
   // The cover first: every other slide is made to match it.
+  let done = 0
   const cover = await one(0, null)
   usage = addUsage(usage, cover.usage)
   made[0] = cover.slide
+  req.onMade?.(++done, total)
   if (req.abortSignal?.aborted) throw new ImageGenerationAbortedError()
   const anchor = cover.slide.image
     ? { image: cover.slide.image.buffer, kind: 'cover' as const }
@@ -312,6 +316,7 @@ export async function makeLookSlides(req: {
         const result = await one(i, anchor)
         usage = addUsage(usage, result.usage)
         made[i] = result.slide
+        req.onMade?.(++done, total)
       })
     )
     if (req.abortSignal?.aborted) throw new ImageGenerationAbortedError()

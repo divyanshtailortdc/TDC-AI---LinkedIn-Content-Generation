@@ -1,0 +1,1 @@
+ALTER TABLE "media_post_jobs" ADD COLUMN "kind" varchar(20) DEFAULT 'post' NOT NULL;

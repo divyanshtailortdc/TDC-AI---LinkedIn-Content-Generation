@@ -27,6 +27,7 @@ import {
   UPLOAD_NOTES_MAX_CHARS,
   uploadFormatOf
 } from '~/lib/media-upload/rules'
+import { closeMediaPostJob } from '~/lib/media-upload/jobs'
 import {
   createPostsFromUpload,
   MediaUploadError
@@ -77,7 +78,9 @@ const inputSchema = z.object({
   intent: z.enum(['draft', 'publish', 'schedule']),
   /** An ISO instant, for schedule. */
   scheduledAt: z.string().max(40).optional(),
-  timezone: z.string().max(100).optional()
+  timezone: z.string().max(100).optional(),
+  /** The writing the posts came from (src/lib/media-upload/jobs.ts): closed once they are saved. */
+  jobId: z.string().uuid().optional()
 })
 
 export type CreateMediaPostsInput = z.input<typeof inputSchema>
@@ -188,6 +191,13 @@ export async function createMediaPosts(
       success: false,
       error: 'The posts could not be created. Please try again.'
     }
+  }
+
+  // Saved: the page no longer picks the writing up again.
+  if (input.jobId) {
+    await closeMediaPostJob(accountId, input.jobId).catch(err =>
+      console.warn('Could not close the media post job:', err)
+    )
   }
 
   // The checks the posts page shows; a failure only leaves them unchecked.

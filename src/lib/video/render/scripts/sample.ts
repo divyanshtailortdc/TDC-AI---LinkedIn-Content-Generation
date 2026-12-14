@@ -8,6 +8,7 @@
  *   pnpm video:sample -- --brand brand.json   { primaryColor, accentColor, backgroundColor, footerText }
  *   pnpm video:sample -- --out reel.mp4       where to write it (default: the temp folder)
  *   pnpm video:sample -- --keep               keep the frames' folder, with each segment's clip
+ *   pnpm video:sample -- --pages 1            browsers recording at once (default: by CPUs)
  *   pnpm video:sample -- --look bold          a look: cards, bold, minimal or photo, or a JSON file
  *   pnpm video:sample -- --look photo --photo a.jpg --photo b.jpg   photos for the photo look
  *   pnpm video:sample -- --format meme --photo a.jpg   a format: slides, kinetic, meme, poster or editorial
@@ -188,6 +189,7 @@ async function main() {
       ffmpeg,
       workDir,
       keepFrames: process.argv.includes('--keep'),
+      ...(option('pages') ? { pages: Number(option('pages')) } : {}),
       log: line => console.log(line)
     })
     await copyFile(video.file, out)

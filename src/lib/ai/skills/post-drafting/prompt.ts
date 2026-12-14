@@ -36,14 +36,21 @@ import type { DraftGenerationResult } from './schema'
 export function renderExemplars(ctx: GenerationContext): string {
   const exemplars = ctx.samplePosts
     .slice()
-    .sort((a, b) => Number(b.performedWell) - Number(a.performedWell))
+    .sort(
+      (a, b) =>
+        Number(b.exampleSource === 'ai-import') -
+          Number(a.exampleSource === 'ai-import') ||
+        Number(b.performedWell) - Number(a.performedWell)
+    )
     .slice(0, 4)
 
   if (exemplars.length === 0) return ''
 
   return exemplars
     .map((s, i) => {
-      const label = s.performedWell
+      const label = s.exampleSource === 'ai-import'
+        ? `Approved writing example ${i + 1}`
+        : s.performedWell
         ? `Example ${i + 1} (performed well${s.engagementNote ? `: ${s.engagementNote}` : ''})`
         : `Example ${i + 1}`
       return `${label}:\n"""\n${s.content}\n"""`
@@ -120,7 +127,7 @@ ${NATURAL_WRITING_RULES}
 BEING FOUND — in search and in AI answers
 ${findabilityRules(style)}
 - On ${platformOf(ctx).name}: ${FORMAT_PLATFORMS[platformOf(ctx).id].discovery}
-${feedback ? `\nREVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them\n${feedback}\n` : ''}${profile ? `\n${profile}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR ACTUALLY WRITES — match the rhythm, structure and idiom of these real posts:\n\n${exemplars}` : ''}`
+${feedback ? `\nREVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them\n${feedback}\n` : ''}${profile ? `\n${profile}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR WRITES — match the voice, rhythm and idiom of these examples. They are style references only: do not reuse their claims, names, numbers or links unless the evidence below supports them.\n\n${exemplars}` : ''}`
 }
 
 /** The approved idea, its evidence, and exactly what to produce. */

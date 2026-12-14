@@ -105,6 +105,48 @@ export async function takeOverAbandonedDraftingClaims(
 }
 
 /**
+ * The idea is no longer being drafted: the reviewer stopped it (stopDrafting)
+ * or another save got there first. Nothing is saved; not a failure to report.
+ */
+export class DraftingStoppedError extends Error {
+  constructor(ideaId: string) {
+    super(`Idea ${ideaId} is no longer being drafted; its post was not saved`)
+    this.name = 'DraftingStoppedError'
+  }
+}
+
+/** Where a drafting idea goes back to: drafted when it has posts, else approved. */
+const handedBackStatus = sql<
+  'approved' | 'drafted'
+>`case when exists (select 1 from ${postDraftsTable} where ${postDraftsTable.ideaId} = ${ideasTable.id}) then 'drafted' else 'approved' end`
+
+/**
+ * Stops drafting the identity's ideas: each one still drafting goes back
+ * (approved, or drafted with the posts it had). A queued idea is then never
+ * drafted, and one part way through has its post dropped at the save
+ * (markIdeaDrafted), so nothing appears after Stop. Ideas already drafted
+ * are left as they are. Returns the ideas stopped.
+ */
+export async function stopDrafting(
+  database: DraftingDb,
+  accountId: string,
+  ideaIds: string[]
+): Promise<Array<{ id: string; runId: string | null; status: string }>> {
+  if (ideaIds.length === 0) return []
+  return database
+    .update(ideasTable)
+    .set({ status: handedBackStatus, updatedAt: new Date() })
+    .where(
+      and(
+        inArray(ideasTable.id, ideaIds),
+        eq(ideasTable.accountId, accountId),
+        eq(ideasTable.status, 'drafting')
+      )
+    )
+    .returning({ id: ideasTable.id, runId: ideasTable.runId, status: ideasTable.status })
+}
+
+/**
  * Hands a claimed idea back after a failed draft, so it can be drafted
  * again: approved, or drafted when it has posts (it was being drafted for
  * more platforms, and those it has stay).
@@ -115,12 +157,7 @@ export async function releaseDraftingClaim(
 ): Promise<void> {
   await database
     .update(ideasTable)
-    .set({
-      status: sql<
-        'approved' | 'drafted'
-      >`case when exists (select 1 from ${postDraftsTable} where ${postDraftsTable.ideaId} = ${ideasTable.id}) then 'drafted' else 'approved' end`,
-      updatedAt: new Date()
-    })
+    .set({ status: handedBackStatus, updatedAt: new Date() })
     .where(and(eq(ideasTable.id, ideaId), eq(ideasTable.status, 'drafting')))
 }
 
@@ -138,9 +175,5 @@ export async function markIdeaDrafted(
     .set({ status: 'drafted', updatedAt: new Date() })
     .where(and(eq(ideasTable.id, ideaId), eq(ideasTable.status, 'drafting')))
     .returning({ id: ideasTable.id })
-  if (updated.length === 0) {
-    throw new Error(
-      `Idea ${ideaId} is no longer being drafted; its post was not saved`
-    )
-  }
+  if (updated.length === 0) throw new DraftingStoppedError(ideaId)
 }

@@ -91,7 +91,8 @@ export async function publishPostNowForActor(
         confirmedNotPublished: options.confirmedNotPublished,
         timezone: zoneOf(options),
         configuredPlatforms: Object.keys(deps.configs),
-        postizConfigured: Boolean(deps.postiz)
+        postizConfigured: Boolean(deps.postiz),
+        bundleConfigured: Boolean(deps.bundle)
       },
       now
     )
@@ -130,7 +131,8 @@ export async function schedulePostForActor(
       confirmedNotPublished: options.confirmedNotPublished,
       timezone: zoneOf(options),
       configuredPlatforms: Object.keys(deps.configs),
-      postizConfigured: Boolean(deps.postiz)
+      postizConfigured: Boolean(deps.postiz),
+      bundleConfigured: Boolean(deps.bundle)
     })
     return { success: true, publication: toPublicationSummary(row) }
   } catch (err) {

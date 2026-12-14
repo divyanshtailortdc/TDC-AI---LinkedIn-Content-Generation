@@ -32,7 +32,16 @@ import {
   type PlatformId
 } from '@/lib/formats'
 import { PlatformMark } from '@/components/platform-mark'
-import { FileText, Mic, Share2, ShieldAlert } from 'lucide-react'
+import {
+  Ban,
+  FileText,
+  ListChecks,
+  Mic,
+  Plus,
+  Share2,
+  ShieldCheck,
+  X
+} from 'lucide-react'
 import { useState } from 'react'
 import { savePreferences, type PreferencesPayload } from './actions'
 import { LearnedStyle, type LearnedStyleValue } from './learned-style'
@@ -44,6 +53,174 @@ const splitList = (value: string) =>
     .split(',')
     .map(s => s.trim())
     .filter(Boolean)
+
+/** Common topics to keep out, offered as one-click chips. */
+const TOPIC_SUGGESTIONS = [
+  'Politics',
+  'Religion',
+  'Competitor pricing',
+  'Unreleased products',
+  'Legal advice',
+  'Medical claims'
+]
+
+/** Common rules, each added as its own line with one click. */
+const RULE_EXAMPLES = [
+  'Never mention client names without approval.',
+  'Always cite a source for statistics.',
+  'No pricing, discounts or offers.',
+  'No financial or investment advice.'
+]
+
+const sameText = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** A panel inside a section: a heading, a hint, then its field. */
+function RulePanel({
+  icon: Icon,
+  title,
+  badge,
+  hint,
+  children
+}: {
+  icon: typeof FileText
+  title: string
+  badge?: React.ReactNode
+  hint?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="border-border bg-background/40 flex min-w-0 flex-col gap-3 rounded-xl border p-4">
+      <div>
+        <div className="flex items-center gap-2">
+          <Icon className="text-muted h-3.5 w-3.5 shrink-0" />
+          <h3 className="text-foreground text-[13px] font-semibold">{title}</h3>
+          {badge}
+        </div>
+        {hint && (
+          <p className="text-muted mt-1 text-xs leading-relaxed">{hint}</p>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Topics to avoid as chips: typed and added with Enter or a comma, removed
+ * with their ×, or added from common suggestions. Kept as the comma list
+ * the form saves.
+ */
+function TopicChips({
+  value,
+  onChange,
+  editing
+}: {
+  value: string
+  onChange: (value: string) => void
+  editing: boolean
+}) {
+  const [draft, setDraft] = useState('')
+  const topics = splitList(value)
+  const has = (topic: string) => topics.some(t => sameText(t, topic))
+  const add = (raw: string) => {
+    const next = splitList(raw).filter(t => !has(t))
+    if (next.length > 0) onChange([...topics, ...next].join(', '))
+    setDraft('')
+  }
+  const remove = (topic: string) =>
+    onChange(topics.filter(t => t !== topic).join(', '))
+  const suggestions = TOPIC_SUGGESTIONS.filter(t => !has(t))
+
+  return (
+    <div className="space-y-3">
+      {topics.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Topics to avoid">
+          {topics.map(topic => (
+            <li
+              key={topic}
+              className="border-border bg-surface text-foreground inline-flex max-w-full items-center gap-1 rounded-full border py-1 pr-1 pl-2.5 text-xs font-medium"
+            >
+              <span className="truncate">{topic}</span>
+              {editing ? (
+                <button
+                  type="button"
+                  onClick={() => remove(topic)}
+                  aria-label={`Remove ${topic}`}
+                  className="text-muted hover:bg-surface-hover hover:text-foreground cursor-pointer rounded-full p-0.5"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : (
+                <span className="w-1" />
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        !editing && <p className="text-muted text-sm">None</p>
+      )}
+
+      {editing && (
+        <>
+          {/* Chrome's autofill read this as a vehicle licence plate and
+              offered to save "politics"; none of these fields are personal
+              details a browser should remember. */}
+          <div className="flex gap-2">
+            <TextField
+              autoComplete="off"
+              value={draft}
+              onChange={e => {
+                const text = e.target.value
+                // A comma (typed or pasted) ends a topic
+                if (text.includes(',')) add(text)
+                else setDraft(text)
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  add(draft)
+                } else if (e.key === 'Backspace' && !draft && topics.length) {
+                  remove(topics[topics.length - 1]!)
+                }
+              }}
+              onBlur={() => add(draft)}
+              placeholder={
+                topics.length ? 'Add another topic' : 'e.g. politics, competitor pricing'
+              }
+              aria-label="Add a topic to avoid"
+            />
+            <button
+              type="button"
+              onClick={() => add(draft)}
+              disabled={!draft.trim()}
+              className="border-border bg-surface text-foreground hover:bg-surface-hover inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add
+            </button>
+          </div>
+          {suggestions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-muted text-[11px]">Common:</span>
+              {suggestions.map(topic => (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() => add(topic)}
+                  className="border-border text-muted hover:text-foreground hover:bg-surface-hover inline-flex cursor-pointer items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-[11px] transition-colors"
+                >
+                  <Plus className="h-3 w-3" />
+                  {topic}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
 
 function Section({
   icon: Icon,
@@ -448,40 +625,81 @@ export function PreferencesForm({
 
       {/* 4. Guardrails */}
       <Section
-        icon={ShieldAlert}
-        title="Things to avoid"
-        description="Kept out of every post."
+        icon={ShieldCheck}
+        title="Preference Rules"
+        description="Guardrails every idea and post follows. A draft that breaks one is flagged in its checks."
       >
-        <div>
-          <label className="text-foreground mb-1 block text-xs font-medium">
-            Topics to avoid
-          </label>
-          {/* Chrome's autofill read this as a vehicle licence plate and
-              offered to save "politics"; none of these fields are personal
-              details a browser should remember. */}
-          <TextField
-            autoComplete="off"
-            value={bannedTopicsInput}
-            onChange={e => setBannedTopicsInput(e.target.value)}
-            placeholder={editing ? 'e.g. politics, competitor pricing' : 'None'}
-          />
-        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <RulePanel
+            icon={Ban}
+            title="Topics to avoid"
+            badge={
+              splitList(bannedTopicsInput).length > 0 && (
+                <span className="bg-surface-hover text-muted rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+                  {splitList(bannedTopicsInput).length}
+                </span>
+              )
+            }
+            hint={
+              editing
+                ? 'Posts never cover these. Press Enter or a comma to add one.'
+                : 'Posts never cover these.'
+            }
+          >
+            <TopicChips
+              value={bannedTopicsInput}
+              onChange={setBannedTopicsInput}
+              editing={editing}
+            />
+          </RulePanel>
 
-        <div>
-          <label className="text-foreground mb-1 block text-xs font-medium">
-            Rules posts must follow (optional)
-          </label>
-          {/* Fixed height (~5 lines); longer notes scroll inside the box
-              rather than clipping or stretching the page. */}
-          <TextArea
-            autoComplete="off"
-            rows={editing ? 4 : 1}
-            maxRows={14}
-            value={complianceNotes}
-            onChange={e => setComplianceNotes(e.target.value)}
-            placeholder={editing ? 'e.g. Never mention client names without approval.' : 'None'}
-            className="scrollbar-visible leading-relaxed"
-          />
+          <RulePanel
+            icon={ListChecks}
+            title="Rules posts must follow"
+            badge={
+              <span className="text-muted text-[10px] font-medium">
+                Optional
+              </span>
+            }
+          >
+            {/* Fixed height (~5 lines); longer notes scroll inside the box
+                rather than clipping or stretching the page. */}
+            <TextArea
+              autoComplete="off"
+              rows={editing ? 4 : 1}
+              maxRows={14}
+              value={complianceNotes}
+              onChange={e => setComplianceNotes(e.target.value)}
+              placeholder={editing ? 'e.g. Never mention client names without approval.' : 'None'}
+              className="scrollbar-visible leading-relaxed"
+              aria-label="Rules posts must follow"
+            />
+            {editing && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-muted text-[11px]">Examples:</span>
+                {RULE_EXAMPLES.filter(
+                  rule =>
+                    !complianceNotes
+                      .split('\n')
+                      .some(line => sameText(line, rule))
+                ).map(rule => (
+                  <button
+                    key={rule}
+                    type="button"
+                    onClick={() =>
+                      setComplianceNotes(current =>
+                        current.trim() ? `${current.trimEnd()}\n${rule}` : rule
+                      )
+                    }
+                    className="border-border text-muted hover:text-foreground hover:bg-surface-hover inline-flex cursor-pointer items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-[11px] transition-colors"
+                  >
+                    <Plus className="h-3 w-3" />
+                    {rule.replace(/\.$/, '')}
+                  </button>
+                ))}
+              </div>
+            )}
+          </RulePanel>
         </div>
       </Section>
     </div>

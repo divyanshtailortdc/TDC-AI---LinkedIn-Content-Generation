@@ -247,40 +247,46 @@ async function runSkillOn<S extends z.ZodType>(opts: {
     })
 
   try {
+    const useAnthropicCache = Boolean(handle.providerOptions?.anthropic)
     const result = await generateText({
       model: handle.model,
-      providerOptions: handle.providerOptions,
-      instructions: opts.cacheInstructions
-        ? blocks.map(content => ({
-            role: 'system' as const,
-            content,
-            providerOptions: EPHEMERAL_CACHE
-          }))
-        : blocks.length === 1
-          ? blocks[0]!
-          : blocks.map(content => ({ role: 'system' as const, content })),
+      ...(handle.providerOptions
+        ? { providerOptions: handle.providerOptions }
+        : {}),
+      instructions:
+        opts.cacheInstructions && useAnthropicCache
+          ? blocks.map(content => ({
+              role: 'system' as const,
+              content,
+              providerOptions: EPHEMERAL_CACHE
+            }))
+          : blocks.length === 1
+            ? blocks[0]!
+            : blocks.map(content => ({ role: 'system' as const, content })),
       prompt:
         opts.images?.length || promptBlocks.length > 1
-        ? [
-            {
-              role: 'user' as const,
-              content: [
-                ...promptBlocks.map((text, i) => ({
-                  type: 'text' as const,
-                  text,
-                  ...(opts.cachePrompt && i < promptBlocks.length - 1
-                    ? { providerOptions: EPHEMERAL_CACHE }
-                    : {})
-                })),
-                ...(opts.images ?? []).map(image => ({
-                  type: 'file' as const,
-                  mediaType: image.mediaType,
-                  data: image.data
-                }))
-              ]
-            }
-          ]
-        : promptBlocks[0]!,
+          ? [
+              {
+                role: 'user' as const,
+                content: [
+                  ...promptBlocks.map((text, i) => ({
+                    type: 'text' as const,
+                    text,
+                    ...(opts.cachePrompt &&
+                    useAnthropicCache &&
+                    i < promptBlocks.length - 1
+                      ? { providerOptions: EPHEMERAL_CACHE }
+                      : {})
+                  })),
+                  ...(opts.images ?? []).map(image => ({
+                    type: 'file' as const,
+                    mediaType: image.mediaType,
+                    data: image.data
+                  }))
+                ]
+              }
+            ]
+          : promptBlocks[0]!,
       output: Output.object({ schema: opts.schema }),
       ...(opts.timeoutMs || opts.abortSignal
         ? {

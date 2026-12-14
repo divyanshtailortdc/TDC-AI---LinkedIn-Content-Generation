@@ -9,6 +9,7 @@ import {
   postMediaTable,
   postRevisionsTable,
   postSlidesTable,
+  postVideosTable,
   publicationsTable,
   ideasTable,
   aiUsageTable
@@ -125,7 +126,8 @@ export async function loadPostsPage(
     revisionCounts,
     slideCounts,
     deletions,
-    usageRows
+    usageRows,
+    readyVideos
   ] = await Promise.all([
     draftIds.length > 0
       ? db
@@ -253,6 +255,27 @@ export async function loadPostsPage(
             )
           )
           .groupBy(aiUsageTable.draftId, aiUsageTable.stage)
+      : Promise.resolve([]),
+    // Each post's ready videos (uploaded, edited or recorded), so its card
+    // can say it has one and how long it is. No link: the card fetches one
+    // as it scrolls into view (/api/posts/[id]/video-preview).
+    draftIds.length > 0
+      ? db
+          .select({
+            draftId: postVideosTable.draftId,
+            durationSeconds: postVideosTable.durationSeconds,
+            width: postVideosTable.width,
+            height: postVideosTable.height
+          })
+          .from(postVideosTable)
+          .where(
+            and(
+              inArray(postVideosTable.draftId, draftIds),
+              eq(postVideosTable.status, 'ready'),
+              isNotNull(postVideosTable.videoUrl)
+            )
+          )
+          .orderBy(desc(postVideosTable.version))
       : Promise.resolve([])
   ])
   const usageByDraft = summarizePostUsage(
@@ -280,6 +303,9 @@ export async function loadPostsPage(
   // Newest version first, so the first row seen for a draft is the one to show.
   const mediaByDraft = new Map<string, (typeof allMedia)[number]>()
   for (const m of allMedia) if (!mediaByDraft.has(m.draftId)) mediaByDraft.set(m.draftId, m)
+  // Newest version first, as with media: the first row seen is the one shown.
+  const videoByDraft = new Map<string, (typeof readyVideos)[number]>()
+  for (const v of readyVideos) if (!videoByDraft.has(v.draftId)) videoByDraft.set(v.draftId, v)
   const mediaFailureByDraft = new Map<string, string>()
   for (const f of failedMedia) {
     const error = (f.metadata as { error?: unknown } | null)?.error
@@ -296,6 +322,7 @@ export async function loadPostsPage(
     }))
 
     const media = mediaByDraft.get(draft.id) || null
+    const video = videoByDraft.get(draft.id) ?? null
 
     return {
       id: draft.id,
@@ -355,6 +382,13 @@ export async function loadPostsPage(
           }
         : null,
       mediaFailure: media ? null : (mediaFailureByDraft.get(draft.id) ?? null),
+      video: video
+        ? {
+            durationSeconds: video.durationSeconds,
+            width: video.width,
+            height: video.height
+          }
+        : null,
       lintFindings: (draft.lintFindings as any[]) || [],
       postedAt: draft.postedAt?.toISOString() ?? null,
       hiddenAt: draft.hiddenAt?.toISOString() ?? null,

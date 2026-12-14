@@ -24,9 +24,11 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
+import { env } from '@/env'
 import { loadGenerationContext } from '~/lib/ai/context'
 import { writeMediaPosts, type MediaAnalysis } from '~/lib/ai/skills/media-post'
 import { withAiSpend } from '~/lib/ai/spend'
+import { EMPTY_USAGE } from '~/lib/ai/usage'
 import {
   canStoreUploads,
   copyStoredFileToDraft,
@@ -45,9 +47,25 @@ import {
   UPLOADED_VIDEO_MODEL_ID,
   UPLOADED_VIDEO_PROVIDER
 } from '~/lib/video/models'
-import { draftColumnsOf, type MediaPostDraft } from './drafts'
+import {
+  draftColumnsOf,
+  type MediaPostDraft,
+  type StructuredMediaPost
+} from './drafts'
+import {
+  clearUploadAnalysisCache,
+  hashNotes,
+  loadUploadAnalysisCache,
+  saveUploadAnalysisCache
+} from './cache'
 import { storedAnalysisFields } from './stored-analysis'
-import { inspectImage, inspectVideo, UnreadableMediaError } from './inspect'
+import { canTranscribe, transcribeVideo, type HeardVideo } from './transcribe'
+import {
+  inspectImage,
+  inspectVideo,
+  probeVideo,
+  UnreadableMediaError
+} from './inspect'
 import {
   linkStatusProblem,
   pageMediaLinks,
@@ -352,12 +370,14 @@ export interface AnalyzeResult {
   media: UploadFacts
   analysis: MediaAnalysis
   posts: MediaPostDraft[]
+  /** Publication-ready structured output per platform. */
+  structuredPosts: StructuredMediaPost[]
   /** Why the video may not suit a platform, by platform. */
   warnings: Partial<Record<PlatformId, string>>
 }
 
 /** The formats to write for: each platform asked for that takes this kind of media. */
-function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
+export function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
   return platforms
     .map(platform => ({ platform, formatId: uploadFormatOf(kind, platform) }))
     .filter(
@@ -367,9 +387,52 @@ function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
 }
 
 /**
- * The AI looks at the upload and writes a post per platform. Charged to the
- * identity's post editing. Throws MediaUploadError for a file it cannot read.
+ * How much of a video's speech is transcribed for its posts: enough for its
+ * message, and inside the route's time limit with the frames and the writing.
  */
+const MEDIA_POST_TRANSCRIBE_SECONDS = 15 * 60
+
+/**
+ * What is said in an uploaded video, for its posts: a product video's
+ * voice-over usually says why each feature matters, which its frames alone
+ * do not. Null when it has no sound or MEDIA_POST_TRANSCRIBE is off; empty
+ * with a note when there is no gateway or it could not be heard (the post is
+ * then written from the frames, as before). Charged to the identity's posts.
+ */
+async function hearVideo(
+  accountId: string,
+  file: string,
+  info: { hasAudio: boolean; durationSeconds: number | null },
+  signal?: AbortSignal
+): Promise<HeardVideo | null> {
+  if (!info.hasAudio || env.MEDIA_POST_TRANSCRIBE === 'off') return null
+  if (!canTranscribe()) {
+    return {
+      text: '',
+      note: 'Not transcribed: transcription needs the AI gateway (AI_GATEWAY_API_KEY).',
+      usage: EMPTY_USAGE
+    }
+  }
+  const heard = await withAiSpend({ source: 'posts', accountId }, () =>
+    transcribeVideo(
+      file,
+      {
+        durationSeconds: info.durationSeconds,
+        maxSeconds: MEDIA_POST_TRANSCRIBE_SECONDS
+      },
+      signal
+    )
+  )
+  if (heard.note) console.info(`Hearing an uploaded video: ${heard.note}`)
+  return heard
+}
+
+/**
+ * The AI looks at the upload (and hears a video's speech) and writes a post
+ * per platform. Charged to the identity's post editing. Throws
+ * MediaUploadError for a file it cannot read.
+ */
+
 export async function analyzeUpload(
   accountId: string,
   input: { uploadId: string; platforms: PlatformId[]; notes: string },
@@ -390,9 +453,14 @@ export async function analyzeUpload(
   context.catch(() => {})
 
   let facts: UploadFacts
-  let pictures
+  let pictures: Awaited<ReturnType<typeof inspectVideo>>['frames'][number]['picture'][]
   let frameTimes: number[] | undefined
   let hasAudio = false
+  let heard: HeardVideo | null = null
+  let precomputedUnderstanding:
+    | { analysis: MediaAnalysis; searchTopics: string[] }
+    | undefined
+  const notesKey = hashNotes(input.notes)
   if (upload.kind === 'image') {
     const image = await inspectImage(await loadStoredBytes(upload.value))
     if (!image)
@@ -413,25 +481,73 @@ export async function analyzeUpload(
     }
     pictures = [image.picture]
   } else {
-    const download = await downloadToTemp(upload.value, abortSignal)
-    try {
-      const video = await inspectVideo(download.file, abortSignal)
+    const cached = await loadUploadAnalysisCache(
+      accountId,
+      input.uploadId,
+      upload.value
+    ).catch((): Awaited<ReturnType<typeof loadUploadAnalysisCache>> => ({
+      artifacts: null,
+      pictures: null,
+      understandingByNotes: {}
+    }))
+    const cachedUnderstanding = cached.understandingByNotes[notesKey]
+
+    if (cached.artifacts && (cachedUnderstanding || cached.pictures)) {
       facts = {
         kind: 'video',
-        width: video.width,
-        height: video.height,
-        durationSeconds: video.durationSeconds,
+        width: cached.artifacts.width,
+        height: cached.artifacts.height,
+        durationSeconds: cached.artifacts.durationSeconds,
         byteSize: upload.byteSize
       }
-      pictures = video.frames.map(f => f.picture)
-      frameTimes = video.frames.map(f => f.atSeconds)
-      hasAudio = video.hasAudio
-    } catch (err) {
-      if (err instanceof UnreadableMediaError)
-        throw new MediaUploadError(err.message)
-      throw err
-    } finally {
-      await download.remove()
+      pictures = cached.pictures ?? []
+      frameTimes = cached.artifacts.frameTimes
+      hasAudio = cached.artifacts.hasAudio
+      heard = {
+        text: cached.artifacts.transcript,
+        note: cached.artifacts.transcriptNote,
+        usage: EMPTY_USAGE
+      }
+      if (cachedUnderstanding) {
+        precomputedUnderstanding = {
+          analysis: cachedUnderstanding.analysis,
+          searchTopics: cachedUnderstanding.searchTopics
+        }
+      }
+    } else {
+      const download = await downloadToTemp(upload.value, abortSignal)
+      try {
+        // Its speech is transcribed while its frames are taken: the posts are
+        // written from what it says as well as what it shows.
+        const info = await probeVideo(download.file, abortSignal)
+        const [video, transcript] = await Promise.all([
+          inspectVideo(download.file, abortSignal),
+          cached.artifacts
+            ? Promise.resolve({
+                text: cached.artifacts.transcript,
+                note: cached.artifacts.transcriptNote,
+                usage: EMPTY_USAGE
+              })
+            : hearVideo(accountId, download.file, info, abortSignal)
+        ])
+        heard = transcript
+        facts = {
+          kind: 'video',
+          width: video.width,
+          height: video.height,
+          durationSeconds: video.durationSeconds,
+          byteSize: upload.byteSize
+        }
+        pictures = video.frames.map(f => f.picture)
+        frameTimes = video.frames.map(f => f.atSeconds)
+        hasAudio = video.hasAudio
+      } catch (err) {
+        if (err instanceof UnreadableMediaError)
+          throw new MediaUploadError(err.message)
+        throw err
+      } finally {
+        await download.remove()
+      }
     }
   }
 
@@ -445,14 +561,42 @@ export async function analyzeUpload(
         height: facts.height,
         durationSeconds: facts.durationSeconds,
         hasAudio,
-        frameTimes
+        frameTimes,
+        transcript: heard?.text ?? '',
+        transcriptNote: heard?.note ?? ''
       },
       pictures,
       targets,
       notes: input.notes,
+      precomputedUnderstanding,
       abortSignal
     })
   )
+
+  if (facts.kind === 'video') {
+    await saveUploadAnalysisCache({
+      accountId,
+      uploadId: input.uploadId,
+      uploadValue: upload.value,
+      artifacts: {
+        width: facts.width,
+        height: facts.height,
+        durationSeconds: facts.durationSeconds,
+        byteSize: facts.byteSize,
+        hasAudio,
+        frameTimes: frameTimes ?? [],
+        transcript: heard?.text ?? '',
+        transcriptNote: heard?.note ?? ''
+      },
+      ...(pictures.length > 0 ? { pictures } : {}),
+      notesKey,
+      understanding: {
+        analysis: result.analysis,
+        searchTopics: result.searchTopics ?? [],
+        updatedAt: Date.now()
+      }
+    }).catch(() => {})
+  }
 
   const warnings: AnalyzeResult['warnings'] = {}
   if (facts.kind === 'video') {
@@ -465,6 +609,7 @@ export async function analyzeUpload(
     media: facts,
     analysis: result.analysis,
     posts: result.posts,
+    structuredPosts: result.structuredPosts,
     warnings
   }
 }
@@ -618,7 +763,9 @@ export async function createPostsFromUpload(
     created.push({ platform: post.platform, draftId })
   }
 
-  if (created.length === input.posts.length)
+  if (created.length === input.posts.length) {
     await deleteStoredImages([upload.value])
+    await clearUploadAnalysisCache(accountId, input.uploadId, upload.value)
+  }
   return created
 }

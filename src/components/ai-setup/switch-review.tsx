@@ -475,7 +475,7 @@ export function SwitchIdentityReview({
 
       <SectionCard
         title="Voice"
-        note={`Settings not listed go back to their defaults. The style learned from ${oldNames} posts is cleared${preview.samplePosts > 0 ? `, and its ${plural(preview.samplePosts, 'sample post')} switched off` : ''}.`}
+        note={`Settings not listed go back to their defaults. The style learned from ${oldNames} posts is cleared${preview.samplePosts > 0 ? `, and its ${plural(preview.samplePosts, 'sample post')} switched off` : ''}${preview.writingExamples > 0 ? `, along with ${plural(preview.writingExamples, 'AI writing example import')}` : ''}.`}
       >
         {voiceRows.length > 0 ? voiceRows : null}
       </SectionCard>
@@ -640,7 +640,7 @@ export function SwitchIdentityReview({
         )}
         <Row
           title="Prompts forget the old history"
-          detail={`New ideas and posts are no longer steered by ${oldNames} past posts, ideas or rejections. Scheduled days serve the new goal.`}
+          detail={`New ideas and posts are no longer steered by ${oldNames} past posts, imported writing examples, ideas or rejections. Scheduled days serve the new goal.`}
         />
         {preview.connections.length > 0 && (
           <Row
@@ -807,6 +807,7 @@ function SwitchResults({
     summary.websitesRemoved > 0 && `${plural(summary.websitesRemoved, 'website')} of ${oldName} removed from the knowledge base`,
     summary.ideasRejected > 0 && `${plural(summary.ideasRejected, 'open idea')} rejected`,
     summary.samplePostsRetired > 0 && `${plural(summary.samplePostsRetired, 'sample post')} switched off`,
+    summary.writingExamplesRetired > 0 && `${plural(summary.writingExamplesRetired, 'AI writing example import')} switched off`,
     summary.insightsCleared > 0 && 'profile insights cleared',
     summary.newslettersRemoved > 0 && `${plural(summary.newslettersRemoved, 'newsletter suggestion')} removed`,
     summary.brandThemeReset && 'brand theme reset',

@@ -203,17 +203,24 @@ function renderExemplars(ctx: GenerationContext, spec: FormatSpec): string {
   const platform = spec.platform
   const exemplars = ctx.samplePosts
     .slice()
-    .sort((a, b) => Number(b.performedWell) - Number(a.performedWell))
+    .sort(
+      (a, b) =>
+        Number(b.exampleSource === 'ai-import') -
+          Number(a.exampleSource === 'ai-import') ||
+        Number(b.performedWell) - Number(a.performedWell)
+    )
     .slice(0, 4)
   if (exemplars.length === 0) return ''
   const fromElsewhere = exemplars.some(s => (s.platform || 'linkedin') !== platform)
   const label = PLATFORMS[platform].label
   const intro = fromElsewhere
-    ? `HOW THIS AUTHOR WRITES — real posts, some written for other platforms. Match the voice and idiom, not their length or layout; this is a ${spec.label}:`
-    : `HOW THIS AUTHOR WRITES ON ${label.toUpperCase()} — match the rhythm, structure and idiom of these real posts:`
+    ? `HOW THIS AUTHOR WRITES — approved writing examples, some written for other platforms. Match the voice and idiom, not their length or layout; this is a ${spec.label}. Use these as style references only, not as evidence for facts or links.`
+    : `HOW THIS AUTHOR WRITES ON ${label.toUpperCase()} — match the rhythm, structure and idiom of these approved writing examples. Use them as style references only, not as evidence for facts or links:`
   return `${intro}\n\n${exemplars
     .map((s, i) => {
-      const tag = s.performedWell
+      const tag = s.exampleSource === 'ai-import'
+        ? `Approved writing example ${i + 1}`
+        : s.performedWell
         ? `Example ${i + 1} (performed well${s.engagementNote ? `: ${s.engagementNote}` : ''})`
         : `Example ${i + 1}`
       return `${tag}:\n"""\n${s.content}\n"""`

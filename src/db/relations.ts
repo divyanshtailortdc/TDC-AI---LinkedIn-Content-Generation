@@ -25,7 +25,8 @@ import {
   runsTable,
   samplePostsTable,
   schedulesTable,
-  voiceConfigsTable
+  voiceConfigsTable,
+  writingExampleImportsTable
 } from './schema'
 
 export const accountsRelations = relations(accountsTable, ({ one, many }) => ({
@@ -35,6 +36,7 @@ export const accountsRelations = relations(accountsTable, ({ one, many }) => ({
   schedule: one(schedulesTable),
   offerings: many(offeringsTable),
   samplePosts: many(samplePostsTable),
+  writingExampleImports: many(writingExampleImportsTable),
   audiences: many(audiencesTable),
   knowledgeSources: many(knowledgeSourcesTable),
   knowledgeDocuments: many(knowledgeDocumentsTable),
@@ -68,6 +70,16 @@ export const samplePostsRelations = relations(samplePostsTable, ({ one }) => ({
     references: [accountsTable.id]
   })
 }))
+
+export const writingExampleImportsRelations = relations(
+  writingExampleImportsTable,
+  ({ one }) => ({
+    account: one(accountsTable, {
+      fields: [writingExampleImportsTable.accountId],
+      references: [accountsTable.id]
+    })
+  })
+)
 
 export const audiencesRelations = relations(audiencesTable, ({ one }) => ({
   account: one(accountsTable, {

@@ -1,8 +1,11 @@
 import { db } from '@/db'
 import { getIdentity } from '@/lib/identity'
 import { getBufferSummary } from '@/lib/publishing/buffer/connection'
+import { getBundleSummary, syncBundleTeam } from '@/lib/publishing/bundle/connection'
+import { connectOptionOf } from '@/lib/publishing/bundle/networks'
 import {
   bufferCallbackMessage,
+  bundleCallbackMessage,
   isCallbackResult,
   postizCallbackMessage
 } from '@/lib/publishing/callback-results'
@@ -10,8 +13,10 @@ import {
   activeProviderOf,
   anyBufferConfig,
   bufferConnectConfig,
+  bundleConfig,
   enabledBufferPlatforms,
   postizConfig,
+  providerChoiceOn,
   publishConfigs
 } from '@/lib/publishing/config'
 import {
@@ -26,6 +31,7 @@ import {
 } from '@/lib/publishing/platform'
 import {
   BUFFER_FLOW,
+  BUNDLE_FLOW,
   PLATFORM_PARAM,
   POSTIZ_FLOW,
   RESULT_PARAM
@@ -33,6 +39,7 @@ import {
 import { getSessionUser } from '@/lib/session'
 import type { Metadata } from 'next'
 import { BufferSection } from './buffer-section'
+import { BundleSection } from './bundle-section'
 import { PostizSection } from './postiz-section'
 import { ProviderSection } from './provider-section'
 
@@ -56,24 +63,34 @@ export default async function IntegrationsSettingsPage({
   // Postiz beside Buffer (docs/POSTIZ.md): only when set up on this server;
   // without it the page is exactly Buffer's, as before.
   const postizOn = postizConfig() !== null
-  const [connections, buffer, query, active, postiz, postizNetworks] = await Promise.all([
+  // Direct connect (Bundle.social, docs/BUNDLE_SOCIAL.md), likewise.
+  const bundle = bundleConfig()
+  const choiceOn = providerChoiceOn()
+  const [connections, buffer, query, active, postiz, postizNetworks, bundleSummary] = await Promise.all([
     // One read with the layout's when both render; none when not set up.
     // With Postiz on, the Buffer card shows Buffer's own connections even
     // while Postiz is active.
     !identity
       ? []
-      : postizOn
+      : choiceOn
         ? getProviderConnections(identity.id, 'buffer')
         : anyConfigured
           ? getCurrentConnections(identity.id)
           : [],
     bufferOn && user ? getBufferSummary(db, user.id) : null,
     searchParams,
-    user ? activeProviderOf(user.id) : ('buffer' as const),
+    user ? activeProviderOf(user.id, identity?.id) : ('buffer' as const),
     postizOn && user
       ? getPostizSummary(db, { userId: user.id, identityId: identity?.id ?? null })
       : null,
-    postizOn && identity ? getProviderConnections(identity.id, 'postiz') : []
+    postizOn && identity ? getProviderConnections(identity.id, 'postiz') : [],
+    // What Bundle lists now (at most every 30 s), so the page never relies on
+    // the saved copy alone; an outage still shows what was read last.
+    bundle && identity && user
+      ? syncBundleTeam(db, { config: bundle }, { userId: user.id, identityId: identity.id })
+          .catch(() => null)
+          .then(() => getBundleSummary(db, { userId: user.id, identityId: identity.id }))
+      : null
   ])
   const bufferConnectable = bufferConnectConfig() !== null
   // The identity's networks published through Buffer: all on the Buffer card.
@@ -101,6 +118,24 @@ export default async function IntegrationsSettingsPage({
       }
     />
   ) : null
+  const bundleNetwork = connectOptionOf(String(query.network ?? ''))
+  const bundleCard = bundle ? (
+    <BundleSection
+      summary={bundleSummary}
+      active={active === 'bundle'}
+      hasIdentity={Boolean(identity)}
+      notice={
+        result && resultPlatform === BUNDLE_FLOW
+          ? {
+              variant:
+                result === 'connected' ? 'success' : result === 'choose_channel' ? 'info' : 'error',
+              message: bundleCallbackMessage(result, bundleNetwork?.label ?? 'The account')
+            }
+          : null
+      }
+    />
+  ) : null
+  const activeCard = active === 'bundle' ? bundleCard : active === 'postiz' ? postizCard : null
   return (
     <div className="space-y-6">
       <p className="text-muted text-xs leading-relaxed">
@@ -114,25 +149,34 @@ export default async function IntegrationsSettingsPage({
           'Set up an identity first: each identity connects its own accounts.'
         )}
       </p>
-      {postizOn && (
+      {choiceOn && identity && (
         <ProviderSection
           active={active}
           providers={[
             { id: 'buffer', available: bufferOn, connected: buffer?.status === 'connected' },
-            { id: 'postiz', available: true, connected: postiz?.status === 'connected' }
+            ...(postizOn
+              ? [{ id: 'postiz' as const, available: true, connected: postiz?.status === 'connected' }]
+              : []),
+            ...(bundle
+              ? [
+                  {
+                    id: 'bundle' as const,
+                    available: true,
+                    connected: (bundleSummary?.accounts ?? []).some(a => a.status === 'ready')
+                  }
+                ]
+              : [])
           ]}
         />
       )}
-      {/* The active provider's card comes first. */}
-      {active === 'postiz' && postizCard}
+      {/*
+        Only the active provider's card: the others keep their accounts but
+        are managed after switching to them above. Buffer shows when it is
+        active, or when the active provider is no longer set up here.
+      */}
+      {activeCard}
       {/* LinkedIn, X, Threads, Facebook and Instagram: one Buffer card for them all. */}
-      {postizOn && active === 'postiz' && bufferOn && (
-        <p className="text-muted -mb-3 text-xs">
-          Buffer is inactive: its accounts stay connected but nothing is
-          published through it until you switch back.
-        </p>
-      )}
-      {bufferOn && (
+      {bufferOn && !activeCard && (
         <BufferSection
           configured={bufferConnectable}
           buffer={buffer}
@@ -149,7 +193,6 @@ export default async function IntegrationsSettingsPage({
           }
         />
       )}
-      {active !== 'postiz' && postizCard}
     </div>
   )
 }
