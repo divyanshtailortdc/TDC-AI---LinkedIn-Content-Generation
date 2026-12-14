@@ -106,6 +106,13 @@ export const MediaImpactSchema = z.object({
     .describe('The demonstrated features it rests on, by name.')
 })
 
+/**
+ * How posts from a piece of media are written, picked from the content:
+ * one fixed shape for every upload read wrong for half of them.
+ */
+export const POST_STYLES = ['showcase', 'story', 'insight'] as const
+export type PostStyle = (typeof POST_STYLES)[number]
+
 /** What the media is for, worked out before any post is written. */
 export const MediaMessageSchema = z.object({
   kind: z
@@ -157,7 +164,125 @@ export const MediaMessageSchema = z.object({
     .array(z.string())
     .describe(
       'Names and data that only make a demo work: a sample company, store or person, test orders, sample addresses, tracking numbers, sample products, prices, discount amounts and codes, placeholder text, and example rules, searches or inputs typed into it ("boots with socks"). Exactly as written in the media. Posts never name or quote these.'
+    ),
+  postStyle: z
+    .enum(POST_STYLES)
+    .describe(
+      'How the posts are best written for this content, chosen from what it is, not by habit. showcase: it presents a product, service or tool with several capabilities (a launch, promo, demo or walkthrough) and the reader should come away knowing what it is and what it does. story: it shows one moment, result, problem solved, event, place or people, or a product doing one thing: told as a short story of what changes for the reader. insight: someone explains an idea, a tip, an opinion or a how-to (a talk, a lesson, a framework): the post makes its own point on the topic, with takeaways.'
     )
+})
+
+/**
+ * What is said in a video, from its transcript, in the model's own words:
+ * posts copied the speech sentence by sentence when written straight from
+ * it, so the speech is understood first and the posts are written from
+ * this. Kept with the post, so Regenerate knows it too. All empty when
+ * nothing was heard.
+ */
+export const MediaSpokenSchema = z.object({
+  intent: z
+    .string()
+    .describe(
+      'What the speaker wants the viewer to understand, believe or do, in one sentence of your own words. Empty when there is no transcript.'
+    ),
+  ideas: z
+    .array(z.string())
+    .describe(
+      'The core ideas said in it, most important first, one per item, each a short sentence in your own words (never its sentences); facts, figures and names exactly as said. At most six. Empty when there is no transcript.'
+    ),
+  takeaways: z
+    .array(z.string())
+    .describe(
+      'What the audience can take away or apply from it, one per item, in your own words; only what follows from what is said. At most four. Empty when there is no transcript.'
+    )
+})
+
+/** The primary video archetype, used to tailor understanding and storytelling. */
+export const VIDEO_ARCHETYPES = [
+  'product_demo',
+  'educational',
+  'talking_head',
+  'promotional',
+  'visual_story',
+  'mixed'
+] as const
+export type VideoArchetype = (typeof VIDEO_ARCHETYPES)[number]
+
+/** Concrete visual observation across one or more keyframes (scene-level). */
+export const VisualSceneSchema = z.object({
+  frames: z
+    .array(z.number())
+    .describe('1-based frame numbers belonging to this visual scene or beat.'),
+  setting: z
+    .string()
+    .describe('Where the scene takes place or what UI/environment is shown.'),
+  subjects: z
+    .array(z.string())
+    .describe('People, products, objects or interface elements visible.'),
+  actions: z
+    .array(z.string())
+    .describe(
+      'What happens, changes or is demonstrated visually (vital when dialogue is minimal).'
+    ),
+  visualText: z
+    .array(z.string())
+    .describe('On-screen titles, captions, UI labels or OCR text read in these frames.')
+})
+
+/** Structured multimodal visual synthesis beyond a one-line summary. */
+export const VisualInsightsSchema = z.object({
+  videoFormat: z
+    .enum(VIDEO_ARCHETYPES)
+    .describe(
+      'product_demo: software/physical product shown in action. educational: tutorial, tip, framework or explanation. talking_head: speaker addressing camera. promotional: launch, campaign, offer or event promo. visual_story: minimal/no dialogue where visuals carry the narrative. mixed: combines formats.'
+    ),
+  scenes: z
+    .array(VisualSceneSchema)
+    .describe('Up to 8 distinct visual scenes or narrative beats in sequence.'),
+  visualTakeaways: z
+    .array(z.string())
+    .describe(
+      'What the visuals alone communicate (proof, craft, transformation, emotion, workflow) even without audio.'
+    )
+})
+
+/** Content-strategist synthesis combining visuals, speech, notes and brand context. */
+export const VideoStrategySchema = z.object({
+  coreMessage: z
+    .string()
+    .describe('The single sharpest message this video is communicating.'),
+  objective: z
+    .string()
+    .describe('What the video aims to achieve for the business and viewer.'),
+  painPoints: z
+    .array(z.string())
+    .describe('Audience frustrations or problems this video speaks to.'),
+  keyInsights: z
+    .array(z.string())
+    .describe('Valuable, non-obvious insights derived from the video.'),
+  keyBenefits: z
+    .array(z.string())
+    .describe(
+      'Concrete outcomes or benefits supported by what the video demonstrates or says.'
+    ),
+  recommendedAngles: z
+    .array(
+      z.object({
+        angle: z.string().describe('Distinct storytelling or marketing angle.'),
+        targetAudience: z.string().describe('Who this angle resonates with most.'),
+        whyItWorks: z
+          .string()
+          .describe('Why this angle stops the scroll without retelling the video.')
+      })
+    )
+    .describe('2 to 3 strong, original content angles tailored to the brand.')
+})
+
+/** Grounded excerpt from the account's own Knowledge Base. */
+export const MediaKnowledgeNoteSchema = z.object({
+  title: z.string().max(200),
+  url: z.string().max(2_000).nullable(),
+  excerpt: z.string().max(1_000)
 })
 
 export const MediaAnalysisSchema = z.object({
@@ -182,9 +307,69 @@ export const MediaAnalysisSchema = z.object({
     .describe(
       'What cannot be told from the media alone (who someone is, where or when it is, what is said), so the posts do not claim it.'
     ),
+  spoken: MediaSpokenSchema.describe(
+    "What is said in the video, from its transcript when one is given, understood before any post is written. Every field empty when there is no transcript."
+  ),
   message: MediaMessageSchema.describe(
     'What the media is for, worked out from all of the above, the notes and the author\'s details, before any post is written.'
+  ),
+  visualInsights: VisualInsightsSchema.optional().describe(
+    'Scene-by-scene visual breakdown (objects, actions, demonstrations, on-screen text) for multimodal video understanding.'
+  ),
+  strategy: VideoStrategySchema.optional().describe(
+    'Content strategist synthesis: core message, objective, audience pain points, key insights, key benefits and candidate storytelling angles.'
   )
+})
+
+/**
+ * A fact found on the web about a video's topic (./research), word for word
+ * from the page or search result it came from: outside evidence a post may
+ * add to the video's message, credited to its source.
+ */
+export const MediaResearchNoteSchema = z.object({
+  source: z.string().max(200),
+  url: z.string().max(2_000),
+  quote: z.string().max(1_000)
+})
+
+/**
+ * A hashtag seen on recent posts about a video's topic (./research), and in
+ * how many of the search results it was: what people tag the topic with now.
+ */
+export const MediaHashtagInUseSchema = z.object({
+  tag: z.string().max(60),
+  uses: z.number().int().min(1)
+})
+
+/**
+ * The analysis as kept with a post: what the model said about the media,
+ * what was heard in its transcript, and the research/knowledge found for it,
+ * so checks, the fix pass and Regenerate may use the same evidence.
+ */
+export const StoredMediaAnalysisSchema = MediaAnalysisSchema.extend({
+  transcript: z.string().optional(),
+  research: z.array(MediaResearchNoteSchema).max(10).optional(),
+  hashtagsInUse: z.array(MediaHashtagInUseSchema).max(20).optional(),
+  knowledge: z.array(MediaKnowledgeNoteSchema).max(6).optional(),
+  /**
+   * Its posts were written from the video as a reference (its topic and
+   * message, a fresh take) rather than about what it demonstrates: Regenerate
+   * and the checks hold them to that, not to covering every feature.
+   */
+  fromReference: z.boolean().optional()
+})
+
+/** A video looked at and understood, before research and before any post. */
+export const MediaUnderstandingSchema = z.object({
+  analysis: MediaAnalysisSchema.extend({
+    visualInsights: VisualInsightsSchema,
+    strategy: VideoStrategySchema
+  }),
+  searchTopics: z
+    .array(z.string())
+    .describe(
+      "2 to 3 short search phrases (2 to 4 words each) for the video's wider topic and the audience's field, as people search and tag them (\"ecommerce customer experience\", \"order tracking\"): never a product, brand or person's name from the video."
+    )
 })
 
 export const MediaPostItemSchema = z.object({
@@ -194,7 +379,13 @@ export const MediaPostItemSchema = z.object({
   angle: z
     .string()
     .describe(
-      "Written before the post, never posted: the plan. This post's main message in a sentence (the reader's business problem or opportunity, and why it matters), then the sections it has, strongest first, each with the outcome it names and the features that make it happen, then the business impact it closes on and the next step its call to action asks for."
+      "Written before the post, never posted: the plan. This post's main message in a sentence (the reader's business problem, opportunity, or what changes for them), from its own perspective rather than the media's opening, wording or order, then the sections or groups it covers, strongest first, each with the outcome it names and the features that make it happen, then the business impact it closes on and the next step its call to action asks for."
+    ),
+  keyBenefits: z
+    .array(z.string())
+    .optional()
+    .describe(
+      '2 to 4 concrete audience benefits highlighted in this platform post, grounded in the video.'
     ),
   hook: z.string().describe('The opening line(s) that stop the scroll.'),
   body: z
@@ -282,18 +473,17 @@ export const ReelSchema = z.object({
 /** The posts and, for a short video, its moments. */
 export const MediaReelPostSchema = MediaPostSchema.extend({ reel: ReelSchema })
 
+export type VisualScene = z.infer<typeof VisualSceneSchema>
+export type VisualInsights = z.infer<typeof VisualInsightsSchema>
+export type VideoStrategy = z.infer<typeof VideoStrategySchema>
+export type MediaKnowledgeNote = z.infer<typeof MediaKnowledgeNoteSchema>
 export type Reel = z.infer<typeof ReelSchema>
 export type MediaFeature = z.infer<typeof MediaFeatureSchema>
 export type MediaImpact = z.infer<typeof MediaImpactSchema>
 export type MediaMessage = z.infer<typeof MediaMessageSchema>
-/**
- * The analysis as the app keeps it: the model's, plus what is said in the
- * media (its transcript), which the app adds after the model answers, so
- * the fix pass, the checks and Regenerate read the same evidence.
- */
-export const StoredMediaAnalysisSchema = MediaAnalysisSchema.extend({
-  transcript: z.string().optional()
-})
+export type MediaSpoken = z.infer<typeof MediaSpokenSchema>
+export type MediaResearchNote = z.infer<typeof MediaResearchNoteSchema>
+export type MediaHashtagInUse = z.infer<typeof MediaHashtagInUseSchema>
 export type MediaAnalysis = z.infer<typeof StoredMediaAnalysisSchema>
 export type MediaPostItem = z.infer<typeof MediaPostItemSchema>
 export type MediaPostOutput = z.infer<typeof MediaPostSchema>

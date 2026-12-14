@@ -28,11 +28,19 @@ function upgraded(value: unknown): unknown {
   if (!message || typeof message !== 'object') return value
   const features = (message as { features?: unknown }).features
   return {
+    // Kept before what is said was transcribed (2026-12-11): nothing heard.
+    spoken: { intent: '', ideas: [], takeaways: [] },
     ...value,
     message: {
       industry: '',
       stakes: '',
       impact: [],
+      // Kept before the style was picked from the content (2026-12-11):
+      // written as its posts were then.
+      postStyle:
+        (value as { fromReference?: unknown }).fromReference === true
+          ? 'insight'
+          : 'story',
       ...message,
       features: Array.isArray(features)
         ? features.map(f =>
@@ -72,6 +80,7 @@ export function analysisFromSummary(summary: string): MediaAnalysis {
     visibleText: [],
     mood: '',
     uncertain: [],
+    spoken: { intent: '', ideas: [], takeaways: [] },
     message: {
       kind: 'other',
       subject: '',
@@ -82,7 +91,8 @@ export function analysisFromSummary(summary: string): MediaAnalysis {
       value: '',
       features: [],
       impact: [],
-      scaffolding: []
+      scaffolding: [],
+      postStyle: 'story'
     }
   }
 }

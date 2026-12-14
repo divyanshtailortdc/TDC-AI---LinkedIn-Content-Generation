@@ -6,6 +6,7 @@ import {
 } from '~/lib/media-upload/drafts'
 import { runLinter, wholeTermPattern } from '~/lib/lint/run-linter'
 import {
+  countListLines,
   countSequenceOpenings,
   findFeatureSheetPhrases,
   findInterfaceNarration,
@@ -38,7 +39,7 @@ import {
   collectLinkSources
 } from '../post-drafting/guard'
 import { featureGroups, groupsToCover } from './features'
-import { ROOMY_TARGET_CHARS } from './prompt'
+import { ROOMY_TARGET_CHARS, SHOWCASE_LIST_LINES, styleOf } from './prompt'
 import type { MediaAnalysis, MediaFeature } from './schema'
 
 /**
@@ -77,7 +78,29 @@ export interface MediaCheckContext {
    * a post naming one is claiming what the media does not show.
    */
   unverified?: readonly MediaFeature[]
+  /**
+   * What is said in the video, when it was transcribed for this writing
+   * (not kept with the post: Regenerate has analysis.spoken instead).
+   */
+  transcript?: string
 }
+
+/** A transcript this long is speech a post could read back; shorter is a line or two. */
+const TRANSCRIPT_SPEECH_WORDS = 30
+/** Words in a row from the speech that mean the post reads it back. */
+const TRANSCRIPT_COPIED_WORDS = 6
+/** Words in a row from the speech that make the hook the video's own line. */
+const TRANSCRIPT_HOOK_COPIED_WORDS = 5
+/** Words in a row from a video's captions that make the hook its title card. */
+const CAPTION_HOOK_COPIED_WORDS = 5
+
+/** What the analysis says was said: ideas and takeaways, as evidence for a post. */
+const spokenTextOf = (analysis: MediaAnalysis) =>
+  [
+    analysis.spoken?.intent ?? '',
+    ...(analysis.spoken?.ideas ?? []),
+    ...(analysis.spoken?.takeaways ?? [])
+  ].filter(Boolean)
 
 /**
  * The linter's warnings that send a post back. Its errors always do; its
@@ -102,6 +125,10 @@ const FIX_WARNINGS = new Set([
   'filler_phrase',
   'repeated_cta'
 ])
+
+/** Longer than this, or more words than MADE_UP_HASHTAG_WORDS, a tag is made up for the post. */
+const MADE_UP_HASHTAG_CHARS = 24
+const MADE_UP_HASHTAG_WORDS = 3
 
 /** Hashtags that tell a feed nothing about the post or who it is for. */
 const GENERIC_HASHTAGS = new Set([
@@ -273,6 +300,17 @@ function capabilityEvidenceOf(check: MediaCheckContext): string {
     ...analysis.visibleText,
     ...analysis.message.features.flatMap(f => [f.name, f.shown]),
     analysis.transcript ?? '',
+    ...(analysis.visualInsights?.scenes.flatMap(s => [
+      s.setting,
+      ...s.subjects,
+      ...s.actions,
+      ...s.visualText
+    ]) ?? []),
+    ...(analysis.visualInsights?.visualTakeaways ?? []),
+    ...(analysis.strategy?.keyBenefits ?? []),
+    ...(analysis.knowledge ?? []).map(k => `${k.title} ${k.excerpt}`),
+    ...spokenTextOf(analysis),
+    check.transcript ?? '',
     check.notes
   ]
     .filter(Boolean)
@@ -338,7 +376,13 @@ function figureSourcesOf(check: MediaCheckContext): string {
     check.notes,
     check.analysis.transcript ?? '',
     ...check.analysis.visibleText,
-    ...check.analysis.details
+    ...check.analysis.details,
+    ...spokenTextOf(check.analysis),
+    // What research found on its topic, credited in the post.
+    ...(check.analysis.research ?? []).map(r => r.quote),
+    // Verified facts from the account's own Knowledge Base.
+    ...(check.analysis.knowledge ?? []).map(k => k.excerpt),
+    check.transcript ?? ''
   ]
     .filter(Boolean)
     .join('\n')
@@ -659,7 +703,16 @@ export function mediaPostProblems(
   // lead demonstrations, and each group of the rest, not every feature.
   const roomy = spec.limits.targetChars >= ROOMY_TARGET_CHARS && !isShort
   const groups = groupsToCover(message.features)
-  if (roomy && demonstrating && groups.length > 0) {
+  const style = styleOf(analysis)
+  // A product showcase lists its features a line each (SHOWCASE_RULES).
+  const showcase = style === 'showcase' && !isShort
+  // An insight post makes its own point, not the video's tour.
+  if (
+    roomy &&
+    style !== 'insight' &&
+    demonstrating &&
+    groups.length > 0
+  ) {
     const missing = missingFeatures(prose, message.features)
     if (missing.length > 0) {
       problems.push(
@@ -708,10 +761,22 @@ export function mediaPostProblems(
   if (!skipped.has('feature_sheet')) {
     const limits = FEATURE_SHEET_LIMITS
     const runs = listRunsOf(draft.body)
+    const listLines = countListLines(draft.body)
     const loose = runs.find(run => !run.heading && run.items.length > limits.listLines)
     if (loose) {
       problems.push(
         `It is a list of ${loose.items.length} points, one under another, with nothing leading into it, which reads like a feature sheet. Lead into it with one line that names what the reader can do ("With <capability>, you can:"), keep it to ${limits.itemsPerSection} lines, each the feature and what it means for their business.`
+      )
+    }
+    if (showcase) {
+      if (listLines > SHOWCASE_LIST_LINES) {
+        problems.push(
+          `It lists ${listLines} feature lines. Keep at most ${SHOWCASE_LIST_LINES}, one per group of what the ${thing} demonstrates, folding supporting features into the line they belong with.`
+        )
+      }
+    } else if (style === 'story' && listLines > limits.listLines && !loose) {
+      problems.push(
+        `It is a list of ${listLines} points, one under another, which reads like a feature sheet. Tell it in short paragraphs, one per thing the ${thing} changes for the reader, or keep at most ${limits.listLines} lines, each an outcome in a sentence.`
       )
     }
     const crowded = runs.find(run => run.heading && run.items.length > limits.itemsPerSection)
@@ -792,6 +857,16 @@ export function mediaPostProblems(
         `It repeats ${retold.length} of the ${thing}'s captions word for word (${quoted(retold.slice(0, 3))}). Say what they add up to, in your own words.`
       )
     }
+    // A video's own opening (its title card or a caption) is not the post's.
+    const captionHook =
+      kind === 'video'
+        ? longestSharedRun(draft.hook, analysis.visibleText)
+        : { length: 0, text: '' }
+    if (captionHook.length >= CAPTION_HOOK_COPIED_WORDS) {
+      problems.push(
+        `The hook "${captionHook.text}" is the video's own caption. Open with your own take on what it means for the reader, not the video's words.`
+      )
+    }
     const noteWords = notes.trim().split(/\s+/).filter(Boolean).length
     if (noteWords >= NOTES_SCRIPT_WORDS) {
       const copied = longestSharedRun(prose, [notes])
@@ -801,13 +876,32 @@ export function mediaPostProblems(
         )
       }
     }
-    // A post is not the video's transcript.
-    const transcript = analysis.transcript?.trim() ?? ''
+    // A post is not the video's transcript: keep only its facts and figures.
+    const checkSpeech = check.transcript?.trim() ?? ''
+    const storedSpeech = analysis.transcript?.trim() ?? ''
+    const transcript = checkSpeech || storedSpeech
     if (transcript) {
-      const spoken = longestSharedRun(prose, [transcript])
-      if (spoken.length >= NOTES_COPIED_WORDS) {
+      const speechWords = transcript.split(/\s+/).length
+      const hookCopied =
+        speechWords >= TRANSCRIPT_SPEECH_WORDS
+          ? longestSharedRun(draft.hook, [transcript])
+          : { length: 0, text: '' }
+      const copied = longestSharedRun(prose, [transcript])
+      if (hookCopied.length >= TRANSCRIPT_HOOK_COPIED_WORDS) {
         problems.push(
-          `"${spoken.text}" is the ${thing}'s voice-over read out word for word. Use what it says as evidence, and say what it means for the reader in your own words.`
+          `The hook "${hookCopied.text}" is the video's own words. Open with your own take on what matters to the reader, not a line from the video.`
+        )
+      } else if (
+        checkSpeech &&
+        speechWords >= TRANSCRIPT_SPEECH_WORDS &&
+        copied.length >= TRANSCRIPT_COPIED_WORDS
+      ) {
+        problems.push(
+          `"${copied.text}" is what is said in the video, word for word. Say the idea in your own words, from your own angle; keep only its facts and figures.`
+        )
+      } else if (copied.length >= NOTES_COPIED_WORDS) {
+        problems.push(
+          `"${copied.text}" is the ${thing}'s voice-over read out word for word. Use what it says as evidence, and say what it means for the reader in your own words.`
         )
       }
     }
@@ -873,6 +967,10 @@ export function mediaPostProblems(
       problems.push(
         'It has no call to action. Close, in cta, with one next step that follows from the post: the action the call-to-action rules name, or a question the reader can answer from their own work.'
       )
+    } else if (!showcase && !draft.cta.includes('?')) {
+      problems.push(
+        'It does not end on a question. Close, in cta, with one question the reader can answer from their own work, following from the post.'
+      )
     }
     // A product the media demonstrates, grouped for a reader who skims: the
     // outcomes under headings, or the features as bullets, not paragraphs
@@ -880,7 +978,13 @@ export function mediaPostProblems(
     const structured =
       headingsOf(draft.body).length >= 2 ||
       listRunsOf(draft.body).reduce((n, run) => n + run.items.length, 0) >= 2
-    if (demonstrating && groups.length >= 2 && !structured && !skipped.has('feature_sheet')) {
+    if (
+      demonstrating &&
+      style === 'showcase' &&
+      groups.length >= 2 &&
+      !structured &&
+      !skipped.has('feature_sheet')
+    ) {
       problems.push(
         `It tells what the ${thing} demonstrates in running paragraphs. Lay it out for a reader who skims: one line leading in ("With <capability>, you can:"), then three to five lines that each open on a feature's name and a colon and say what it does and what that means for their business.`
       )
@@ -913,6 +1017,22 @@ export function mediaPostProblems(
   ) {
     problems.push(
       `None of the hashtags (${draft.hashtags.map(t => `#${t}`).join(' ')}) names what the post is about (${message.subject.trim()}). Lead with the capability or the product as people search for it, then the industry.`
+    )
+  }
+
+  // A long compound made up for this post is followed by no one.
+  const inUse = new Set(
+    (check.analysis.hashtagsInUse ?? []).map(h => h.tag.toLowerCase())
+  )
+  const madeUp = draft.hashtags.filter(
+    tag =>
+      !inUse.has(tag.toLowerCase()) &&
+      (tag.length > MADE_UP_HASHTAG_CHARS ||
+        (tag.match(/\p{Ll}\p{Lu}/gu) ?? []).length + 1 > MADE_UP_HASHTAG_WORDS)
+  )
+  if (!casual && madeUp.length > 0) {
+    problems.push(
+      `${quoted(madeUp.map(t => `#${t}`))} ${madeUp.length === 1 ? 'is a hashtag' : 'are hashtags'} nobody follows. Use established tags people search for this topic and field${inUse.size > 0 ? ', from the hashtags in use listed with the media' : ''}.`
     )
   }
 

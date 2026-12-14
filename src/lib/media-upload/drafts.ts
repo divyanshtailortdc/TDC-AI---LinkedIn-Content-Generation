@@ -1,7 +1,7 @@
 import { FORMATS, type FormatId } from '@/lib/formats'
 import { overLimitMessage, type PostText } from '@/lib/formats/text'
-import type { PlatformId } from '@/lib/platforms'
-import { formatHashtags } from '@/lib/post-text'
+import { getPlatform, type PlatformId } from '@/lib/platforms'
+import { formatHashtags, toPlatformText } from '@/lib/post-text'
 
 /**
  * One platform's post made from uploaded media, as the Create from media page
@@ -24,6 +24,68 @@ export interface MediaPostDraft {
 
 /** Longest a YouTube title may be. */
 export const VIDEO_TITLE_MAX = 100
+
+/**
+ * Publication-ready structured output returned alongside each MediaPostDraft
+ * so downstream consumers get the complete ready-to-post caption and strategy
+ * metadata while preserving full compatibility with existing draft editors.
+ */
+export interface StructuredMediaPost {
+  platform: PlatformId
+  content: string
+  hook: string
+  summary: string
+  contentAngle: string
+  keyBenefits: string[]
+  callToAction: string
+  hashtags: string[]
+}
+
+/**
+ * Formats a MediaPostDraft into its complete publication-ready caption
+ * (hook, body, call to action, and formatted hashtags, normalized for the platform).
+ */
+export function publicationContentOf(
+  draft: Pick<
+    MediaPostDraft,
+    'platform' | 'hook' | 'body' | 'cta' | 'hashtags'
+  >
+): string {
+  const spec = getPlatform(draft.platform)
+  const tags = formatHashtags(draft.hashtags).join(' ')
+  return [
+    toPlatformText(draft.hook, spec),
+    toPlatformText(draft.body, spec),
+    toPlatformText(draft.cta, spec),
+    tags
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** Builds the structured strategic output object for a generated draft. */
+export function toStructuredMediaPost(
+  draft: MediaPostDraft,
+  meta: {
+    summary: string
+    contentAngle?: string
+    keyBenefits?: readonly string[]
+  }
+): StructuredMediaPost {
+  return {
+    platform: draft.platform,
+    content: publicationContentOf(draft),
+    hook: draft.hook,
+    summary: meta.summary.trim(),
+    contentAngle: (meta.contentAngle ?? '').trim(),
+    keyBenefits: (meta.keyBenefits ?? [])
+      .map(b => b.trim())
+      .filter(Boolean)
+      .slice(0, 6),
+    callToAction: draft.cta,
+    hashtags: draft.hashtags
+  }
+}
 
 /**
  * A video format's (YouTube Short's) posted text is its caption, kept in the

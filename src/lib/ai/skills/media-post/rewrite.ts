@@ -16,8 +16,10 @@ import { addUsage, EMPTY_USAGE, type CallUsage } from '../../usage'
 import { toDraft } from './guard'
 import {
   buildInstructions,
+  postStyleBlock,
   renderAnalysis,
-  renderPlatformBlock
+  renderPlatformBlock,
+  styleOf
 } from './prompt'
 import { mediaPostProblems, type MediaCheckContext } from './quality'
 import {
@@ -177,7 +179,14 @@ export function buildRewritePrompt(
     "AUTHOR'S NOTES",
     renderNotes(input.notes),
     '',
-    renderPlatformBlock(ctx, draft.platform, draft.formatId, kind),
+    ...postStyleBlock(styleOf(input.analysis)),
+    renderPlatformBlock(
+      ctx,
+      draft.platform,
+      draft.formatId,
+      kind,
+      styleOf(input.analysis)
+    ),
     '',
     'THE POST AS IT STANDS',
     renderPost(draft),

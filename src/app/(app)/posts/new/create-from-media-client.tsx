@@ -14,8 +14,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   CalendarClock,
+  Check,
   CheckCircle2,
   Clapperboard,
+  Copy,
   ExternalLink,
   Eye,
   Film,
@@ -52,10 +54,12 @@ import {
   captionOf,
   mediaPostProblem,
   postTextOf,
+  publicationContentOf,
   VIDEO_TITLE_MAX,
   withRewrittenPart,
   type MediaPostDraft,
-  type MediaPostPart
+  type MediaPostPart,
+  type StructuredMediaPost
 } from '~/lib/media-upload/drafts'
 import {
   UPLOAD_MAX_BYTES,
@@ -113,6 +117,7 @@ type MediaFacts = {
 type Generated = {
   media: MediaFacts
   analysis: MediaAnalysis
+  structuredPosts?: StructuredMediaPost[]
   warnings: Partial<Record<PlatformId, string>>
 }
 
@@ -1198,10 +1203,16 @@ export function CreateFromMediaClient({
                       Tick a platform to write its post.
                     </p>
                   )}
-                  {shownDrafts.map(draft => (
+                  {shownDrafts.map(draft => {
+                    const meta = generated.structuredPosts?.find(
+                      s => s.platform === draft.platform
+                    )
+                    return (
                     <PostEditor
                       key={`${draft.platform}-${generation}-${cardResets[draft.platform] ?? 0}`}
                       draft={draft}
+                      contentAngle={meta?.contentAngle}
+                      keyBenefits={meta?.keyBenefits}
                       choice={choiceOf(draft.platform)}
                       kind={generated.media.kind}
                       warning={generated.warnings[draft.platform] ?? null}
@@ -1224,7 +1235,8 @@ export function CreateFromMediaClient({
                         }
                       }}
                     />
-                  ))}
+                    )
+                  })}
 
                   {shownDrafts.length > 0 && (
                     <section className="border-border bg-surface sticky bottom-3 z-10 rounded-2xl border p-4 shadow-md">
@@ -1364,6 +1376,18 @@ export function AnalysisCard({
       <p className="text-foreground text-sm leading-relaxed">
         {analysis.summary}
       </p>
+      {analysis.strategy?.coreMessage && (
+        <p className="text-muted mt-2 text-xs">
+          <span className="text-foreground font-semibold">Core message:</span>{' '}
+          {analysis.strategy.coreMessage}
+        </p>
+      )}
+      {analysis.spoken?.intent && (
+        <p className="text-muted mt-1.5 text-xs">
+          <span className="text-foreground font-semibold">Spoken intent:</span>{' '}
+          {analysis.spoken.intent}
+        </p>
+      )}
       {analysis.details.length > 0 && (
         <ul className="mt-3 flex flex-wrap gap-1.5">
           {analysis.details.slice(0, 12).map((detail, i) => (
@@ -1407,6 +1431,8 @@ export function AnalysisCard({
  */
 export function PostEditor({
   draft,
+  contentAngle,
+  keyBenefits,
   choice,
   kind,
   warning,
@@ -1419,6 +1445,8 @@ export function PostEditor({
   onChange
 }: {
   draft: MediaPostDraft
+  contentAngle?: string
+  keyBenefits?: string[]
   choice: PlatformChoice
   kind: UploadKind
   warning: string | null
@@ -1433,6 +1461,7 @@ export function PostEditor({
   onChange: (next: MediaPostDraft) => void
 }) {
   const id = useId()
+  const [copied, setCopied] = useState(false)
   // While a part is written again, that part (or, for the whole post,
   // every field) waits for it; the other fields can still be edited.
   const busy = rewriting !== null
@@ -1505,6 +1534,27 @@ export function PostEditor({
         <Button
           variant="secondary"
           size="sm"
+          onClick={() => {
+            const full = publicationContentOf(draft)
+            if (!full) return
+            void navigator.clipboard?.writeText(full).then(() => {
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1800)
+            })
+          }}
+          disabled={!captionOf(draft)}
+          title="Copy the publication-ready caption"
+        >
+          {copied ? (
+            <Check aria-hidden className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <Copy aria-hidden className="h-3.5 w-3.5" />
+          )}
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={() => onRewrite('post')}
           disabled={disabled || busy}
           loading={rewriting === 'post'}
@@ -1526,6 +1576,24 @@ export function PostEditor({
         </span>
       </header>
       <div className="space-y-3 p-4">
+        {(contentAngle || (keyBenefits && keyBenefits.length > 0)) && (
+          <div className="bg-background border-border rounded-xl border px-3 py-2 text-xs">
+            {contentAngle && (
+              <p className="text-muted">
+                <span className="text-foreground font-semibold">Angle:</span>{' '}
+                {contentAngle}
+              </p>
+            )}
+            {keyBenefits && keyBenefits.length > 0 && (
+              <p className="text-muted mt-1">
+                <span className="text-foreground font-semibold">
+                  Key benefits:
+                </span>{' '}
+                {keyBenefits.join(' · ')}
+              </p>
+            )}
+          </div>
+        )}
         {rewritten && !busy && (
           <p
             role="status"
