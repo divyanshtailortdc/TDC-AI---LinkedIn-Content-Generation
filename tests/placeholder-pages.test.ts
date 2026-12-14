@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
+  looksLikeBotCheck,
   looksLikeMissingProfilePage,
   looksLikePlaceholderPage,
   scrapeWithDeps
@@ -58,6 +59,51 @@ describe('looksLikePlaceholderPage', () => {
       )
     )
     assert.equal(looksLikePlaceholderPage('Acme', article), false)
+  })
+})
+
+describe('looksLikeBotCheck', () => {
+  it('catches Cloudflare and similar bot checks', () => {
+    // What Jina Reader returned for https://www.medicaleshop.com/ on 2026-12-10.
+    assert.ok(
+      looksLikeBotCheck(
+        'Just a moment...',
+        '## www.medicaleshop.com\n\n## Performing security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.'
+      )
+    )
+    assert.ok(looksLikeBotCheck('Attention Required! | Cloudflare', article))
+    assert.ok(looksLikeBotCheck('Are you a robot?', article))
+    assert.ok(
+      looksLikeBotCheck(
+        'www.example.com',
+        'Checking if the site connection is secure. Enable JavaScript and cookies to continue.'
+      )
+    )
+  })
+
+  it('keeps ordinary pages, other error pages and articles about bot checks', () => {
+    assert.equal(
+      looksLikeBotCheck(
+        'Medicaleshop : Homecare equipment and medical supplies Store',
+        article
+      ),
+      false
+    )
+    assert.equal(looksLikeBotCheck('404 Not Found', 'Not found.'), false)
+    assert.equal(
+      looksLikeBotCheck(
+        'Just a moment: why pausing before you post matters',
+        article
+      ),
+      false
+    )
+    assert.equal(
+      looksLikeBotCheck(
+        'How Cloudflare bot checks work',
+        `The page says it is performing security verification. ${article}`
+      ),
+      false
+    )
   })
 })
 
