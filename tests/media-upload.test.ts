@@ -417,7 +417,7 @@ describe('media-post prompt', () => {
     assert.ok(instructions.includes(MEDIA_TRUTH_RULES))
   })
 
-  it('works out the message and every feature, checked, ranked and grouped, then tells it as a story', () => {
+  it('works out the message, every feature and why it matters to the business, then writes a marketing post', () => {
     const instructions = buildInstructions(ctx)
     assert.ok(instructions.includes(MEDIA_MESSAGE_RULES))
     assert.ok(instructions.includes(MEDIA_WRITING_RULES))
@@ -427,24 +427,55 @@ describe('media-post prompt', () => {
     assert.match(MEDIA_MESSAGE_RULES, /scaffolding/)
     assert.match(MEDIA_MESSAGE_RULES, /A feature is a capability, not a control/)
     assert.match(MEDIA_MESSAGE_RULES, /give the numbers of the frames it can be seen in/)
-    assert.match(MEDIA_MESSAGE_RULES, /Rank them: the one to three lead demonstrations/)
+    assert.match(MEDIA_MESSAGE_RULES, /Rank the features: the one to three lead demonstrations/)
     assert.match(MEDIA_MESSAGE_RULES, /Group them by the outcome they serve/)
-    assert.match(MEDIA_WRITING_RULES, /Tell it as a short story for the reader, not a feature list or a manual/)
-    assert.match(MEDIA_WRITING_RULES, /Carry both the main message and what the media demonstrates, by priority/)
+    // The why, before a word of a post.
+    assert.match(MEDIA_MESSAGE_RULES, /Then work out the why, which is what the posts are written from/)
+    assert.match(MEDIA_MESSAGE_RULES, /what that does for their business \(value:/)
+    assert.match(MEDIA_MESSAGE_RULES, /The stakes: what the problem costs the audience's business/)
+    assert.match(MEDIA_MESSAGE_RULES, /The impact: what everything demonstrated adds up to for the business, by area/)
+    assert.match(MEDIA_WRITING_RULES, /Write an independent marketing post, with the media as its evidence, never its transcript/)
+    assert.match(MEDIA_WRITING_RULES, /Lead with the reader's business/)
+    assert.match(MEDIA_WRITING_RULES, /Explain the why behind every feature the post names/)
+    assert.match(MEDIA_WRITING_RULES, /Carry the main message and what the media demonstrates, by priority/)
+    assert.match(MEDIA_WRITING_RULES, /never one by one in the order they appear/)
     assert.match(MEDIA_WRITING_RULES, /Never more than three things in one sentence/)
-    assert.match(MEDIA_WRITING_RULES, /Turn features into benefits/)
-    assert.match(MEDIA_WRITING_RULES, /One main message per post, said once/)
-    assert.match(MEDIA_WRITING_RULES, /at most three lines/)
-    assert.match(MEDIA_WRITING_RULES, /Never narrate it/)
+    assert.match(MEDIA_WRITING_RULES, /Say what it all adds up to: the business impact/)
+    assert.match(MEDIA_WRITING_RULES, /Never describe the interface/)
+    assert.match(MEDIA_WRITING_RULES, /One main message, said once/)
+    assert.match(MEDIA_WRITING_RULES, /Never narrate the media/)
     assert.match(MEDIA_WRITING_RULES, /never walk through it in order/)
+    assert.match(MEDIA_WRITING_RULES, /most important first, since a platform that allows few keeps the first: the product's own name/)
     assert.match(MEDIA_TRUTH_RULES, /only when the analysis lists it with the frames it is in/)
     assert.match(MEDIA_TRUTH_RULES, /integrations, analytics, automation, AI, real-time updates/)
-    assert.match(MEDIA_TRUTH_RULES, /how common, costly or important a problem or a moment is/)
+    assert.match(MEDIA_TRUTH_RULES, /never through how common, costly or important a problem or a moment is in general/)
+    assert.match(MEDIA_TRUTH_RULES, /never as a measured, promised or guaranteed result/)
     assert.match(MEDIA_TRUTH_RULES, /never tie it to the author's other offerings or industry/)
-    // Every post ends on a question, not a generic one.
-    assert.match(instructions, /CLOSING QUESTION\nEnd every post on one closing question, in cta/)
-    // The goal's action is offered only where the media fits it.
-    assert.match(instructions, /the question may steer toward/)
+    // Every post ends on a call to action, never a generic one or an invented offer.
+    assert.match(instructions, /CALL TO ACTION\nEnd every post with one call to action, in cta, after the conclusion/)
+    assert.match(instructions, /no free trial, demo, call, audit, discount/)
+    // With no approved examples, there is no quality bar block.
+    assert.doesNotMatch(instructions, /THE QUALITY BAR/)
+  })
+
+  it("holds posts to the author's approved examples, the voice to their own posts", () => {
+    const own = { ...ctx.samplePosts[0]!, id: 'own', content: 'Our own post about stock counts.' }
+    const approved = {
+      ...own,
+      id: 'import:0',
+      content: `Your tracking page is a sales channel.\n\nWhy it matters\n• Buyers stay with your brand.\n\n${'More detail. '.repeat(400)}`,
+      exampleSource: 'ai-import' as const
+    }
+    const instructions = buildInstructions({ ...ctx, samplePosts: [approved, own] })
+    assert.match(instructions, /THE QUALITY BAR\nPosts the author approved as the standard to reach/)
+    assert.match(instructions, /Approved example 1:\n"""\nYour tracking page is a sales channel\./)
+    // Cut at a paragraph, marked.
+    assert.match(instructions, /\[…\]\n"""/)
+    assert.match(instructions, /Take nothing else from them/)
+    // The voice block holds the author's own post, not the approved one.
+    const voice = instructions.split('THE QUALITY BAR')[0]!
+    assert.match(voice, /Our own post about stock counts\./)
+    assert.doesNotMatch(voice, /Your tracking page is a sales channel/)
   })
 
   it("describes a video's frames, its unheard sound and each platform's rules", () => {
@@ -468,10 +499,12 @@ describe('media-post prompt', () => {
     assert.match(prompt, /where the picture holds still/)
     assert.match(prompt, /read them for its message .*never to retell them/)
     assert.match(prompt, /cannot hear/)
+    assert.doesNotMatch(prompt, /WHAT IS SAID IN IT/)
     assert.match(prompt, /ending with "message"/)
     assert.match(prompt, /write "angle" before the hook/)
-    // The LinkedIn shape is LinkedIn's alone.
-    assert.doesNotMatch(prompt, /Shape:/)
+    // The marketing shapes are for roomy formats; short ones have no room for headings.
+    assert.doesNotMatch(prompt, /Shape when/)
+    assert.match(prompt, /There is no room for the rest, nor for headings or lists/)
     assert.match(prompt, /Our new warehouse in Leeds/)
     assert.match(prompt, /PLATFORM: x \(X post, posted with the video\)/)
     assert.match(prompt, /under 280 characters as X counts them/)
@@ -490,9 +523,32 @@ describe('media-post prompt', () => {
     assert.match(prompt, /Never write a URL/)
     assert.doesNotMatch(prompt, /visualIdea/)
     assert.match(prompt, /altText: what the image shows/)
+    // A roomy caption gets the lighter marketing shape.
+    assert.match(prompt, /Shape when the analysis' kind is product or explainer: the hook/)
   })
 
-  it('gives a LinkedIn post a story shape and room for each group; shorter platforms the main message', () => {
+  it("gives the model a video's speech as its own words, never to retell", () => {
+    const prompt = buildPrompt(ctx, {
+      media: {
+        kind: 'video',
+        width: 1920,
+        height: 1080,
+        durationSeconds: 65,
+        hasAudio: true,
+        frameTimes: [1.5],
+        transcript: 'Carrier pages send your customers away. Track360 keeps them on your brand.'
+      },
+      targets: [{ platform: 'linkedin', formatId: 'linkedin.post' }],
+      notes: ''
+    })
+    assert.match(prompt, /Its speech was transcribed for you/)
+    assert.doesNotMatch(prompt, /which you cannot hear/)
+    assert.match(prompt, /WHAT IS SAID IN IT \(transcribed\)\n"""\nCarrier pages send your customers away\. Track360 keeps them on your brand\.\n"""/)
+    assert.match(prompt, /usually where it says why/)
+    assert.match(prompt, /Never quote them at length, retell them in order/)
+  })
+
+  it('gives a LinkedIn product post the marketing shape and room for each group; shorter platforms the main message', () => {
     const prompt = buildPrompt(ctx, {
       media: { kind: 'video', width: 1920, height: 1080, durationSeconds: 65, hasAudio: true, frameTimes: [1.5] },
       targets: [
@@ -501,15 +557,24 @@ describe('media-post prompt', () => {
       ],
       notes: ''
     })
-    assert.match(prompt, /Shape: the hook \(a moment or problem the reader knows/)
-    assert.match(prompt, /one short paragraph per group of what the media demonstrates, strongest first/)
-    assert.match(prompt, /never end on one that only adds one more thing the product does/)
-    assert.match(prompt, /no closing line that sums the post up or says the main message again/)
+    // The shape of the post the author holds up as the standard (2026-12-14).
+    assert.match(prompt, /Shape when the analysis' kind is product or explainer, in this order:\n1\. Hook, two short paragraphs, complete before "more": first, the reader's customer at the point in their journey this capability changes/)
+    assert.match(prompt, /then the opportunity, as one question about what the reader's business could gain/)
+    assert.match(prompt, /2\. The introduction: one line naming the capability as a buyer would search for it/)
+    assert.match(prompt, /3\. Positioning: one sentence on how the product goes further than readers expect from it/)
+    assert.match(prompt, /4\. What it lets them do: one line leading in \("With <capability>, you can:"\), then one line per lead or supporting feature, three to five in all/)
+    assert.match(prompt, /5\. The result: one sentence on what it all adds up to/)
+    assert.match(prompt, /6\. The push: two short lines that land the main message in new words/)
+    assert.match(prompt, /the hook's two questions and "The result\?" are wanted, not the habits warned against above/)
+    assert.match(prompt, /<lead-in line>:\n\n<Feature Name>: <what it does, and what that means for their business>/)
+    assert.match(prompt, /When the features serve clearly different outcomes, the lines may sit under two or three short headings instead/)
+    assert.match(prompt, /Opening: for a product or explainer, the hook in the shape below; for anything else, a specific moment/)
+    assert.match(prompt, /Shape for anything else \(a moment, an announcement, other media\)/)
     assert.match(prompt, /Coverage: the main message, and every lead and supporting feature in the analysis, by group/)
-    assert.match(prompt, /Each supporting feature gets a clause or a short sentence inside its group's paragraph, never a paragraph or a bullet of its own; minor ones stay out/)
-    assert.match(prompt, /up to about 1690 characters; it never gets there by listing more/)
+    assert.match(prompt, /a supporting feature gets a short line of its own or shares one with the lead it belongs with; minor ones stay out/)
+    assert.match(prompt, /up to about 1950 characters; it never gets there by listing more/)
     assert.match(prompt, /Coverage: the main message, made concrete by the lead demonstration \(two at most\)/)
-    assert.match(prompt, /each with the frames it is in, its rank and its group/)
+    assert.match(prompt, /its benefit, its value to the business, its rank and its group\) and what they add up to/)
     assert.doesNotMatch(prompt, /moment worth watching for/)
     assert.match(prompt, /one per item in the hashtags field/)
   })
@@ -526,6 +591,8 @@ describe('media-post prompt', () => {
         subject: 'Track360 tracking pages',
         problem: 'Carrier sites send customers away.',
         audience: 'Online store owners',
+        industry: 'ecommerce',
+        stakes: 'A buyer sent to a carrier site is a buyer the store stops talking to.',
         value: 'Customers track orders without leaving the store.',
         features: [
           {
@@ -533,6 +600,7 @@ describe('media-post prompt', () => {
             frames: [6, 7, 9],
             shown: 'Caption "Check it on mobile before you publish." over a phone-width page',
             benefit: 'Check the page on a phone before it goes live',
+            value: 'No customer meets a broken page',
             priority: 'supporting',
             group: 'Nothing goes live unchecked',
             terms: ['mobile', 'phone']
@@ -542,9 +610,17 @@ describe('media-post prompt', () => {
             frames: [4],
             shown: 'Logo, colour and font controls',
             benefit: 'The page looks like the store',
+            value: '',
             priority: 'lead',
             group: 'Looks like your own store',
             terms: ['brand']
+          }
+        ],
+        impact: [
+          {
+            area: 'brand',
+            outcome: 'The store stays in front of the buyer after the sale.',
+            basis: 'Brand styling'
           }
         ],
         scaffolding: ['Northwind Outfitters']
@@ -560,7 +636,13 @@ describe('media-post prompt', () => {
     assert.match(prompt, /Problem it addresses: Carrier sites send customers away\./)
     assert.match(
       prompt,
-      /What it demonstrates, by the outcome for the audience, strongest first \(only these are capabilities of the product\):\n- Looks like your own store:\n  - Brand styling \[lead; frame 4\]: The page looks like the store\. Shown: Logo, colour and font controls\.\n- Nothing goes live unchecked:\n  - Mobile preview \[supporting; frames 6-7, 9\]: Check the page on a phone before it goes live\. Shown: Caption "Check it on mobile before you publish\." over a phone-width page\./
+      /What it demonstrates, by the outcome for the audience, strongest first \(only these are capabilities of the product\):\n- Looks like your own store:\n  - Brand styling \[lead; frame 4\]: The page looks like the store\. Shown: Logo, colour and font controls\.\n- Nothing goes live unchecked:\n  - Mobile preview \[supporting; frames 6-7, 9\]: Check the page on a phone before it goes live\. For the business: No customer meets a broken page\. Shown: Caption "Check it on mobile before you publish\." over a phone-width page\./
+    )
+    assert.match(prompt, /Why it matters to their business: A buyer sent to a carrier site is a buyer the store stops talking to\./)
+    assert.match(prompt, /Their industry: ecommerce/)
+    assert.match(
+      prompt,
+      /What it adds up to for the business \(as what it makes possible, never a promised result\):\n- Brand: The store stays in front of the buyer after the sale\. \(from: Brand styling\)/
     )
     assert.match(prompt, /Demo scaffolding \(never name these\):\n- Northwind Outfitters/)
     assert.match(prompt, /Our launch video/)

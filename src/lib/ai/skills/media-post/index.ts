@@ -44,6 +44,21 @@ export interface MediaPostResult {
 }
 
 /**
+ * Longest transcript kept with the analysis (and so with a saved post, for
+ * Regenerate): about ten minutes of speech, well inside what a post's
+ * stored analysis may hold.
+ */
+const TRANSCRIPT_KEPT_CHARS = 8000
+
+/** What is said in the media as kept: spaces folded, cut at a word. */
+function keptTranscript(text: string | undefined): string {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim()
+  return t.length > TRANSCRIPT_KEPT_CHARS
+    ? t.slice(0, TRANSCRIPT_KEPT_CHARS).replace(/\s+\S*$/, '')
+    : t
+}
+
+/**
  * How far a post is from going out as it should: each failed check counts
  * one, a post over its platform's limit (which cannot be published) far
  * more, and an empty one most. A rewrite is kept only when it scores lower.
@@ -55,11 +70,13 @@ function scoreOf(draft: MediaPostDraft, problems: readonly string[]): number {
 }
 
 /**
- * Skill: an uploaded image (or a video's frames) and the platforms picked in;
- * what the media shows and what it is for, and a post for each platform
- * written from it, out. Each post is checked (./quality: its platform's
- * limit, invented claims, retelling the video, advert language, repeated
- * wording, demo sample data, the closing question); those that fail get one
+ * Skill: an uploaded image (or a video's frames, and what is said in it) and
+ * the platforms picked in; what the media shows, what it is for and why it
+ * matters to the audience's business, and a post for each platform written
+ * from it, out. Each post is checked (./quality: its platform's limit,
+ * invented claims and promised results, retelling the video or describing
+ * its screens, advert language, repeated wording, demo sample data, the
+ * call to action, a product post's grouping); those that fail get one
  * rewrite, kept only where it is better. What is still long after that is
  * left for the user to cut, and the page says so.
  * Throws SkillError when the model cannot be reached or answers nothing usable.
@@ -92,13 +109,21 @@ export async function writeMediaPosts(input: {
     abortSignal: input.abortSignal
   })
   let usage = written.usage
-  // Each feature held to the frames it names: one no frame shows is a guess,
-  // taken out here and caught if a post names it.
-  const { analysis, unverified } = verifiedAnalysis(
+  // Each feature held to the frames it names: one no frame shows (and
+  // neither the notes nor the voice-over name) is a guess, taken out here
+  // and caught if a post names it.
+  const transcript = keptTranscript(input.media.transcript)
+  const verified = verifiedAnalysis(
     written.output.analysis,
     input.pictures.length,
-    input.notes
+    [input.notes, transcript].filter(Boolean).join('\n')
   )
+  const unverified = verified.unverified
+  // What is said goes with the analysis: the fix pass, the checks and
+  // Regenerate read the same evidence the first call did.
+  const analysis: MediaAnalysis = transcript
+    ? { ...verified.analysis, transcript }
+    : verified.analysis
   let posts = input.targets.map(t =>
     toDraft(t.platform, t.formatId, itemFor(written.output.posts, t.platform), {
       kind,

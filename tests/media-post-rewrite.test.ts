@@ -50,6 +50,8 @@ const analysis: MediaAnalysis = {
     subject: 'Track360 tracking pages',
     problem: 'Carrier tracking sites send customers away after the sale.',
     audience: 'Online store owners',
+    industry: 'ecommerce',
+    stakes: 'A buyer on a carrier site is a buyer the store stops talking to.',
     value: 'Customers check their order on a page that looks like the store.',
     features: [
       {
@@ -57,9 +59,17 @@ const analysis: MediaAnalysis = {
         frames: [6],
         shown: 'A phone-width page',
         benefit: 'Check the page on a phone before it goes live',
+        value: 'No customer meets a broken page',
         priority: 'lead',
         group: 'Nothing goes live unchecked',
         terms: ['mobile']
+      }
+    ],
+    impact: [
+      {
+        area: 'customer_experience',
+        outcome: 'Buyers get their answer on a page that works on their phone.',
+        basis: 'Mobile preview'
       }
     ],
     scaffolding: ['Northwind Outfitters']
@@ -217,7 +227,7 @@ describe('what a post from media keeps of its media', () => {
   })
 
   it('reads an analysis kept before features were ranked, grouped and tied to frames', () => {
-    const { frames: _f, priority: _p, group: _g, ...feature } =
+    const { frames: _f, priority: _p, group: _g, value: _v, ...feature } =
       analysis.message.features[0]!
     const kept = {
       ...analysis,
@@ -242,6 +252,24 @@ describe('what a post from media keeps of its media', () => {
       message: { ...analysis.message, features: undefined, benefits: ['x'] }
     }
     assert.deepStrictEqual(parseMediaAnalysis(older)?.message.features, [])
+  })
+
+  it('reads an analysis kept before the business layer, and keeps what was said', () => {
+    const { industry: _i, stakes: _s, impact: _m, ...message } = analysis.message
+    const kept = {
+      ...analysis,
+      message: {
+        ...message,
+        features: message.features.map(({ value: _v, ...f }) => f)
+      }
+    }
+    const read = parseMediaAnalysis(kept)!
+    assert.deepStrictEqual(
+      [read.message.industry, read.message.stakes, read.message.impact, read.message.features[0]!.value],
+      ['', '', [], '']
+    )
+    const heard = { ...analysis, transcript: 'Carrier pages send your customers away.' }
+    assert.strictEqual(parseMediaAnalysis(heard)?.transcript, heard.transcript)
   })
 })
 
@@ -272,14 +300,14 @@ describe('media-post rewrite prompt', () => {
   it("asks for a new body alone, within the room the rest leaves", () => {
     const prompt = buildRewritePrompt(ctx, { ...base, part: 'body' })
     assert.match(prompt, /Write a new body for this post, and only the body/)
-    assert.match(prompt, /without asking it or ending on another question/)
+    assert.match(prompt, /end on the conclusion that leads into the call to action, without making the call itself/)
     assert.match(prompt, /The rest of the post takes \d+ characters, so the body must stay under \d+/)
     const noCta = buildRewritePrompt(ctx, {
       ...base,
       draft: draft({ cta: '' }),
       part: 'body'
     })
-    assert.match(noCta, /end on one closing question/)
+    assert.match(noCta, /end on the conclusion and then one call to action/)
   })
 
   it('asks for the whole post, with what the author wants changed', () => {

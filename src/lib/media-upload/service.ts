@@ -24,6 +24,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
+import { env } from '@/env'
 import { loadGenerationContext } from '~/lib/ai/context'
 import { writeMediaPosts, type MediaAnalysis } from '~/lib/ai/skills/media-post'
 import { withAiSpend } from '~/lib/ai/spend'
@@ -47,7 +48,13 @@ import {
 } from '~/lib/video/models'
 import { draftColumnsOf, type MediaPostDraft } from './drafts'
 import { storedAnalysisFields } from './stored-analysis'
-import { inspectImage, inspectVideo, UnreadableMediaError } from './inspect'
+import { canTranscribe, transcribeVideo } from './transcribe'
+import {
+  inspectImage,
+  inspectVideo,
+  probeVideo,
+  UnreadableMediaError
+} from './inspect'
 import {
   linkStatusProblem,
   pageMediaLinks,
@@ -357,7 +364,7 @@ export interface AnalyzeResult {
 }
 
 /** The formats to write for: each platform asked for that takes this kind of media. */
-function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
+export function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
   return platforms
     .map(platform => ({ platform, formatId: uploadFormatOf(kind, platform) }))
     .filter(
@@ -366,9 +373,42 @@ function targetsFor(kind: UploadKind, platforms: readonly PlatformId[]) {
     )
 }
 
+/** Most of a video's speech heard for a post: LinkedIn's longest video. */
+const POST_TRANSCRIBE_MAX_SECONDS = 600
+
 /**
- * The AI looks at the upload and writes a post per platform. Charged to the
- * identity's post editing. Throws MediaUploadError for a file it cannot read.
+ * What is said in an uploaded video, for its posts: a product video's
+ * voice-over usually says why each feature matters, which its frames alone
+ * do not. Empty when it has no sound, when MEDIA_POST_TRANSCRIBE is off or
+ * there is no gateway, or when it could not be heard (the post is then
+ * written from the frames, as before). Charged to the identity's posts.
+ */
+async function hearVideo(
+  accountId: string,
+  file: string,
+  info: { hasAudio: boolean; durationSeconds: number | null },
+  signal?: AbortSignal
+): Promise<string> {
+  if (!info.hasAudio || env.MEDIA_POST_TRANSCRIBE === 'off' || !canTranscribe())
+    return ''
+  const heard = await withAiSpend({ source: 'posts', accountId }, () =>
+    transcribeVideo(
+      file,
+      {
+        durationSeconds: info.durationSeconds,
+        maxSeconds: POST_TRANSCRIBE_MAX_SECONDS
+      },
+      signal
+    )
+  )
+  if (heard.note) console.info(`Hearing an uploaded video: ${heard.note}`)
+  return heard.text
+}
+
+/**
+ * The AI looks at the upload (and hears a video's speech) and writes a post
+ * per platform. Charged to the identity's post editing. Throws
+ * MediaUploadError for a file it cannot read.
  */
 export async function analyzeUpload(
   accountId: string,
@@ -393,6 +433,7 @@ export async function analyzeUpload(
   let pictures
   let frameTimes: number[] | undefined
   let hasAudio = false
+  let transcript = ''
   if (upload.kind === 'image') {
     const image = await inspectImage(await loadStoredBytes(upload.value))
     if (!image)
@@ -415,7 +456,13 @@ export async function analyzeUpload(
   } else {
     const download = await downloadToTemp(upload.value, abortSignal)
     try {
-      const video = await inspectVideo(download.file, abortSignal)
+      // Its frames are taken while its speech is heard.
+      const info = await probeVideo(download.file, abortSignal)
+      const [video, heard] = await Promise.all([
+        inspectVideo(download.file, abortSignal),
+        hearVideo(accountId, download.file, info, abortSignal)
+      ])
+      transcript = heard
       facts = {
         kind: 'video',
         width: video.width,
@@ -445,7 +492,8 @@ export async function analyzeUpload(
         height: facts.height,
         durationSeconds: facts.durationSeconds,
         hasAudio,
-        frameTimes
+        frameTimes,
+        transcript
       },
       pictures,
       targets,

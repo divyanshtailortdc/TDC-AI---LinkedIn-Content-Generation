@@ -102,7 +102,7 @@ function renderTask(draft: MediaPostDraft, part: MediaPostPart, kind: string) {
     case 'hook':
       return [
         'Write a new hook for this post, and only the hook: a different opening from the current one, not the same words reworded.',
-        `The body, ${hasCta ? 'the closing question ' : ''}and the hashtags stay exactly as they are and follow it, so the hook must lead into the body as it stands, must not say what the body already says, and must follow every rule above for an opening${
+        `The body, ${hasCta ? 'the call to action ' : ''}and the hashtags stay exactly as they are and follow it, so the hook must lead into the body as it stands, must not say what the body already says, and must follow every rule above for an opening${
           spec.limits.foldChars
             ? `, a complete thought within ${spec.limits.foldChars} characters`
             : ''
@@ -112,12 +112,12 @@ function renderTask(draft: MediaPostDraft, part: MediaPostPart, kind: string) {
     case 'body': {
       const { used, room } = bodyRoom(draft)
       return [
-        "Write a new body for this post, and only the body: the text between the hook and the closing question. Say it differently from the current body, not the same sentences reworded, and keep the post's point.",
-        `The hook, ${hasCta ? 'the closing question ' : ''}and the hashtags stay exactly as they are, so the body must follow from the hook without repeating it${
+        "Write a new body for this post, and only the body: the text between the hook and the call to action. Say it differently from the current body, not the same sentences reworded, and keep the post's point.",
+        `The hook, ${hasCta ? 'the call to action ' : ''}and the hashtags stay exactly as they are, so the body must follow from the hook without repeating it${
           hasCta
-            ? ', and lead to the closing question without asking it or ending on another question'
-            : ', and end on one closing question'
-        }. It covers what the platform's rules above ask a post to cover, made concrete by what the ${kind} shows.`,
+            ? ', and end on the conclusion that leads into the call to action, without making the call itself or ending on another question'
+            : ', and end on the conclusion and then one call to action'
+        }. It covers what the platform's rules above ask a post to cover, in the shape they give, made concrete by what the ${kind} shows and why it matters to the reader's business.`,
         `No hashtags in it. The rest of the post takes ${used} characters, so the body must stay under ${room}.`,
         'Return the body alone, in "body".'
       ].join(' ')
@@ -141,7 +141,7 @@ function renderPost(draft: MediaPostDraft): string {
     isShort ? block('Title', draft.title) : null,
     block('Hook', draft.hook),
     block('Body', draft.body),
-    block('Call to action (the closing question)', draft.cta),
+    block('Call to action', draft.cta),
     `Hashtags: ${tags.length > 0 ? tags.join(' ') : '(none)'}`
   ]
     .filter(Boolean)

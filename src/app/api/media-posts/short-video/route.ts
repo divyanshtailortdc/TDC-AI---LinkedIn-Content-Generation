@@ -1,23 +1,22 @@
 import { requireIdentityId } from '@/lib/identity'
 import { PLATFORM_IDS, type PlatformId } from '@/lib/platforms'
-import { publicErrorMessage } from '@/lib/public-error'
 import { getSessionUser } from '@/lib/session'
 import { z } from 'zod'
-import { SkillError } from '~/lib/ai/run-skill'
+import { jobErrorMessage, startShortVideoJob } from '~/lib/media-upload/jobs'
 import {
   SHORT_VIDEO_MAX_FILES,
   UPLOAD_NOTES_MAX_CHARS
 } from '~/lib/media-upload/rules'
 import { MediaUploadError } from '~/lib/media-upload/service'
-import { analyzeShortVideo } from '~/lib/video/edit/service'
 
 /**
- * Short video, step two: the AI looks at every uploaded clip and photo
- * together, writes a post for each platform picked and picks the video's
- * moments; the page gets the first edit to change. Nothing is stored.
- *
- * A route handler so it can be stopped: when the browser aborts, the model
- * call and ffmpeg are cancelled. next.config.ts deploys ffmpeg with it.
+ * Short video, step two: starts the AI looking at every uploaded clip and
+ * photo together, writing a post for each platform picked and picking the
+ * video's moments, and answers at once with the job
+ * (src/lib/media-upload/jobs.ts). The planning runs after the answer, in
+ * this function, so it carries on when the user leaves the page; the page
+ * follows it at /api/media-posts/jobs and gets the first edit to change.
+ * Nothing is saved as a post here. next.config.ts deploys ffmpeg with it.
  */
 
 export const maxDuration = 300
@@ -71,29 +70,17 @@ export async function POST(request: Request) {
     return fail(400, parsed.error.issues[0]?.message || 'Invalid request.')
 
   try {
-    const result = await analyzeShortVideo(
-      accountId,
-      { ...parsed.data, platforms: [...new Set(parsed.data.platforms)] },
-      request.signal
-    )
-    return Response.json({ success: true, result })
+    const job = await startShortVideoJob(accountId, {
+      ...parsed.data,
+      platforms: [...new Set(parsed.data.platforms)]
+    })
+    return Response.json({ success: true, job }, { status: 202 })
   } catch (err) {
-    if (request.signal.aborted) return fail(499, 'Stopped.')
     if (err instanceof MediaUploadError) return fail(400, err.message)
-    if (err instanceof SkillError) {
-      if (err.reason === 'spend_limit') return fail(429, err.message)
-      if (err.reason === 'not_configured')
-        return fail(503, 'AI is not set up on this server.')
-      if (err.reason === 'timeout')
-        return fail(504, 'The AI took too long to answer. Try again.')
-    }
-    console.error('Could not plan a short video from uploaded media:', err)
+    console.error('Could not start planning a short video:', err)
     return fail(
       502,
-      publicErrorMessage(
-        err,
-        'The short video could not be planned. Try again.'
-      )
+      jobErrorMessage(err, 'The short video could not be planned. Try again.')
     )
   }
 }

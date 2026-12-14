@@ -39,7 +39,7 @@ export const MediaFeatureSchema = z.object({
   frames: z
     .array(z.number())
     .describe(
-      "The numbers of the frames it can be seen in (frame 1 is the first attached; an image is frame 1). Empty only when it comes from the author's notes alone. A capability no frame shows is not a feature: leave it out."
+      "The numbers of the frames it can be seen in (frame 1 is the first attached; an image is frame 1). Empty only when it comes from the author's notes or what is said in the video alone. A capability that no frame shows and nothing names is not a feature: leave it out."
     ),
   shown: z
     .string()
@@ -50,6 +50,11 @@ export const MediaFeatureSchema = z.object({
     .string()
     .describe(
       'Why it matters to the audience, in their business: what it lets them do, or stop worrying about, as a plain outcome that what is shown supports. No figures unless visible or in the notes.'
+    ),
+  value: z
+    .string()
+    .describe(
+      "What that does for the audience's business, one step further than the benefit: the business result it drives (more repeat sales, fewer status questions to answer, a brand customers trust, less manual work), in a short phrase. Reasoned from what is shown, as a direction, never a measured or promised result; no figures unless visible or in the notes. Empty when nothing follows from it."
     ),
   priority: z
     .enum(FEATURE_PRIORITIES)
@@ -68,6 +73,39 @@ export const MediaFeatureSchema = z.object({
     )
 })
 
+/** Where a demonstrated product moves the audience's business. */
+export const IMPACT_AREAS = [
+  'revenue',
+  'customer_experience',
+  'efficiency',
+  'brand',
+  'risk'
+] as const
+export type ImpactArea = (typeof IMPACT_AREAS)[number]
+
+/**
+ * What the demonstrated features add up to for the audience's business. A
+ * post that only said what each feature does read like the video's
+ * transcript; one that names the business result (repeat sales, customer
+ * experience, the team's time) is the marketing post the author wanted.
+ * Reasoned from the features, never a measured or promised result.
+ */
+export const MediaImpactSchema = z.object({
+  area: z
+    .enum(IMPACT_AREAS)
+    .describe(
+      'revenue: sales, repeat orders, conversion, order value. customer_experience: what their customers get, trust, fewer frustrations. efficiency: time, manual work, support load, fewer steps. brand: how the business is seen, consistency. risk: mistakes, errors or exposure avoided.'
+    ),
+  outcome: z
+    .string()
+    .describe(
+      'The business result in one plain sentence, as what the demonstrated features make possible ("every tracking visit becomes a chance to sell again"), never a measured or promised result and no figures unless visible or in the notes.'
+    ),
+  basis: z
+    .string()
+    .describe('The demonstrated features it rests on, by name.')
+})
+
 /** What the media is for, worked out before any post is written. */
 export const MediaMessageSchema = z.object({
   kind: z
@@ -78,7 +116,7 @@ export const MediaMessageSchema = z.object({
   subject: z
     .string()
     .describe(
-      'What it is about in a few words: the product, service, idea or occasion, named only as the media or the notes name it.'
+      'What it is about in a few words: the product, service, idea or occasion, named only as the media or the notes name it. For a product, the capability it shows as a buyer would search for it, with the product\'s name ("AI product recommendations in <product>"), never a screen\'s title or the product\'s wider category.'
     ),
   problem: z
     .string()
@@ -90,6 +128,16 @@ export const MediaMessageSchema = z.object({
     .describe(
       "Who has that problem or would care: a role or a kind of business, from the media, the notes or the author's details. Empty when it cannot be told."
     ),
+  industry: z
+    .string()
+    .describe(
+      "The industry or market that audience works in, in the words people search (ecommerce, B2B wholesale, restaurants, SaaS), from the media, the notes or the author's details. Empty when it cannot be told."
+    ),
+  stakes: z
+    .string()
+    .describe(
+      "Why the problem matters to that audience's business, in one sentence: what it costs them or what they miss while it stays unsolved (a customer sent to a carrier's site is a customer the store stops talking to), reasoned from the media and the notes. Never how common or costly it is in general, and no figures unless visible or in the notes. Empty when it addresses no problem."
+    ),
   value: z
     .string()
     .describe(
@@ -100,10 +148,15 @@ export const MediaMessageSchema = z.object({
     .describe(
       'Every capability the media demonstrates or names, one per item, in the order it appears, including those on screen only briefly, each checked against the frames it is in. Empty for media that shows no product, service or method.'
     ),
+  impact: z
+    .array(MediaImpactSchema)
+    .describe(
+      "What the demonstrated features add up to for the audience's business, one item per area it touches (usually two or three), strongest first. Only what follows from the features listed; empty for media that demonstrates nothing."
+    ),
   scaffolding: z
     .array(z.string())
     .describe(
-      'Names and data that only make a demo work: a sample company, store or person, test orders, sample addresses, tracking numbers, sample products, prices, discount amounts and codes, placeholder text. Exactly as written in the media. Posts never name or quote these.'
+      'Names and data that only make a demo work: a sample company, store or person, test orders, sample addresses, tracking numbers, sample products, prices, discount amounts and codes, placeholder text, and example rules, searches or inputs typed into it ("boots with socks"). Exactly as written in the media. Posts never name or quote these.'
     )
 })
 
@@ -141,19 +194,23 @@ export const MediaPostItemSchema = z.object({
   angle: z
     .string()
     .describe(
-      "Written before the post, never posted: this post's main message in a sentence (the reader's problem or what changes for them), then the groups it covers, strongest first, with the lead demonstration of each."
+      "Written before the post, never posted: the plan. This post's main message in a sentence (the reader's business problem or opportunity, and why it matters), then the sections it has, strongest first, each with the outcome it names and the features that make it happen, then the business impact it closes on and the next step its call to action asks for."
     ),
   hook: z.string().describe('The opening line(s) that stop the scroll.'),
   body: z
     .string()
-    .describe('The rest of the caption, after the hook. May be empty.'),
+    .describe(
+      'The rest of the caption, after the hook and before the call to action, ending on the conclusion. May be empty.'
+    ),
   cta: z
     .string()
-    .describe('The call to action. Empty when none follows naturally.'),
+    .describe(
+      'The call to action that closes the post: one next step that follows from it, as the platform and the call-to-action rules say.'
+    ),
   hashtags: z
     .array(z.string())
     .describe(
-      'One hashtag per item, without the # sign and without spaces (OrderTracking, Ecommerce), never several in one item.'
+      'One hashtag per item, without the # sign and without spaces (ProductRecommendations, Ecommerce), never several in one item, most important first: what the post is about, the product\'s name, then the industry or the result it serves.'
     ),
   firstComment: z
     .string()
@@ -227,8 +284,17 @@ export const MediaReelPostSchema = MediaPostSchema.extend({ reel: ReelSchema })
 
 export type Reel = z.infer<typeof ReelSchema>
 export type MediaFeature = z.infer<typeof MediaFeatureSchema>
+export type MediaImpact = z.infer<typeof MediaImpactSchema>
 export type MediaMessage = z.infer<typeof MediaMessageSchema>
-export type MediaAnalysis = z.infer<typeof MediaAnalysisSchema>
+/**
+ * The analysis as the app keeps it: the model's, plus what is said in the
+ * media (its transcript), which the app adds after the model answers, so
+ * the fix pass, the checks and Regenerate read the same evidence.
+ */
+export const StoredMediaAnalysisSchema = MediaAnalysisSchema.extend({
+  transcript: z.string().optional()
+})
+export type MediaAnalysis = z.infer<typeof StoredMediaAnalysisSchema>
 export type MediaPostItem = z.infer<typeof MediaPostItemSchema>
 export type MediaPostOutput = z.infer<typeof MediaPostSchema>
 

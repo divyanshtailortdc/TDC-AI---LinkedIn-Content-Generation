@@ -10,9 +10,11 @@ import {
   FILLER_PHRASE_PATTERNS,
   GENERIC_OPENING_PATTERNS,
   GENERIC_PHRASE_PATTERNS,
+  INTERFACE_NARRATION_PATTERNS,
   LIST_LINE_PATTERN,
   MEDIA_NARRATION_PATTERNS,
   META_STATEMENT_PATTERNS,
+  PROMISED_RESULT_PATTERNS,
   PROMOTIONAL_PHRASE_PATTERNS,
   REPETITION_FREE_OPENINGS,
   REPETITION_STOPWORDS,
@@ -233,6 +235,198 @@ export function countListLines(text: string): number {
   return text.split('\n').filter(line => LIST_LINE_PATTERN.test(line)).length
 }
 
+/** Where a post describes the screen ("click", "the Marketing tab") instead of what the product does. */
+export function findInterfaceNarration(text: string): string[] {
+  return firstMatches(INTERFACE_NARRATION_PATTERNS, text)
+}
+
+/** Results promised rather than made possible: "guaranteed", "will double your sales". */
+export function findPromisedResults(text: string): string[] {
+  return firstMatches(PROMISED_RESULT_PATTERNS, text)
+}
+
+/** Longest line, in words, read as a heading over the lines after it. */
+const HEADING_WORDS = 9
+/** Longest line leading into a list ("With AI-powered recommendations, you can:"). */
+const LEAD_IN_WORDS = 14
+
+/** A list line's marker: its bullet, its emoji, or "#" for a number. */
+const LIST_MARKER =
+  /^\s*(\p{Extended_Pictographic}️?|[•·▪▸►‣◦✓✔➤➜→\-*]|\d{1,2}[.)])/u
+const markerOf = (line: string) =>
+  LIST_MARKER.exec(line)?.[1]!.replace(/^\d+/, '#') ?? null
+
+/**
+ * Whether a line could be a heading: short, no sentence ending on it, and
+ * no bullet first (an emoji first is allowed): "Your brand, end to end",
+ * "🎯 Sell while they wait", "What it means for your store:".
+ */
+function headingLike(line: string): boolean {
+  const text = line.trim()
+  // No sentence ends on it, or inside it ("Track360 builds it. Here is how:").
+  if (!text || /[.!?…]["”’)]?$/.test(text) || /[.!?…]["”’)]?\s/.test(text))
+    return false
+  const marker = markerOf(text)
+  if (marker && !/\p{Extended_Pictographic}/u.test(marker)) return false
+  const n = words(text).length
+  return n >= 1 && n <= (text.endsWith(':') ? LEAD_IN_WORDS : HEADING_WORDS)
+}
+
+/** Longest label, in words, of a "Label: what it does" line. */
+const LABEL_WORDS = 6
+
+/** A line's marker (optional), its label, the colon, and what follows. */
+const LABELED_LINE =
+  /^\s*(?:(?:\p{Extended_Pictographic}️?|[•·▪▸►‣◦✓✔➤➜→\-*]|\d{1,2}[.)])\s*)?([^:.!?\n]+?):\s+(\S.*)$/u
+
+/**
+ * The label of a "Label: what it does" line ("Frequently Bought Together:
+ * Suggest what customers buy with their order."): up to six words before a
+ * colon, then the rest of the line. Null for any other line, and for a link
+ * after a colon ("Discover Track360: https://…").
+ */
+function labelOf(line: string): { label: string; rest: string } | null {
+  const m = LABELED_LINE.exec(line)
+  if (!m) return null
+  const label = m[1]!.trim()
+  const rest = m[2]!.trim()
+  const n = words(label).length
+  if (n < 1 || n > LABEL_WORDS || /^(?:https?:\/\/|www\.)/i.test(rest)) return null
+  return { label, rest }
+}
+
+/** A list line's marker, or ":" for a "Label: what it does" line. */
+const itemMarkerOf = (line: string) =>
+  markerOf(line) ?? (labelOf(line) ? ':' : null)
+
+/**
+ * What a list line says, without its marker or its label: "Suggest what
+ * customers buy with their order." of "• Frequently bought together:
+ * Suggest what customers buy with their order."
+ */
+export function itemTextOf(line: string): string {
+  const labeled = labelOf(line)
+  if (labeled) return labeled.rest
+  return line.replace(LIST_MARKER, '').trim()
+}
+
+type LineKind = 'blank' | 'item' | 'heading' | 'text'
+
+/**
+ * Each line as a reader sees it: blank, a list item, a heading over a
+ * section, or text. A heading is a heading-like line followed by list lines
+ * (a blank line between allowed) or by prose on the very next line. An
+ * emoji-led line is a heading only over list lines with another marker:
+ * between "✅ Logo set once" and "✅ Check it on a phone" both are items.
+ * "Label: what it does" lines are list items when two or more come one
+ * after another (blank lines between allowed): the benchmark post the
+ * author approved (2026-12-11) lists its features that way, with no
+ * bullets. One on its own ("Here's the thing: …") is a sentence.
+ */
+function lineKindsOf(lines: readonly string[]): LineKind[] {
+  const kinds: LineKind[] = lines.map(line =>
+    !line.trim() ? 'blank' : LIST_LINE_PATTERN.test(line) ? 'item' : 'text'
+  )
+  const labeled = lines.map(line => labelOf(line) !== null)
+  const nearest = (from: number, step: 1 | -1) => {
+    let j = from + step
+    while (j >= 0 && j < lines.length && kinds[j] === 'blank') j += step
+    return j >= 0 && j < lines.length ? j : null
+  }
+  lines.forEach((_, i) => {
+    if (kinds[i] !== 'text' || !labeled[i]) return
+    const prev = nearest(i, -1)
+    const next = nearest(i, 1)
+    if ((prev !== null && labeled[prev]) || (next !== null && labeled[next]))
+      kinds[i] = 'item'
+  })
+  lines.forEach((line, i) => {
+    if (kinds[i] === 'blank' || !headingLike(line)) return
+    let next = i + 1
+    while (next < lines.length && kinds[next] === 'blank') next++
+    if (next >= lines.length) return
+    if (kinds[i] === 'item') {
+      if (
+        next === i + 1 &&
+        kinds[next] === 'item' &&
+        markerOf(lines[next]!) !== markerOf(line)
+      )
+        kinds[i] = 'heading'
+      return
+    }
+    if (kinds[next] === 'item' || next === i + 1) kinds[i] = 'heading'
+  })
+  return kinds
+}
+
+export interface ListRun {
+  /** The heading over the run, as written; null for list lines with none. */
+  heading: string | null
+  /** The list lines, as written. */
+  items: string[]
+}
+
+/**
+ * The list runs in a text: list lines one under another (a blank line
+ * between two with the same marker does not end the run), each with the
+ * heading just above it when there is one.
+ */
+export function listRunsOf(text: string): ListRun[] {
+  const lines = text.split('\n')
+  const kinds = lineKindsOf(lines)
+  const runs: ListRun[] = []
+  let current: ListRun | null = null
+  let lastHeading: { text: string; at: number } | null = null
+  kinds.forEach((kind, i) => {
+    if (kind === 'heading') {
+      current = null
+      lastHeading = { text: lines[i]!.trim(), at: i }
+      return
+    }
+    if (kind === 'item') {
+      if (!current) {
+        // Under the heading when only blank lines lie between them.
+        const heading: { text: string; at: number } | null = lastHeading
+        const under =
+          heading !== null &&
+          kinds.slice(heading.at + 1, i).every(k => k === 'blank')
+        current = { heading: under ? heading!.text : null, items: [] }
+        runs.push(current)
+      }
+      current.items.push(lines[i]!.trim())
+      return
+    }
+    if (kind === 'text') current = null
+    // A blank line keeps the run open only when an item with the same
+    // marker follows it: "✅" lines after "•" lines are a list of their own.
+    if (kind === 'blank' && current) {
+      const run: ListRun = current
+      const last = run.items[run.items.length - 1] ?? ''
+      if (
+        kinds[i + 1] !== 'item' ||
+        itemMarkerOf(lines[i + 1]!) !== itemMarkerOf(last)
+      )
+        current = null
+    }
+  })
+  return runs
+}
+
+/** The headings in a text, as written: short lines that open a section. */
+export function headingsOf(text: string): string[] {
+  const lines = text.split('\n')
+  return lineKindsOf(lines).flatMap((kind, i) =>
+    kind === 'heading' ? [lines[i]!.trim()] : []
+  )
+}
+
+/** A text without its headings: what reads as sentences. */
+export function withoutHeadings(text: string): string {
+  const lines = text.split('\n')
+  const kinds = lineKindsOf(lines)
+  return lines.filter((_, i) => kinds[i] !== 'heading').join('\n')
+}
+
 /** Words in a list item short enough to be a name, not a clause. */
 const LIST_ITEM_WORDS = 4
 
@@ -309,6 +503,9 @@ export function findRestatedSentences(
     []
   text.split(/\n\s*\n/).forEach((paragraph, index) => {
     for (const sentence of sentencesOf(paragraph)) {
+      // A lead-in ("With AI-powered recommendations, you can:") points at
+      // what follows; it says nothing again.
+      if (sentence.endsWith(':')) continue
       const stems = new Set(
         words(sentence)
           .filter(w => isContentWord(w, 4))
@@ -392,15 +589,25 @@ const isContentWord = (word: string, minLength: number) =>
 /**
  * Wording a post leans on: one word used again and again, one phrase said
  * twice, sentences opening the same way. `ignore` holds names expected to
- * recur (the product's, the brand's), which are not counted.
+ * recur (the product's, the brand's), which are not counted; `lenient` the
+ * words of what the post is about ("product recommendations"), which a post
+ * about it may use twice as often.
  */
 export function findRepeatedWording(
   text: string,
-  options: { ignore?: string[]; limits?: Partial<RepetitionLimits> } = {}
+  options: {
+    ignore?: string[]
+    /** Words the post is about (a capability's name): twice the uses allowed. */
+    lenient?: string[]
+    limits?: Partial<RepetitionLimits>
+  } = {}
 ): RepeatedWording {
   const limits = { ...DEFAULT_REPETITION_LIMITS, ...options.limits }
   const ignored = new Set(
     (options.ignore ?? []).flatMap(name => words(name)).map(stemOf)
+  )
+  const lenient = new Set(
+    (options.lenient ?? []).flatMap(name => words(name)).map(stemOf)
   )
   const tokens = words(text)
 
@@ -418,7 +625,10 @@ export function findRepeatedWording(
     Math.ceil(tokens.length / limits.wordsPerUse)
   )
   const overused = Array.from(counts.values())
-    .filter(entry => entry.count > allowed)
+    .filter(
+      entry =>
+        entry.count > (lenient.has(stemOf(entry.word)) ? allowed * 2 : allowed)
+    )
     .sort((a, b) => b.count - a.count)
 
   const phraseCounts = new Map<string, number>()

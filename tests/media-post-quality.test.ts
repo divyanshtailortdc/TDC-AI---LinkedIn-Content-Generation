@@ -2,9 +2,15 @@ import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import { featureGroups, groupsToCover } from '../src/lib/ai/skills/media-post/features'
 import {
+  generalisationsIn,
   hashtagsInText,
+  hashtagsNameSubject,
+  mediaLinksOf,
   mediaPostProblems,
   missingFeatures,
+  quotedScreenText,
+  sampleNamesOf,
+  twoAsksIn,
   verifiedAnalysis
 } from '../src/lib/ai/skills/media-post/quality'
 import type {
@@ -16,13 +22,19 @@ import {
   countListLines,
   countSequenceOpenings,
   findFeatureSheetPhrases,
+  findInterfaceNarration,
   findLongLists,
   findMediaNarration,
+  findPromisedResults,
   findPromotionalPhrases,
   findRepeatedWording,
   findRestatedSentences,
   findRetoldCaptions,
-  findUnsupportedCapabilities
+  findUnsupportedCapabilities,
+  headingsOf,
+  itemTextOf,
+  listRunsOf,
+  withoutHeadings
 } from '../src/lib/lint/writing-checks'
 import { goldenCases } from './fixtures/generation'
 
@@ -56,6 +68,9 @@ const analysis: MediaAnalysis = {
     problem:
       'Carrier tracking sites send customers away from the store after the sale.',
     audience: 'Online store owners and ecommerce teams',
+    industry: 'ecommerce',
+    stakes:
+      'A buyer sent to a carrier site is a buyer the store stops talking to, just when they are paying attention.',
     value:
       'Customers check their order on a page that looks like the store, next to its offers.',
     features: [
@@ -64,6 +79,7 @@ const analysis: MediaAnalysis = {
         frames: [5],
         shown: 'Caption "Set your brand once, see it live." over logo, brand colour, font and rounding controls',
         benefit: 'The tracking page looks like the rest of the store',
+        value: 'A brand buyers recognise after the sale',
         priority: 'lead',
         group: 'Looks like your own store',
         terms: ['brand', 'logo', 'colours']
@@ -73,6 +89,7 @@ const analysis: MediaAnalysis = {
         frames: [6],
         shown: 'Caption "Check it on mobile before you publish." over a phone-width page',
         benefit: 'Check the page on a phone before it goes live',
+        value: 'No customer meets a broken page',
         priority: 'supporting',
         group: 'Looks like your own store',
         terms: ['mobile']
@@ -82,6 +99,7 @@ const analysis: MediaAnalysis = {
         frames: [7, 8],
         shown: 'Caption "Banners, offers and links, shown to every visitor." over a Marketing tab with a fall banner, a repeat-order discount and bestsellers',
         benefit: 'Sell again to buyers while they check their order',
+        value: 'More repeat orders',
         priority: 'lead',
         group: 'Sells while they wait',
         terms: ['banner', 'offer', 'discount']
@@ -91,6 +109,7 @@ const analysis: MediaAnalysis = {
         frames: [10],
         shown: 'Caption "A preview link, to check edits before you publish."',
         benefit: 'Check saved edits before customers see them',
+        value: 'Fewer mistakes in front of customers',
         priority: 'supporting',
         group: 'Nothing goes live unchecked',
         terms: ['preview']
@@ -100,9 +119,22 @@ const analysis: MediaAnalysis = {
         frames: [4],
         shown: 'A Light design / Dark design switch in the editor',
         benefit: 'Match the store whichever look it uses',
+        value: '',
         priority: 'minor',
         group: 'Looks like your own store',
         terms: ['dark']
+      }
+    ],
+    impact: [
+      {
+        area: 'revenue',
+        outcome: 'Every tracking visit becomes a chance to sell again.',
+        basis: 'Banners and offers'
+      },
+      {
+        area: 'brand',
+        outcome: 'The store stays in front of the buyer after the sale.',
+        basis: 'Brand styling, Mobile preview'
       }
     ],
     scaffolding: ['Northwind Outfitters', 'Austin to Denver', '794644790001']
@@ -123,28 +155,192 @@ const draft = (overrides: Partial<MediaPostDraft> = {}): MediaPostDraft => ({
 })
 
 /**
- * A post that carries the video's message and what it demonstrates as a
- * short story: the lead demonstrations with why they matter, the supporting
- * ones in a clause, grouped, the main message said once.
+ * The marketing post the author asked for (2026-12-11): a business hook,
+ * the capability and why it matters, what the video demonstrates grouped
+ * under headings that name outcomes, each line a feature and its value,
+ * the business impact, a conclusion, and a call to action.
  */
 const goodPost = draft({
   hook: "Your customers ask where their order is, and the carrier link sends them to someone else's site.",
   body: [
-    'A tracking page on your own address keeps that moment with you, and it can do more than report a status.',
-    "Set your logo and colours once, and the page looks like the rest of your store. A mobile preview shows you how it reads on a phone before anyone opens it.",
-    'Then it starts to sell. A banner or a discount for the next order sits right under the parcel status, where buyers are already looking, so the visit can end in another basket.',
-    'Edits stay private until you are happy with them: a preview link shows the saved version to your team before any customer sees it.'
+    'A tracking page on your own address keeps that moment with you, and turns a status check into time with your brand.',
+    [
+      'Looks like your own store',
+      '• Your logo and colours go on it once, so buyers never feel they have left you.',
+      '• A mobile preview shows how it reads on a phone before any customer opens it.'
+    ].join('\n'),
+    [
+      'Sells while they wait',
+      '• A banner or a discount for the next order sits under the parcel status, where buyers are already looking.'
+    ].join('\n'),
+    [
+      'Nothing goes live unchecked',
+      '• A preview link shows saved edits to your team before customers see them.'
+    ].join('\n'),
+    'Together that protects the brand after the sale and gives repeat orders a natural place to start.',
+    'Delivery news is part of your store now.'
   ].join('\n\n'),
   cta: 'Where do your customers land today when they track a parcel?',
   hashtags: ['OrderTracking', 'Ecommerce', 'CustomerRetention']
+})
+
+/** The same post told as a short story, the shape the engine used to ask for. */
+const storyPost = draft({
+  ...goodPost,
+  body: [
+    'A tracking page on your own address keeps that moment with you, and it can do more than report a status.',
+    'Set your logo and colours once, and the page looks like the rest of your store. A mobile preview shows you how it reads on a phone before anyone opens it.',
+    'Then it starts to sell. A banner or a discount for the next order sits right under the parcel status, where buyers are already looking.',
+    'Edits stay private until you are happy with them: a preview link shows the saved version to your team before any customer sees it.'
+  ].join('\n\n')
 })
 
 describe('checking a post written from a video', () => {
   const { ctx } = goldenCases()[0]!
   const check = { ctx, kind: 'video' as const, analysis, notes: '' }
 
-  it('passes a post that leads with the reader and ends on a question', () => {
+  it('passes a marketing post: business hook, outcomes under headings, impact, call to action', () => {
     assert.deepStrictEqual(mediaPostProblems(goodPost, check), [])
+    // A statement is a call to action too.
+    assert.deepStrictEqual(
+      mediaPostProblems(
+        draft({ ...goodPost, cta: 'See how your own tracking page could look: the link is in the first comment.' }),
+        check
+      ),
+      []
+    )
+  })
+
+  it("sends back a LinkedIn product post told in running paragraphs, not a moment's", () => {
+    const problems = mediaPostProblems(storyPost, check)
+    assert.ok(
+      problems.some(p => /^It tells what the video demonstrates in running paragraphs\. Lay it out/.test(p)),
+      problems.join('\n')
+    )
+    const moment = mediaPostProblems(storyPost, {
+      ...check,
+      analysis: { ...analysis, message: { ...analysis.message, kind: 'moment' as const } }
+    })
+    assert.ok(!moment.some(p => /running paragraphs/.test(p)), moment.join('\n'))
+  })
+
+  it('sends back a LinkedIn post with no call to action', () => {
+    const problems = mediaPostProblems(draft({ ...goodPost, cta: '' }), check)
+    assert.ok(problems.some(p => /^It has no call to action\./.test(p)), problems.join('\n'))
+  })
+
+  it("sends back the author's goal when the video is about something else", () => {
+    const goalCtx = {
+      ...ctx,
+      primaryGoal: {
+        ...ctx.primaryGoal!,
+        title: 'Get found by AI shoppers',
+        keyMessage: 'Buyers now ask AI assistants where to buy.',
+        desiredAction: 'Visit the site to see how TDC Signal tracks AI visibility'
+      }
+    }
+    const leaky = draft({
+      ...goodPost,
+      cta: 'Visit the site to see how TDC Signal tracks AI visibility, and ask yourself: whose page do they see?'
+    })
+    const problems = mediaPostProblems(leaky, { ...check, ctx: goalCtx })
+    const found = problems.find(p => /from the author's current goal, which this video is not about/.test(p))
+    assert.ok(found, problems.join('\n'))
+    assert.match(found, /^It brings in "AI", "TDC", "Signal"/)
+    // The same goal, with a video about it: its names are the video's.
+    const about = mediaPostProblems(leaky, {
+      ...check,
+      ctx: goalCtx,
+      analysis: { ...analysis, transcript: 'TDC Signal shows where AI assistants mention your store.' }
+    })
+    assert.ok(!about.some(p => /current goal/.test(p)), about.join('\n'))
+    // A goal's ordinary words, and a post that leaves the goal out, pass.
+    assert.deepStrictEqual(mediaPostProblems(goodPost, { ...check, ctx: goalCtx }), [])
+  })
+
+  it('sends back a description of the screen, for a product only', () => {
+    const screen = draft({
+      ...goodPost,
+      body: `${goodPost.body}\n\nOpen the Marketing tab, click Save, and use the Desktop and Mobile toggle in the editor.`
+    })
+    const problems = mediaPostProblems(screen, check)
+    const found = problems.find(p => /describe the screen, not the reader's business/.test(p))
+    assert.ok(found, problems.join('\n'))
+    assert.match(found, /^"click", "toggle", "the marketing tab"/)
+    const moment = mediaPostProblems(screen, {
+      ...check,
+      analysis: { ...analysis, message: { ...analysis.message, kind: 'moment' as const } }
+    })
+    assert.ok(!moment.some(p => /describes? the screen/.test(p)), moment.join('\n'))
+  })
+
+  it('sends back results the video cannot show, unless the author promises them', () => {
+    const promise = draft({
+      ...goodPost,
+      body: `${goodPost.body}\n\nIt will double your repeat sales and cut support tickets by half, guaranteed.`
+    })
+    const problems = mediaPostProblems(promise, check)
+    const found = problems.find(p => /promises a result the video cannot show/.test(p))
+    assert.ok(found, problems.join('\n'))
+    for (const phrase of ['guaranteed', 'will double', 'cut support tickets by half']) {
+      assert.ok(found.includes(phrase), `${phrase} in ${found}`)
+    }
+    const theirs = mediaPostProblems(promise, {
+      ...check,
+      notes: 'Our promise: it will double your repeat sales and cut support tickets by half, guaranteed.'
+    })
+    assert.ok(!theirs.some(p => /promises a result/.test(p)), theirs.join('\n'))
+  })
+
+  it('sends back a crowded section and bullets that only name a feature', () => {
+    const crowded = draft({
+      ...goodPost,
+      body: [
+        'A tracking page on your own address keeps that moment with you.',
+        [
+          'Looks like your own store',
+          '• Logo',
+          '• Brand colours',
+          '• A mobile preview shows how it reads on a phone before anyone opens it.',
+          '• Light and dark designs match whichever look your store uses.',
+          '• Your own fonts carry the same voice from checkout to the doorstep.',
+          '• Button shapes and rounding follow your store, so nothing looks borrowed.'
+        ].join('\n'),
+        'Delivery news is part of your store now, and a banner or discount sits under it.'
+      ].join('\n\n')
+    })
+    const problems = mediaPostProblems(crowded, check)
+    const has = (pattern: RegExp) =>
+      assert.ok(problems.some(p => pattern.test(p)), `${pattern}\n${problems.join('\n')}`)
+    has(/^"Looks like your own store" has 6 lines under it\. Keep a section to 5 at most/)
+    has(/^"• Logo", "• Brand colours" name a feature without what it does\./)
+  })
+
+  it("holds the post to the voice-over as evidence, never as a script", () => {
+    const transcript =
+      'Your customers want to know where their order is. With Track360 they get notifications by email at every step, on a page that carries your brand from the first scan to the doorstep.'
+    const heard = { ...check, analysis: { ...analysis, transcript } }
+    // A capability only the voice-over names is in the media.
+    const notified = draft({
+      ...goodPost,
+      body: goodPost.body.replace(
+        'Delivery news is part of your store now.',
+        'Email notifications keep buyers posted, and delivery news is part of your store now.'
+      )
+    })
+    assert.ok(
+      mediaPostProblems(notified, check).some(p => /"notifications"/.test(p)),
+      'without the voice-over, notifications are a guess'
+    )
+    assert.deepStrictEqual(mediaPostProblems(notified, heard), [])
+    // Read out word for word, it is the transcript.
+    const readOut = draft({
+      ...goodPost,
+      body: `${goodPost.body}\n\nThey get notifications by email at every step, on a page that carries your brand from the first scan to the doorstep.`
+    })
+    assert.ok(
+      mediaPostProblems(readOut, heard).some(p => /is the video's voice-over read out word for word/.test(p))
+    )
   })
 
   it('sends back a post that narrates the video and drops what it demonstrates', () => {
@@ -263,7 +459,7 @@ describe('checking a post written from a video', () => {
         /sample data \("Northwind Outfitters", "Austin to Denver"\)/.test(p)
       )
     )
-    assert.ok(problems.some(p => /does not end on a question/.test(p)))
+    assert.ok(problems.some(p => /has no call to action/.test(p)))
     // The 15% is on screen: not an invented figure.
     assert.ok(!problems.some(p => /15%/.test(p)), problems.join('\n'))
   })
@@ -292,7 +488,7 @@ describe('checking a post written from a video', () => {
     const problems = mediaPostProblems(sheet, check)
     const has = (pattern: RegExp) =>
       assert.ok(problems.some(p => pattern.test(p)), `${pattern}\n${problems.join('\n')}`)
-    has(/^It is a list of 5 points, one under another, which reads like a feature sheet\./)
+    has(/^It is a list of 5 points, one under another, with nothing leading into it, which reads like a feature sheet\./)
     has(/^"Your logo, colours, font and button shape go on the page, .*" names 4 things in one sentence/)
     has(/^"here is what it does" announces a feature list\./)
     has(/^"They just get it without leaving your brand\." says again what "That is where they leave your brand\." already said\./)
@@ -322,6 +518,7 @@ describe('checking a post written from a video', () => {
       frames: [],
       shown: '',
       benefit: 'Customers hear about delays',
+      value: '',
       priority: 'supporting',
       group: 'Fewer questions',
       terms: ['alerts']
@@ -372,6 +569,7 @@ describe('checking a post written from a video', () => {
       frames: [6],
       shown: '',
       benefit: '',
+      value: '',
       priority: 'minor',
       group: 'Safe to publish',
       terms
@@ -496,7 +694,7 @@ describe('checking a post written from a video', () => {
     assert.ok(!problems.some(p => /seconds to say/.test(p)))
   })
 
-  it('leaves the closing question to LinkedIn and casual tone to casual platforms', () => {
+  it('leaves the call to action and the grouping to LinkedIn, and casual tone to casual platforms', () => {
     const insta = draft({
       platform: 'instagram',
       formatId: 'instagram.caption',
@@ -505,7 +703,7 @@ describe('checking a post written from a video', () => {
       cta: ''
     })
     const problems = mediaPostProblems(insta, check)
-    assert.ok(!problems.some(p => /end on a question/.test(p)), problems.join('\n'))
+    assert.ok(!problems.some(p => /^It has no call to action|running paragraphs/.test(p)), problems.join('\n'))
   })
 })
 
@@ -576,6 +774,120 @@ describe('writing checks for posts from media', () => {
       ["here's what it does", 'key features', 'features include']
     )
     assert.deepStrictEqual(findFeatureSheetPhrases('What it does for your buyers matters.'), [])
+  })
+
+  it('reads headings and the list lines under them, emoji headings and emoji bullets apart', () => {
+    const text = [
+      'Your page, your rules.',
+      '',
+      'Looks like your own store',
+      '• Logo and colours set once, so buyers stay with you.',
+      '• A phone preview before anything goes live.',
+      '',
+      '🎯 Sells while they wait',
+      '• A discount for the next order under the status.',
+      '',
+      '✅ Branded from the first scan to the doorstep',
+      '✅ Checked on a phone before customers see it',
+      '',
+      'What it adds up to',
+      'More repeat orders and fewer status questions.',
+      '',
+      'Loose one',
+      '',
+      '• Apart from its heading by a paragraph.'
+    ].join('\n')
+    assert.deepStrictEqual(headingsOf(text), [
+      'Looks like your own store',
+      '🎯 Sells while they wait',
+      'What it adds up to',
+      'Loose one'
+    ])
+    assert.deepStrictEqual(
+      listRunsOf(text).map(run => [run.heading, run.items.length]),
+      [
+        ['Looks like your own store', 2],
+        ['🎯 Sells while they wait', 1],
+        [null, 2],
+        ['Loose one', 1]
+      ]
+    )
+    // Bullets a blank line apart are one run.
+    assert.deepStrictEqual(
+      listRunsOf('Intro.\n\n• One thing\n\n• Two things\n\n• Three\n\n• Four\n\nEnd.').map(r => r.items.length),
+      [4]
+    )
+    assert.strictEqual(
+      withoutHeadings('Sells while they wait\n• A discount.\nPlain end.'),
+      '• A discount.\nPlain end.'
+    )
+  })
+
+  it('reads "Label: what it does" lines as a list, under the line leading into them', () => {
+    const text = [
+      "Here's the thing: a status page alone ends the visit.",
+      '',
+      'With AI-powered recommendations, you can:',
+      '',
+      'Frequently Bought Together: Suggest what customers usually buy with their order.',
+      '',
+      'Custom Rules: Decide which products are always or never suggested together.',
+      '',
+      'The result? Suggestions that fit every order.',
+      '',
+      'Discover it: https://example.com/'
+    ].join('\n')
+    assert.deepStrictEqual(headingsOf(text), ['With AI-powered recommendations, you can:'])
+    assert.deepStrictEqual(
+      listRunsOf(text).map(run => [run.heading, run.items.length]),
+      [['With AI-powered recommendations, you can:', 2]]
+    )
+    // One on its own is a sentence, and a link after a colon is no label.
+    assert.deepStrictEqual(listRunsOf("Here's the thing: it ends there.\n\nPlain end."), [])
+    assert.deepStrictEqual(listRunsOf('Discover it: https://a.com/\nSee it: https://b.com/'), [])
+    // "•" lines and labeled lines a blank line apart are two lists.
+    assert.deepStrictEqual(
+      listRunsOf('• One thing to say here.\n\nRules: Two things to say.\n\nTests: Three things to say.').map(
+        run => run.items.length
+      ),
+      [1, 2]
+    )
+    assert.strictEqual(
+      itemTextOf('• Custom Rules: Decide what is suggested.'),
+      'Decide what is suggested.'
+    )
+    assert.strictEqual(itemTextOf('• A discount for the next order.'), 'A discount for the next order.')
+  })
+
+  it('finds the screen described, not ordinary words', () => {
+    assert.deepStrictEqual(
+      findInterfaceNarration(
+        'Click Save in the editor, then open the Marketing tab and a Desktop and Mobile toggle. Each block switches on or off from the sidebar.'
+      ).sort(),
+      // One match per kind: the first control named by its label.
+      ['click', 'in the editor', 'sidebar', 'switches on or off', 'the marketing tab', 'toggle'].sort()
+    )
+    assert.deepStrictEqual(
+      findInterfaceNarration(
+        'Turn tracking into a sales channel. The team keeps tabs on orders, and a button on the page lets buyers track another one. Check it on a phone in the field.'
+      ),
+      []
+    )
+  })
+
+  it('finds results promised, not results made possible', () => {
+    assert.deepStrictEqual(
+      findPromisedResults(
+        'Guaranteed: it will double your repeat sales, cuts support tickets by half and is proven to lift conversion.'
+      ).sort(),
+      ['cuts support tickets by half', 'guaranteed', 'proven to', 'will double'].sort()
+    )
+    assert.deepStrictEqual(
+      findPromisedResults(
+        'Every tracking visit becomes a chance to sell again, and buyers will see your brand. It can reduce the questions your team answers by keeping the status on your page.'
+      ),
+      []
+    )
   })
 
   it('finds a sentence that says again what an earlier paragraph said', () => {
@@ -659,6 +971,7 @@ describe('what a post from media covers', () => {
     frames,
     shown: '',
     benefit: '',
+    value: '',
     priority,
     group,
     terms
@@ -755,6 +1068,185 @@ describe('what a post from media covers', () => {
         'The first screen your buyer sees after checkout. Watch for delays at 9:30. You can see the status on your phone.'
       ),
       []
+    )
+  })
+})
+
+/**
+ * The post the author approved as the benchmark (ChatGPT's, from the
+ * Track360 AI recommendations video, 2026-12-11), the post the tool wrote
+ * from the same video, and the video as the analysis would describe it.
+ */
+const recommendations: MediaAnalysis = {
+  summary:
+    'A product video for AI product recommendations in Track360: suggested products on the order tracking page, the signals and rules behind them, and a test box.',
+  details: [
+    'A tracking page with a "You might also like" product grid',
+    'Weights for frequently bought together, cross-sell and best sellers',
+    'A rule pairing boots with socks',
+    'A test box where a shopper query returns suggested products'
+  ],
+  visibleText: ['You might also like', 'Frequently bought together', 'Cross-sell', 'Best sellers', 'track360.tdccommerce.com'],
+  mood: 'Clean product demo',
+  uncertain: [],
+  message: {
+    kind: 'product',
+    subject: 'AI product recommendations in Track360',
+    problem: 'The tracking page answers where the order is, and then the customer leaves.',
+    audience: 'Online store owners and ecommerce teams',
+    industry: 'ecommerce',
+    stakes: 'A customer checking an order is paying attention, and a page that only shows status lets that moment pass.',
+    value: 'Every order check can show products that fit what the customer bought.',
+    features: [
+      {
+        name: 'AI catalog understanding',
+        priority: 'lead',
+        group: 'Relevant suggestions for every order',
+        frames: [3],
+        terms: ['catalog'],
+        shown: 'The AI reads the product catalog',
+        benefit: 'Suggestions fit each order without manual setup',
+        value: 'Less manual merchandising'
+      },
+      {
+        name: 'Frequently bought together',
+        priority: 'lead',
+        group: 'More sales from every order',
+        frames: [5],
+        terms: ['together'],
+        shown: 'A frequently bought together weight',
+        benefit: 'Suggest what customers buy alongside their order',
+        value: 'Higher order value'
+      },
+      {
+        name: 'Custom recommendation rules',
+        priority: 'lead',
+        group: 'You stay in control',
+        frames: [7],
+        terms: ['rules'],
+        shown: 'Weights, and rules to always or never pair products',
+        benefit: 'Decide what gets suggested',
+        value: 'Suggestions that match the business'
+      }
+    ],
+    impact: [
+      { area: 'revenue', outcome: 'Every delivery check becomes a chance to raise order value.', basis: 'Frequently bought together' }
+    ],
+    scaffolding: ['boots with socks', 'Northwind Outfitters']
+  }
+}
+
+const benchmark = draft({
+  hook: [
+    'Your customer has placed an order. But does the shopping journey really have to end there?',
+    'What if every order could become an opportunity for another sale?'
+  ].join('\n\n'),
+  body: [
+    'Introducing AI-Powered Product Recommendations in Track360!',
+    'Track360 goes beyond shipment tracking to help eCommerce businesses create smarter product discovery and drive additional revenue.',
+    'With AI-powered recommendations, you can:',
+    'AI-Driven Product Discovery: AI analyzes your product catalog to understand products and identify relevant recommendations.',
+    'Frequently Bought Together: Suggest complementary products customers are likely to purchase together by mapping the applications of the products.',
+    'Smart Cross-Selling & Upselling: Recommend relevant alternatives and products that add more value to every purchase.',
+    'Customizable Recommendation Rules: Control recommendation strategies, adjust their priority, and define which products should always—or never—be recommended together.',
+    'The result? More relevant product suggestions, better shopping experiences, and new opportunities to increase average order value and repeat purchases.',
+    "Don't let the customer journey end at checkout. Make every delivery an opportunity to sell more."
+  ].join('\n\n'),
+  // On LinkedIn the link goes in the first comment.
+  cta: 'Discover Track360: the link is in the first comment.',
+  firstComment: 'https://track360.tdccommerce.com/',
+  hashtags: ['Track360', 'ProductRecommendations', 'EcommerceGrowth']
+})
+
+const toolPost = draft({
+  hook: "How do you turn a 'where is my order?' visit into a repeat sale? Most tracking pages just answer the question and stop.",
+  body: [
+    "On Track360, the tracking page becomes the place where a customer sees a 'You might also like' grid while they wait for their parcel.",
+    'The first question for your team is who decides what gets suggested. You do. Choose the signals, such as frequently bought together, cross-sell or best sellers, and set how much each one counts. Add your own product knowledge as well: always pair boots with socks, or keep two products apart.',
+    "The second question is whether the suggestions fit. Each order gets products that match what's in the box. The AI reads your catalog in the background, which saves manual setup."
+  ].join('\n\n'),
+  cta: 'If your tracking page could recommend one next purchase for a typical order, which product would you want it to be? Explore the platform on the Track360 website.',
+  hashtags: ['ShipmentTracking', 'EcommerceOperations', 'RepeatPurchases']
+})
+
+describe('the benchmark the author approved, and the post the tool wrote', () => {
+  const { ctx } = goldenCases()[0]!
+  const check = { ctx, kind: 'video' as const, analysis: recommendations, notes: '' }
+
+  it("passes the benchmark's shape: a lead-in over labeled features, its link shown in the video", () => {
+    const problems = mediaPostProblems(benchmark, check)
+    // It leans on "product" ten times, which the rewrite is asked to vary;
+    // nothing else is sent back.
+    assert.deepStrictEqual(
+      problems.filter(p => !/^It repeats itself: "product" \d+ times\. Vary/.test(p)),
+      []
+    )
+    // A link the video does not show is a guess at the address.
+    const unseen = mediaPostProblems(benchmark, {
+      ...check,
+      analysis: { ...recommendations, visibleText: recommendations.visibleText.slice(0, -1) }
+    })
+    assert.ok(unseen.some(p => /track360\.tdccommerce\.com.* is not from this post's evidence/.test(p)), unseen.join('\n'))
+  })
+
+  it("sends the tool's post back for what makes it read like the video's narration", () => {
+    const problems = mediaPostProblems(toolPost, check)
+    const has = (pattern: RegExp) =>
+      assert.ok(problems.some(p => pattern.test(p)), `${pattern}\n${problems.join('\n')}`)
+    has(/^"Most tracking pages" speaks for every business of a kind/)
+    has(/^"You might also like" quotes a label from the screen\. Name the capability as a buyer would search for it \(AI product recommendations in Track360\)/)
+    has(/^It names the demo's sample data \("boots with socks"\)/)
+    has(/^The call to action asks for two things/)
+    has(/^It tells what the video demonstrates in running paragraphs/)
+    has(/^None of the hashtags \(#ShipmentTracking #EcommerceOperations #RepeatPurchases\) names what the post is about/)
+  })
+
+  it("never takes an approved example's wording for the author's own", () => {
+    const hyped = draft({ ...benchmark, body: `${benchmark.body}\n\nIt is a game-changer for every store.` })
+    const approved = {
+      ...check,
+      ctx: {
+        ...ctx,
+        samplePosts: [
+          ...ctx.samplePosts,
+          { ...ctx.samplePosts[0]!, id: 'approved', content: 'This is a game-changer.', exampleSource: 'ai-import' as const }
+        ]
+      }
+    }
+    const problems = mediaPostProblems(hyped, approved)
+    assert.ok(problems.some(p => /"game-changer" reads as an advert/.test(p)), problems.join('\n'))
+  })
+
+  it('finds generalisations, quoted screen labels, off-subject hashtags, two asks and links on screen', () => {
+    assert.deepStrictEqual(
+      generalisationsIn('Most tracking pages stop there. Most of your buyers stay. It shows the most relevant products.'),
+      ['Most tracking pages']
+    )
+    assert.deepStrictEqual(
+      quotedScreenText(
+        "A 'You might also like' grid, a \"where is my order?\" visit, and “Best sellers” first.",
+        ['You might also like', 'Best sellers', 'Frequently bought together']
+      ),
+      ['You might also like', 'Best sellers']
+    )
+    // An apostrophe is no quotation mark.
+    assert.deepStrictEqual(quotedScreenText("The store's page and it's grid.", ['s page and it']), [])
+    assert.ok(hashtagsNameSubject(['Ecommerce', 'ProductRecommendations'], 'AI product recommendations in Track360'))
+    assert.ok(hashtagsNameSubject(['Track360'], 'AI product recommendations in Track360'))
+    assert.ok(!hashtagsNameSubject(['ShipmentTracking', 'RepeatPurchases'], 'AI product recommendations in Track360'))
+    assert.deepStrictEqual(
+      twoAsksIn('Which product would it be? Explore the platform on the website.'),
+      { question: 'Which product would it be?', step: 'Explore the platform on the website.' }
+    )
+    assert.strictEqual(twoAsksIn('Which product would your store suggest first?'), null)
+    // A sample product shortened ("hiking boots") is still the demo's.
+    assert.deepStrictEqual(sampleNamesOf('Summit Hiking Boots'), ['Summit Hiking Boots', 'Hiking Boots'])
+    assert.deepStrictEqual(sampleNamesOf('Thanks for your order: 15% off your next one'), ['Thanks for your order: 15% off your next one'])
+    assert.deepStrictEqual(sampleNamesOf('Alpine 45L Backpack'), ['Alpine 45L Backpack'])
+    assert.strictEqual(twoAsksIn('Discover Track360: the link is in the first comment.'), null)
+    assert.deepStrictEqual(
+      mediaLinksOf({ ...recommendations, visibleText: ['Visit track360.tdccommerce.com.', 'Node 2.0'], transcript: 'Go to https://example.com/start today' }),
+      ['https://track360.tdccommerce.com', 'https://example.com/start']
     )
   })
 })

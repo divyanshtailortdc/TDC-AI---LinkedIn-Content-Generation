@@ -6,19 +6,25 @@ import {
 } from '~/lib/media-upload/drafts'
 import { runLinter, wholeTermPattern } from '~/lib/lint/run-linter'
 import {
-  countListLines,
   countSequenceOpenings,
   findFeatureSheetPhrases,
+  findInterfaceNarration,
   findLongLists,
   findMediaNarration,
+  findPromisedResults,
   findPromotionalPhrases,
   findRepeatedWording,
   findRestatedSentences,
   findRetoldCaptions,
   findUnsupportedCapabilities,
-  longestSharedRun
+  headingsOf,
+  itemTextOf,
+  listRunsOf,
+  longestSharedRun,
+  withoutHeadings
 } from '~/lib/lint/writing-checks'
 import {
+  CTA_STEP_PATTERN,
   DEFAULT_REPETITION_LIMITS,
   FEATURE_SHEET_LIMITS,
   REPETITION_STOPWORDS,
@@ -46,11 +52,19 @@ import type { MediaAnalysis, MediaFeature } from './schema'
  * when a post is written from a video: retelling it step by step or caption
  * by caption, narrating it ("This video shows…"), advert language, leaning
  * on the same words, naming a demo's sample data, hashtags left in the text,
- * ending without a question, and, where the platform has room, leaving out
- * what the video demonstrates or being too short to carry it. And what makes
- * a post from a product video read like its manual: a bullet per feature,
- * every control named in a row, a list announced ("Here's what it does"),
- * the main message said twice; and capabilities the video never shows.
+ * ending without a call to action, and, where the platform has room, leaving
+ * out what the video demonstrates or being too short to carry it. And what
+ * makes a post from a product video read like its manual or its transcript:
+ * bullets with no heading over them, a section of many, a bullet that only
+ * names a feature, every control named in a row, a list announced ("Here's
+ * what it does"), the screen described ("click the Marketing tab"), the main
+ * message said twice; capabilities the video never shows, and results it
+ * promises ("will double your sales"). A LinkedIn post about a product
+ * groups what it demonstrates under headings, in bullets or in "Feature:
+ * what it does" lines (2026-12-11). Held to the post the author approved as
+ * the benchmark, a post also may not quote the screen's labels, tag
+ * everything but what it is about, or close on a question and a step at
+ * once; links the media shows are its evidence.
  */
 
 export interface MediaCheckContext {
@@ -258,6 +272,7 @@ function capabilityEvidenceOf(check: MediaCheckContext): string {
     ...analysis.details,
     ...analysis.visibleText,
     ...analysis.message.features.flatMap(f => [f.name, f.shown]),
+    analysis.transcript ?? '',
     check.notes
   ]
     .filter(Boolean)
@@ -287,6 +302,28 @@ export function hashtagsInText(text: string): string[] {
   return Array.from(new Set(text.match(TAG_IN_TEXT) ?? []))
 }
 
+/** A web address as on screen, with or without "https://" ("track360.example.com"). */
+const ADDRESS_IN_TEXT =
+  /(?:https?:\/\/)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?:\/[^\s"'“”<>]*)?/gi
+
+/**
+ * Web addresses the media shows or says (an address bar, an end card, the
+ * voice-over): a post may give them, like a link from the author's details.
+ * A product video often shows its own site; the benchmark post the author
+ * approved (2026-12-11) closed on it.
+ */
+export function mediaLinksOf(analysis: MediaAnalysis): string[] {
+  const text = [...analysis.visibleText, analysis.transcript ?? ''].join('\n')
+  return Array.from(
+    new Set(
+      (text.match(ADDRESS_IN_TEXT) ?? [])
+        .map(found => found.replace(/[.,;:!?…)\]}'"’”]+$/, ''))
+        .filter(found => /[a-z]/i.test(found.split('.').pop() ?? ''))
+        .map(found => (/^https?:\/\//i.test(found) ? found : `https://${found}`))
+    )
+  )
+}
+
 /** Everything a figure in the post may come from: the media, the notes, the author. */
 function figureSourcesOf(check: MediaCheckContext): string {
   return [
@@ -299,6 +336,7 @@ function figureSourcesOf(check: MediaCheckContext): string {
       supportingEvidence: []
     }),
     check.notes,
+    check.analysis.transcript ?? '',
     ...check.analysis.visibleText,
     ...check.analysis.details
   ]
@@ -324,6 +362,167 @@ const nameWordsOf = (subject: string) =>
   subject.split(/[^\p{L}\p{N}]+/u).filter(w => /[\p{Lu}\p{N}]/u.test(w))
 
 /**
+ * The names in the author's current goal: words capitalised inside a
+ * sentence, and acronyms or CamelCase words anywhere ("TDC", "Signal", "AI"
+ * in "Visit the site to see how TDC Signal tracks AI visibility"). A
+ * sentence's first word counts only as an acronym or CamelCase.
+ */
+function goalNamesOf(ctx: GenerationContext): string[] {
+  const goal = ctx.primaryGoal
+  if (!goal) return []
+  const text = [goal.title, goal.keyMessage, goal.desiredAction]
+    .filter(Boolean)
+    .join('.\n')
+  const names = new Set<string>()
+  for (const sentence of text.split(/(?<=[.!?:;])\s+|\n+/)) {
+    sentence
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean)
+      .forEach((word, i) => {
+        const coined = /^\p{Lu}[\p{Lu}\p{N}]+$|\p{Ll}\p{Lu}/u.test(word)
+        if (word.length >= 2 && (coined || (i > 0 && /^\p{Lu}/u.test(word))))
+          names.add(word)
+      })
+  }
+  return Array.from(names)
+}
+
+/**
+ * Names from the author's goal that a post brings in when the media is not
+ * about them: an identity promoting one product (its goal) posted a video
+ * of another, and the call to action sold the first (2026-12-11). A name
+ * the media, what is said, the notes or the author's name carry is fine.
+ */
+function goalNamesLeaked(
+  prose: string,
+  check: MediaCheckContext,
+  evidence: string
+): string[] {
+  const { ctx, analysis } = check
+  const known = [
+    evidence,
+    analysis.message.subject,
+    ctx.account.name,
+    ctx.account.company ?? ''
+  ].join('\n')
+  return goalNamesOf(ctx).filter(
+    name =>
+      new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, 'u').test(prose) &&
+      !wholeTermPattern(name).test(known)
+  )
+}
+
+/**
+ * A sentence that opens on what most of a kind do ("Most tracking pages
+ * just answer the question and stop."): how a category works in general,
+ * which no video shows. The tool's hook from the Track360 recommendations
+ * video opened that way (2026-12-11).
+ */
+const MOST_OF_A_KIND = /(?:^|[.!?…]\s+|\n\s*)(Most\s+(?!of\b)(?:[\p{L}'’-]+\s+){0,2}?[\p{L}'’-]+s)\b/gu
+
+/** "Most tracking pages", "Most online stores": generalisations a post opens a sentence on. */
+export function generalisationsIn(prose: string): string[] {
+  return Array.from(
+    new Set(Array.from(prose.matchAll(MOST_OF_A_KIND), m => m[1]!))
+  )
+}
+
+/** Longest quoted on-screen text, in words, taken for a label on the screen. */
+const SCREEN_LABEL_WORDS = 8
+
+const normalized = (text: string) => lowerWords(text).join(' ')
+
+/** Text in quotation marks, single or double, as written inside them. */
+function quotedSpans(text: string): string[] {
+  const spans: string[] = []
+  const pattern =
+    /“([^”\n]{2,80})”|"([^"\n]{2,80})"|‘([^’\n]{2,80})’|(?<![\p{L}\p{N}])'([^'\n]{2,80})'(?![\p{L}\p{N}])/gu
+  for (const m of text.matchAll(pattern)) {
+    const span = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim()
+    if (span) spans.push(span)
+  }
+  return spans
+}
+
+/**
+ * On-screen labels a post quotes ("a 'You might also like' grid"): the
+ * screen as the manual describes it, not what it does for the reader. The
+ * tool's post from the Track360 recommendations video named its feature by
+ * the grid's title (2026-12-11).
+ */
+export function quotedScreenText(
+  prose: string,
+  visibleText: readonly string[]
+): string[] {
+  const visible = visibleText.map(normalized).filter(Boolean)
+  return quotedSpans(prose).filter(span => {
+    const said = normalized(span)
+    const n = said.split(' ').length
+    if (!said || n > SCREEN_LABEL_WORDS) return false
+    return visible.some(
+      v => v === said || (n >= 2 && ` ${v} `.includes(` ${said} `))
+    )
+  })
+}
+
+/**
+ * Whether a post's hashtags name what it is about: a word of the subject
+ * ("Track360", "recommendations" in "AI product recommendations in
+ * Track360") in one of them. A name is matched whole, other words by their
+ * stem. The tool's post about recommendations tagged #ShipmentTracking,
+ * the product's category (2026-12-11).
+ */
+export function hashtagsNameSubject(
+  hashtags: readonly string[],
+  subject: string
+): boolean {
+  const tags = hashtags.map(t => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))
+  const parts = subject.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const keys = parts.flatMap(word => {
+    const lower = word.toLowerCase()
+    if (/\p{N}|\p{Ll}\p{Lu}|^\p{Lu}{2,}$/u.test(word))
+      return lower.length >= 3 ? [lower] : []
+    if (lower.length < 4 || REPETITION_STOPWORDS.has(lower)) return []
+    return [lower.slice(0, Math.max(4, lower.length - 3))]
+  })
+  if (keys.length === 0) return true
+  return tags.some(tag => keys.some(key => tag.includes(key)))
+}
+
+/**
+ * A call to action that asks two things: a question and a step ("…which
+ * product would it be? Explore the platform on the Track360 website."). The
+ * question and the step, as written; null for one ask.
+ */
+export function twoAsksIn(cta: string): { question: string; step: string } | null {
+  const sentences = cta
+    .split(/(?<=[.?!])\s+|\n+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+  const question = sentences.find(s => s.endsWith('?'))
+  const step = sentences.find(s => !s.endsWith('?') && CTA_STEP_PATTERN.test(s))
+  return question && step ? { question, step } : null
+}
+
+/**
+ * How a demo's sample name may turn up in a post: whole, and for a name of
+ * three words or more its last two ("hiking boots" of "Summit Hiking
+ * Boots"), as a post used a demo's sample product for its example
+ * (2026-12-14). Not for names with figures alone ("$49.00").
+ */
+export function sampleNamesOf(sample: string): string[] {
+  const parts = sample.split(/\s+/).filter(Boolean)
+  // A product's name is written in title case; a sample sentence is not.
+  const named = parts.every(w => /^[\p{Lu}\p{N}]/u.test(w))
+  if (parts.length < 3 || !named) return [sample]
+  const tail = parts.slice(-2)
+  const wordy = tail.every(
+    w => /^\p{L}{4,}$/u.test(w) && !REPETITION_STOPWORDS.has(w.toLowerCase())
+  )
+  return wordy ? [sample, tail.join(' ')] : [sample]
+}
+
+/**
  * What is wrong with a post written from media, each as an instruction the
  * rewrite can follow. Empty when it passes.
  */
@@ -334,8 +533,13 @@ export function mediaPostProblems(
   const { ctx, kind, analysis, notes } = check
   const spec = FORMATS[draft.formatId]
   const isShort = spec.structure === 'script'
-  const settings = writingSettingsForVoice(ctx.voice, ctx.samplePosts)
   // What the author wrote is theirs: their posts, and the notes they gave.
+  // Posts they approved as the bar (often another tool's) set a standard,
+  // not an exemption: their wording is not the author's habit.
+  const settings = writingSettingsForVoice(
+    ctx.voice,
+    ctx.samplePosts.filter(s => s.exampleSource !== 'ai-import')
+  )
   const authorText = [settings.authorText, notes].filter(Boolean).join('\n')
   const skipped = new Set<WritingCheck>(settings.skip)
   const stored = postTextOf(draft)
@@ -360,7 +564,10 @@ export function mediaPostProblems(
     hookMaxChars: spec.limits.foldChars,
     // The media is the evidence: its figures are visible or in the notes.
     figureSources: figureSourcesOf(check),
-    linkSources: collectLinkSources(ctx, { supportingEvidence: [] }, [notes]),
+    linkSources: [
+      ...collectLinkSources(ctx, { supportingEvidence: [] }, [notes]),
+      ...mediaLinksOf(analysis)
+    ],
     minCitations: 0,
     recentCtas: recentCtasOf(ctx),
     mediaFormat: kind,
@@ -397,6 +604,8 @@ export function mediaPostProblems(
     }
   }
 
+  const message = analysis.message
+  const demonstrating = DEMONSTRATING.has(message.kind)
   if (!skipped.has('media_narration')) {
     const narration = notAuthors(findMediaNarration(prose))
     if (narration.length > 0) {
@@ -404,14 +613,53 @@ export function mediaPostProblems(
         `${quoted(narration)} narrates the ${thing}. Readers see it beside the post: talk to them about their business, and say what the ${thing} shows in terms of what it does for them.`
       )
     }
+    // The screen, not the product: only where the media demonstrates one,
+    // since "the Advisory Panel" at an event is no control.
+    const screen = demonstrating
+      ? notAuthors(findInterfaceNarration(prose)).filter(
+          found => !wholeTermPattern(found).test(notes)
+        )
+      : []
+    if (screen.length > 0) {
+      problems.push(
+        `${quoted(screen.slice(0, 3))} ${screen.length === 1 ? 'describes' : 'describe'} the screen, not the reader's business. Name what the reader can do and why it matters to them; leave clicks, tabs, buttons and toggles to the ${thing}.`
+      )
+    }
+    const labels = demonstrating
+      ? quotedScreenText(prose, analysis.visibleText).filter(
+          label => !wholeTermPattern(label).test(notes)
+        )
+      : []
+    if (labels.length > 0) {
+      problems.push(
+        `${quoted(labels.slice(0, 3))} ${labels.length === 1 ? 'quotes a label' : 'quote labels'} from the screen. Name the capability as a buyer would search for it${message.subject.trim() ? ` (${message.subject.trim()})` : ''}, not by what the screen calls it, and say what it does for them.`
+      )
+    }
+  }
+
+  if (!skipped.has('sweeping_claim')) {
+    const general = notAuthors(generalisationsIn(prose))
+    if (general.length > 0) {
+      problems.push(
+        `${quoted(general)} speaks for every business of a kind, which the ${thing} cannot show. Say what the problem costs the reader's own business ("a customer who only sees a status has nothing else to do there"), not what most do.`
+      )
+    }
+  }
+
+  if (!skipped.has('promised_result')) {
+    const promised = notAuthors(findPromisedResults(prose))
+    if (promised.length > 0) {
+      problems.push(
+        `${quoted(promised)} promises a result the ${thing} cannot show. Say what it makes possible for the business ("every tracking visit becomes a chance to sell again"), not what it guarantees.`
+      )
+    }
   }
 
   // What the media demonstrates, where the platform has room for it: the
   // lead demonstrations, and each group of the rest, not every feature.
-  const message = analysis.message
   const roomy = spec.limits.targetChars >= ROOMY_TARGET_CHARS && !isShort
   const groups = groupsToCover(message.features)
-  if (roomy && DEMONSTRATING.has(message.kind) && groups.length > 0) {
+  if (roomy && demonstrating && groups.length > 0) {
     const missing = missingFeatures(prose, message.features)
     if (missing.length > 0) {
       problems.push(
@@ -448,13 +696,47 @@ export function mediaPostProblems(
       `It claims ${quoted(claimed)}, which neither the ${thing} nor the author's notes show. Leave ${claimed.length === 1 ? 'it' : 'them'} out, and say only what the ${thing} demonstrates.`
     )
   }
+  const leaked = goalNamesLeaked(prose, check, evidence)
+  if (leaked.length > 0) {
+    problems.push(
+      `It brings in ${quoted(leaked)} from the author's current goal, which this ${thing} is not about. Leave the goal, its product and its action out: the post and its call to action are about what the ${thing} shows.`
+    )
+  }
 
-  // A post, not the product's manual.
+  // A post, not the product's manual: bullets grouped under headings that
+  // name an outcome, a few to a section, each saying what a feature does.
   if (!skipped.has('feature_sheet')) {
-    const listLines = countListLines(draft.body)
-    if (listLines > FEATURE_SHEET_LIMITS.listLines) {
+    const limits = FEATURE_SHEET_LIMITS
+    const runs = listRunsOf(draft.body)
+    const loose = runs.find(run => !run.heading && run.items.length > limits.listLines)
+    if (loose) {
       problems.push(
-        `It is a list of ${listLines} points, one under another, which reads like a feature sheet. Tell it in short paragraphs, one per thing the ${thing} changes for the reader, or keep at most ${FEATURE_SHEET_LIMITS.listLines} lines, each an outcome in a sentence.`
+        `It is a list of ${loose.items.length} points, one under another, with nothing leading into it, which reads like a feature sheet. Lead into it with one line that names what the reader can do ("With <capability>, you can:"), keep it to ${limits.itemsPerSection} lines, each the feature and what it means for their business.`
+      )
+    }
+    const crowded = runs.find(run => run.heading && run.items.length > limits.itemsPerSection)
+    if (crowded) {
+      problems.push(
+        `"${crowded.heading}" has ${crowded.items.length} lines under it. Keep a section to ${limits.itemsPerSection} at most: merge what serves the same outcome into one line, and leave minor features out.`
+      )
+    }
+    const bare = runs
+      .flatMap(run => run.items)
+      .filter(item => {
+        const n = itemTextOf(item)
+          .split(/\s+/)
+          .filter(w => /[\p{L}\p{N}]/u.test(w)).length
+        return n < limits.itemWords
+      })
+    if (bare.length > 0) {
+      problems.push(
+        `${quoted(bare.slice(0, 3))} ${bare.length === 1 ? 'names' : 'name'} a feature without what it does. Make each line a sentence: the feature, and what it means for the reader's business.`
+      )
+    }
+    const sections = headingsOf(draft.body)
+    if (sections.length > limits.sections) {
+      problems.push(
+        `It has ${sections.length} headed sections, which reads like a manual's contents. Group what the ${thing} demonstrates into two to four outcomes for the reader, and keep one section for the business impact.`
       )
     }
     const lists = findLongLists(prose)
@@ -474,8 +756,12 @@ export function mediaPostProblems(
 
   if (!skipped.has('repeated_message')) {
     // The closing question may come back to the point; the body says it once.
+    // Headings name the outcome their section then explains: not a restatement.
     const restated = findRestatedSentences(
-      [draft.hook, draft.body].map(part => part.trim()).filter(Boolean).join('\n\n'),
+      [draft.hook, withoutHeadings(draft.body)]
+        .map(part => part.trim())
+        .filter(Boolean)
+        .join('\n\n'),
       {
         ignore: [
           ctx.account.name,
@@ -515,6 +801,16 @@ export function mediaPostProblems(
         )
       }
     }
+    // A post is not the video's transcript.
+    const transcript = analysis.transcript?.trim() ?? ''
+    if (transcript) {
+      const spoken = longestSharedRun(prose, [transcript])
+      if (spoken.length >= NOTES_COPIED_WORDS) {
+        problems.push(
+          `"${spoken.text}" is the ${thing}'s voice-over read out word for word. Use what it says as evidence, and say what it means for the reader in your own words.`
+        )
+      }
+    }
   }
 
   if (!skipped.has('repeated_wording')) {
@@ -524,7 +820,9 @@ export function mediaPostProblems(
         ctx.account.company ?? '',
         ...nameWordsOf(analysis.message.subject),
         ...ctx.offerings.map(o => o.name)
-      ]
+      ],
+      // What the post is about ("product recommendations") comes back.
+      lenient: [analysis.message.subject]
     })
     const parts = [
       ...repeated.words
@@ -550,7 +848,9 @@ export function mediaPostProblems(
     .filter(s => s.length >= 2 && !lowerNotes.includes(s.toLowerCase()))
   const proseFigures = new Set(figuresIn(prose))
   const scaffolding = [
-    ...sampleData.filter(s => s.length >= 3 && wholeTermPattern(s).test(prose)),
+    ...sampleData
+      .flatMap(sampleNamesOf)
+      .filter(s => s.length >= 3 && wholeTermPattern(s).test(prose)),
     ...sampleData
       .flatMap(figuresIn)
       .filter(f => proseFigures.has(f) && !lowerNotes.includes(f))
@@ -561,10 +861,30 @@ export function mediaPostProblems(
     )
   }
 
-  if (draft.formatId === 'linkedin.post' && !draft.cta.includes('?')) {
+  const asks = twoAsksIn(draft.cta)
+  if (asks) {
     problems.push(
-      'It does not end on a question. Close, in cta, with one question the reader can answer from their own work, following from the post.'
+      `The call to action asks for two things ("${asks.question}" and "${asks.step}"). Keep one next step: the step when the media shows the author's own product, the question otherwise.`
     )
+  }
+
+  if (draft.formatId === 'linkedin.post') {
+    if (!draft.cta.trim()) {
+      problems.push(
+        'It has no call to action. Close, in cta, with one next step that follows from the post: the action the call-to-action rules name, or a question the reader can answer from their own work.'
+      )
+    }
+    // A product the media demonstrates, grouped for a reader who skims: the
+    // outcomes under headings, or the features as bullets, not paragraphs
+    // that follow the video from one screen to the next.
+    const structured =
+      headingsOf(draft.body).length >= 2 ||
+      listRunsOf(draft.body).reduce((n, run) => n + run.items.length, 0) >= 2
+    if (demonstrating && groups.length >= 2 && !structured && !skipped.has('feature_sheet')) {
+      problems.push(
+        `It tells what the ${thing} demonstrates in running paragraphs. Lay it out for a reader who skims: one line leading in ("With <capability>, you can:"), then three to five lines that each open on a feature's name and a colon and say what it does and what that means for their business.`
+      )
+    }
   }
 
   // Tags the author writes into their own sentences are their style.
@@ -583,6 +903,16 @@ export function mediaPostProblems(
   if (!casual && generic.length > 0) {
     problems.push(
       `${quoted(generic.map(t => `#${t}`))} ${generic.length === 1 ? 'is' : 'are'} too general to reach anyone. Use hashtags for the post's subject, industry or readers.`
+    )
+  }
+  if (
+    demonstrating &&
+    draft.hashtags.length > 0 &&
+    message.subject.trim() &&
+    !hashtagsNameSubject(draft.hashtags, message.subject)
+  ) {
+    problems.push(
+      `None of the hashtags (${draft.hashtags.map(t => `#${t}`).join(' ')}) names what the post is about (${message.subject.trim()}). Lead with the capability or the product as people search for it, then the industry.`
     )
   }
 

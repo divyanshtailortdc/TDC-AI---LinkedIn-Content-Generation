@@ -28,6 +28,7 @@ export type WritingCheck =
   | 'media_narration'
   | 'feature_sheet'
   | 'repeated_message'
+  | 'promised_result'
 
 export interface WritingThresholds {
   /** "It's not X, it's Y" turns allowed in one post; more is a template. */
@@ -290,15 +291,78 @@ export const FEATURE_SHEET_PATTERNS: RegExp[] = [
   /\b(?:and\s+)?that(?:'s|’s|\s+is)\s+not\s+all\b/i
 ]
 
-/** How much listing a post from media may do before it reads as a manual. */
+/**
+ * How much listing a post from media may do before it reads as a manual.
+ * Bullets grouped under a heading that names an outcome for the reader are
+ * the marketing post's shape (2026-12-11); a run of bullets with no heading,
+ * a section of many, or a bullet that only names a feature is the manual's.
+ */
 export const FEATURE_SHEET_LIMITS = {
-  /** Lines one under another starting with a bullet, a number or an emoji. */
+  /** Lines one under another, with no heading over them, starting with a bullet, a number or an emoji. */
   listLines: 3,
+  /** List lines under one heading or lead-in line ("With it, you can:"): the author's standard post has four. */
+  itemsPerSection: 5,
+  /** Headed sections in one post; more is the manual's table of contents. */
+  sections: 4,
+  /** Fewest words a list line needs to say what a feature does, not only name it. */
+  itemWords: 5,
   /** Things named in one comma-separated run in a sentence. */
   itemsInSentence: 3
 }
 
+/**
+ * A post from a product video that describes the screen instead of what the
+ * product does for the reader: clicks, taps and toggles, a control named by
+ * its label or its kind ("the Marketing tab", "a Desktop and Mobile
+ * toggle"), where on screen something sits. Checked on posts from media
+ * that demonstrates a product or a method (media-post/quality.ts).
+ */
+const UI_NOUN =
+  '(?:tab|menu|button|toggle|switch|dropdown|drop-down|sidebar|checkbox|field|slider|modal|pop-?up|icon|panel)'
+export const INTERFACE_NARRATION_PATTERNS: RegExp[] = [
+  /\b(?:double-)?click(?:s|ed|ing)?\b/i,
+  /\btap(?:s|ped|ping)?\s+(?:on|the|a|an)\b/i,
+  /\btoggl(?:e|es|ed|ing)\b/i,
+  /\b(?:dropdowns?|drop-downs?|checkbox(?:es)?|sidebars?)\b/i,
+  /\bdrag(?:s|ged|ging)?\s+(?:and\s+drop|the|it|them|a|an)\b/i,
+  /\bscroll(?:s|ed|ing)?\s+(?:down|up|through|to|past)\b/i,
+  /\b(?:switch(?:es|ed)?|turn(?:s|ed)?)\s+(?:(?:it|them|each|one)\s+)?(?:on\s+(?:or|and)\s+off|off\s+(?:or|and)\s+on)\b/i,
+  // A control by its label: "the Marketing tab", "a Desktop and Mobile toggle".
+  new RegExp(
+    `\\b(?:[Tt]he|[Aa]n?|[Ii]ts|[Yy]our)\\s+(?:[\\p{Lu}"“‘'][\\p{L}\\p{N}"”’'&-]*\\s+(?:(?:and|or|&)\\s+)?){1,4}${UI_NOUN}s?\\b`,
+    'u'
+  ),
+  /\b(?:in|from|inside|within)\s+the\s+(?:editor|settings(?:\s+(?:page|screen|area))?|admin(?:\s+panel)?|toolbar|top\s+bar)\b/i,
+  /\b(?:top|bottom)[-\s](?:left|right)\b/i,
+  /\bon\s+the\s+(?:left|right)(?:[-\s]hand)?\s+(?:side|panel|of\s+the\s+screen)\b/i
+]
+
+/**
+ * Results a post promises that no video can show: a guarantee, "proven to",
+ * "will double your sales", "cut tickets by half". The business impact of
+ * what is demonstrated is said as what it makes possible ("every tracking
+ * visit becomes a chance to sell again"). Checked on posts written from
+ * uploaded media; a phrase the author's own posts or notes use is theirs.
+ */
+export const PROMISED_RESULT_PATTERNS: RegExp[] = [
+  /\bguarantee(?:s|d)?\b/i,
+  /\bproven\s+to\b/i,
+  /\b(?:will|(?:is|are)\s+going\s+to)\s+(?:increase|boost|grow|double|triple|lift|raise|improve|cut|reduce|slash|lower|eliminate|maximi[sz]e)\b/i,
+  /\b(?:doubles?|triples?|10x)\s+(?:your\s+|their\s+)?(?:revenue|sales|conversions?|orders|traffic|growth|profits?)\b/i,
+  /\b(?:increas|boost|grow|lift|rais|improv|cut|reduc|slash|lower)(?:e|es|ed|s|ing)?\s+(?:[\p{L}'’-]+\s+){0,4}by\s+(?:\d|half\b|a\s+(?:third|quarter|half)\b|(?:two|three|four|five|ten)(?:fold)?\b)/iu,
+  /\beliminat(?:e|es|ed|ing)\s+(?:all\s+|every\s+)?(?:support\s+tickets|tickets|questions|errors|mistakes|churn|returns)\b/i,
+  /\bnever\s+(?:again\s+)?(?:lose|miss)\s+(?:a|another|any)\s+(?:sale|customer|order|lead)\b/i
+]
+
 /** A line that is a list item: a bullet, a dash, a number or an emoji first. */
+/**
+ * A sentence that asks the reader to do something: "Discover Track360",
+ * "See how it works", "Book a call". With a question beside it, a call to
+ * action asks for two things.
+ */
+export const CTA_STEP_PATTERN =
+  /^(?:discover|explore|visit|see|check|try|book|learn|get|find|start|join|read|watch|download|sign\s+up|contact|reach\s+out|message|dm|follow|talk|head|take\s+a\s+look|let'?s|click)\b/i
+
 export const LIST_LINE_PATTERN =
   /^\s*(?:[•·▪▸►‣◦✓✔➤➜→\-*]|\d{1,2}[.)]|\p{Extended_Pictographic})/u
 

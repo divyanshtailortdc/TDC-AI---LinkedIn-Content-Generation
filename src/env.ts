@@ -45,6 +45,11 @@ export const env = createEnv({
     // 'off' stops the knowledge pass: no website is discovered or refreshed.
     // Pasted text and saved pages stay searchable.
     KNOWLEDGE_CRAWL: z.enum(['on', 'off']).default('on'),
+    // 'off' stops hearing uploaded videos for posts (Create from media): the
+    // post is written from the frames alone. On, a video's speech is
+    // transcribed through the AI gateway (about $0.003 a minute) so the post
+    // knows what its voice-over says.
+    MEDIA_POST_TRANSCRIBE: z.enum(['on', 'off']).default('on'),
     // A gateway reranking model for knowledge search, e.g.
     // voyage/rerank-2.5-lite. Unset: results keep their hybrid (RRF) order.
     KNOWLEDGE_RERANK_MODEL: z.string().optional(),
@@ -223,6 +228,7 @@ export const env = createEnv({
     AI_INBOX_DAILY_LIMIT_USD: process.env.AI_INBOX_DAILY_LIMIT_USD,
     AI_KNOWLEDGE_DAILY_LIMIT_USD: process.env.AI_KNOWLEDGE_DAILY_LIMIT_USD,
     KNOWLEDGE_CRAWL: process.env.KNOWLEDGE_CRAWL,
+    MEDIA_POST_TRANSCRIBE: process.env.MEDIA_POST_TRANSCRIBE,
     KNOWLEDGE_RERANK_MODEL: process.env.KNOWLEDGE_RERANK_MODEL,
     JINA_API_KEY: process.env.JINA_API_KEY,
     CRON_SECRET: process.env.CRON_SECRET,

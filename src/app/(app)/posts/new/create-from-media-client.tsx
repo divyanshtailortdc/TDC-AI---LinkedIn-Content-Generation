@@ -33,6 +33,18 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { postJson, putFile } from '~/lib/media-upload/browser-upload'
+import {
+  fetchCurrentJob,
+  fetchJob,
+  JOB_POLL_MISSES,
+  JOB_POLL_MS,
+  jobAction,
+  POST_WATCH_LABELS,
+  saveJobEdits,
+  stopBackgroundWatch,
+  watchJobInBackground,
+  type MediaPostJobView
+} from '~/lib/media-upload/job-client'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MediaAnalysis } from '~/lib/ai/skills/media-post/schema'
@@ -63,8 +75,11 @@ import { createMediaPosts, type CreatedPostResult } from './actions'
  * goes out with the original file.
  *
  * The file goes from the browser straight into storage (a signed link), so a
- * video is not held to the app's request size. Nothing is saved as a post
- * until the last step.
+ * video is not held to the app's request size. The writing runs on the
+ * server as a job (src/lib/media-upload/jobs.ts): it carries on when the
+ * user leaves the page, says when it is done wherever they are, and is
+ * picked up again, with their edits, when they come back. Nothing is saved
+ * as a post until the last step.
  */
 
 export type PlatformChoice = {
@@ -207,6 +222,21 @@ export function CreateFromMediaClient({
   const [analyzing, setAnalyzing] = useState(false)
   const [analyzeError, setAnalyzeError] = useState<string | null>(null)
   const analyzeAbort = useRef<AbortController | null>(null)
+  // The writing on the server, and the poll following it while it runs.
+  const jobRef = useRef<string | null>(null)
+  const following = useRef<{
+    id: string
+    timer: ReturnType<typeof setTimeout> | null
+  } | null>(null)
+  // The user took new media before the open job was loaded: theirs wins.
+  const touched = useRef(false)
+  // Edits waiting to be kept on the job.
+  const pendingEdits = useRef<{
+    id: string
+    drafts: MediaPostDraft[]
+    platforms: PlatformId[]
+  } | null>(null)
+  const editTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Regenerate on one post: the part being written again, by platform, and
   // the last part written, for Undo. A post written whole remounts its card
   // (its hashtags field keeps its own text).
@@ -270,23 +300,36 @@ export function CreateFromMediaClient({
     }
   }, [preview])
 
+  /** Keeps the edits waiting on the job now; `keepalive` as the page goes. */
+  const flushEdits = useCallback(async (keepalive = false) => {
+    if (editTimer.current) clearTimeout(editTimer.current)
+    editTimer.current = null
+    const pending = pendingEdits.current
+    pendingEdits.current = null
+    if (pending) {
+      await saveJobEdits(
+        pending.id,
+        { drafts: pending.drafts, platforms: pending.platforms },
+        keepalive
+      )
+    }
+  }, [])
+
+  // Leaving the page stops what runs in it; the writing on the server goes
+  // on, followed from outside the page, and the edits are kept.
   useEffect(
     () => () => {
       uploadAbort.current?.abort()
       analyzeAbort.current?.abort()
       for (const controller of rewriteAborts.current.values()) controller.abort()
+      const running = following.current
+      if (running?.timer) clearTimeout(running.timer)
+      following.current = null
+      if (running) watchJobInBackground(running.id, POST_WATCH_LABELS)
+      void flushEdits(true)
     },
-    []
+    [flushEdits]
   )
-
-  // Unsaved posts are not lost to a stray reload.
-  const unsaved = Boolean(generated) && !results
-  useEffect(() => {
-    if (!unsaved) return
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [unsaved])
 
   /** Stops every Regenerate under way; what it would have written is dropped. */
   const stopRewriting = useCallback(() => {
@@ -296,9 +339,119 @@ export function CreateFromMediaClient({
     setRewritten({})
   }, [])
 
+  const stopFollowing = useCallback(() => {
+    const running = following.current
+    if (running?.timer) clearTimeout(running.timer)
+    following.current = null
+  }, [])
+
+  /** Shows a finished job: what the AI saw, and the posts over any kept. */
+  const applyResult = useCallback((job: MediaPostJobView) => {
+    if (!job.result) return
+    const { posts: _, ...rest } = job.result
+    setGenerated(rest)
+    setDrafts(prev => ({ ...prev, ...(job.drafts ?? {}) }))
+    setGeneration(g => g + 1)
+  }, [])
+
+  /** Follows a running job until it is done, failed or stopped. */
+  const follow = useCallback(
+    (id: string) => {
+      stopFollowing()
+      stopBackgroundWatch()
+      const mine = { id, timer: null as ReturnType<typeof setTimeout> | null }
+      following.current = mine
+      let misses = 0
+      const tick = async () => {
+        if (following.current !== mine) return
+        let job: MediaPostJobView
+        try {
+          job = await fetchJob(id)
+          misses = 0
+        } catch (err) {
+          if (following.current !== mine) return
+          if (++misses >= JOB_POLL_MISSES) {
+            following.current = null
+            setAnalyzing(false)
+            setAnalyzeError(
+              err instanceof Error
+                ? err.message
+                : 'The writing could not be followed. Reload the page.'
+            )
+            return
+          }
+          mine.timer = setTimeout(() => void tick(), JOB_POLL_MS)
+          return
+        }
+        if (following.current !== mine) return
+        if (job.status === 'running') {
+          mine.timer = setTimeout(() => void tick(), JOB_POLL_MS)
+          return
+        }
+        following.current = null
+        setAnalyzing(false)
+        if (job.status === 'done') applyResult(job)
+        else if (job.status === 'failed')
+          setAnalyzeError(job.error ?? 'The posts could not be written.')
+      }
+      mine.timer = setTimeout(() => void tick(), JOB_POLL_MS)
+    },
+    [applyResult, stopFollowing]
+  )
+
+  // Back on the page: the writing left running or finished here is picked
+  // up again, with the media, the notes and the posts as they were left.
+  useEffect(() => {
+    const controller = new AbortController()
+    stopBackgroundWatch()
+    fetchCurrentJob('post', controller.signal)
+      .then(job => {
+        if (!job || touched.current || controller.signal.aborted) return
+        jobRef.current = job.id
+        setUpload(job.upload)
+        if (job.previewUrl) {
+          setPreview({ url: job.previewUrl, kind: job.upload.kind, local: false })
+        }
+        setNotes(job.notes)
+        setSelected(
+          platforms.filter(p => job.selected.includes(p.id)).map(p => p.id)
+        )
+        if (job.status === 'running') {
+          setAnalyzing(true)
+          follow(job.id)
+        } else if (job.status === 'done') {
+          applyResult(job)
+        } else if (job.status === 'failed') {
+          setAnalyzeError(job.error)
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [applyResult, follow, platforms])
+
+  // The posts as edited are kept on the job, a moment after each change.
+  useEffect(() => {
+    const id = jobRef.current
+    if (!id || !generated || results || analyzing) return
+    pendingEdits.current = {
+      id,
+      drafts: Object.values(drafts).filter((d): d is MediaPostDraft => Boolean(d)),
+      platforms: selected
+    }
+    if (editTimer.current) clearTimeout(editTimer.current)
+    editTimer.current = setTimeout(() => void flushEdits(), 800)
+  }, [drafts, selected, generated, results, analyzing, flushEdits])
+
   const reset = useCallback(() => {
     uploadAbort.current?.abort()
     analyzeAbort.current?.abort()
+    stopFollowing()
+    // Starting over: the writing kept for this media is let go.
+    if (editTimer.current) clearTimeout(editTimer.current)
+    pendingEdits.current = null
+    if (jobRef.current) void jobAction(jobRef.current, 'close')
+    jobRef.current = null
+    setAnalyzing(false)
     stopRewriting()
     setPreview(null)
     setUpload(null)
@@ -313,7 +466,7 @@ export function CreateFromMediaClient({
     setProblems({})
     setResults(null)
     setScheduling(false)
-  }, [stopRewriting])
+  }, [stopRewriting, stopFollowing])
 
   /** Validates and uploads a file straight to storage. */
   const takeFile = useCallback(
@@ -324,6 +477,7 @@ export function CreateFromMediaClient({
         return
       }
       const type = uploadTypeOf(file.type)!
+      touched.current = true
       reset()
       setPreview({
         url: URL.createObjectURL(file),
@@ -368,6 +522,7 @@ export function CreateFromMediaClient({
   const takeLink = async () => {
     const value = link.trim()
     if (!value) return
+    touched.current = true
     reset()
     setLink(value)
     setUploading(true)
@@ -422,44 +577,50 @@ export function CreateFromMediaClient({
     })
   }
 
+  /**
+   * Starts the writing on the server and follows it; it goes on if the user
+   * leaves. Writing again replaces the job before it, keeping its edits.
+   */
   const analyze = async () => {
     if (!upload || selected.length === 0) return
     analyzeAbort.current?.abort()
     stopRewriting()
+    stopFollowing()
     const controller = new AbortController()
     analyzeAbort.current = controller
+    touched.current = true
     setAnalyzing(true)
     setAnalyzeError(null)
     setSubmitError(null)
     setProblems({})
     try {
-      const { result } = await postJson<{
-        result: Generated & { posts: MediaPostDraft[] }
-      }>(
+      await flushEdits()
+      const { job } = await postJson<{ job: MediaPostJobView }>(
         '/api/media-posts/analyze',
-        { uploadId: upload.uploadId, platforms: selected, notes },
+        {
+          uploadId: upload.uploadId,
+          fileName: upload.fileName,
+          platforms: selected,
+          notes
+        },
         controller.signal
       )
-      const { posts, ...rest } = result
-      setGenerated(rest)
-      setDrafts(prev => {
-        const next = { ...prev }
-        for (const post of posts) next[post.platform] = post
-        return next
-      })
-      setGeneration(g => g + 1)
+      if (controller.signal.aborted) return
+      jobRef.current = job.id
+      follow(job.id)
     } catch (err) {
       if (controller.signal.aborted) return
       setAnalyzeError(
         err instanceof Error ? err.message : 'The posts could not be written.'
       )
-    } finally {
-      if (!controller.signal.aborted) setAnalyzing(false)
+      setAnalyzing(false)
     }
   }
 
   const stopAnalyzing = () => {
     analyzeAbort.current?.abort()
+    stopFollowing()
+    if (jobRef.current) void jobAction(jobRef.current, 'stop')
     setAnalyzing(false)
   }
 
@@ -575,13 +736,18 @@ export function CreateFromMediaClient({
           intent === 'schedule'
             ? new Date(scheduleAt).toISOString()
             : undefined,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        jobId: jobRef.current ?? undefined
       })
       if (!outcome.success) {
         setSubmitError(outcome.error)
         setProblems(outcome.problems ?? {})
         return
       }
+      // Saved: the server closed the writing; nothing more to keep there.
+      if (editTimer.current) clearTimeout(editTimer.current)
+      pendingEdits.current = null
+      jobRef.current = null
       setResults(outcome.results)
       setResultIntent(intent)
       const failed = outcome.results.filter(r => r.error).length
@@ -1000,7 +1166,11 @@ export function CreateFromMediaClient({
                         {selected.length === 1 ? '' : 's'} in {identityName}
                         &rsquo;s voice…
                       </p>
-                      <p className="text-xs">This takes up to a minute.</p>
+                      <p className="max-w-sm text-xs">
+                        This takes up to a minute. You can leave this page:
+                        the posts keep being written, and they are here when
+                        you come back.
+                      </p>
                     </>
                   ) : (
                     <>
@@ -1210,6 +1380,12 @@ export function AnalysisCard({
         <p className="text-muted mt-3 text-xs">
           <span className="text-foreground font-semibold">Text in it:</span>{' '}
           {analysis.visibleText.map(t => `“${t}”`).join(', ')}
+        </p>
+      )}
+      {analysis.transcript?.trim() && (
+        <p className="text-muted mt-2 line-clamp-3 text-xs">
+          <span className="text-foreground font-semibold">Heard in it:</span>{' '}
+          “{analysis.transcript.trim()}”
         </p>
       )}
       {analysis.uncertain.length > 0 && (

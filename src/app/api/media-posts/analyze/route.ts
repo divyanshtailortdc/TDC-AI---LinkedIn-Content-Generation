@@ -1,25 +1,29 @@
 import { requireIdentityId } from '@/lib/identity'
 import { PLATFORM_IDS, type PlatformId } from '@/lib/platforms'
-import { publicErrorMessage } from '@/lib/public-error'
 import { getSessionUser } from '@/lib/session'
 import { z } from 'zod'
-import { SkillError } from '~/lib/ai/run-skill'
+import { jobErrorMessage, startMediaPostJob } from '~/lib/media-upload/jobs'
 import { UPLOAD_NOTES_MAX_CHARS } from '~/lib/media-upload/rules'
-import { analyzeUpload, MediaUploadError } from '~/lib/media-upload/service'
+import { MediaUploadError } from '~/lib/media-upload/service'
 
 /**
- * Create from media, step two: the AI looks at the uploaded image (or the
- * video's frames) and writes a post for each platform picked, to edit
- * before anything is saved. Nothing is stored here.
- *
- * A route handler so it can be stopped: when the browser aborts, the model
- * call and ffmpeg are cancelled. next.config.ts deploys ffmpeg with it.
+ * Create from media, step two: starts the AI looking at the uploaded image
+ * (or the video's frames and speech) and writing a post for each platform
+ * picked, and answers at once with the job (src/lib/media-upload/jobs.ts).
+ * The writing runs after the answer, in this function, so it carries on when
+ * the user leaves the page; the page follows it at /api/media-posts/jobs.
+ * Nothing is saved as a post here. next.config.ts deploys ffmpeg with it.
  */
 
 export const maxDuration = 300
 
 const bodySchema = z.object({
   uploadId: z.string().max(100),
+  fileName: z
+    .string()
+    .max(200)
+    .nullish()
+    .transform(v => v ?? null),
   platforms: z
     .array(z.enum(PLATFORM_IDS as unknown as [PlatformId, ...PlatformId[]]))
     .min(1, 'Pick at least one platform.')
@@ -56,27 +60,14 @@ export async function POST(request: Request) {
     return fail(400, parsed.error.issues[0]?.message || 'Invalid request.')
 
   try {
-    const result = await analyzeUpload(
-      accountId,
-      { ...parsed.data, platforms: [...new Set(parsed.data.platforms)] },
-      request.signal
-    )
-    return Response.json({ success: true, result })
+    const job = await startMediaPostJob(accountId, {
+      ...parsed.data,
+      platforms: [...new Set(parsed.data.platforms)]
+    })
+    return Response.json({ success: true, job }, { status: 202 })
   } catch (err) {
-    if (request.signal.aborted) return fail(499, 'Stopped.')
     if (err instanceof MediaUploadError) return fail(400, err.message)
-    if (err instanceof SkillError) {
-      if (err.reason === 'spend_limit') return fail(429, err.message)
-      if (err.reason === 'not_configured')
-        return fail(503, 'AI is not set up on this server.')
-      if (err.reason === 'timeout') {
-        return fail(504, 'The AI took too long to answer. Try again.')
-      }
-    }
-    console.error('Could not write posts from uploaded media:', err)
-    return fail(
-      502,
-      publicErrorMessage(err, 'The posts could not be written. Try again.')
-    )
+    console.error('Could not start writing posts from uploaded media:', err)
+    return fail(502, jobErrorMessage(err))
   }
 }

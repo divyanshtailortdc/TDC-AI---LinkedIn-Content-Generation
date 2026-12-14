@@ -1282,6 +1282,51 @@ export const postVideosTable = pgTable(
 
 export type PostVideo = typeof postVideosTable.$inferSelect
 
+/**
+ * Create from media's writing, and Short video's planning, run on the
+ * server after the request that starts it (src/lib/media-upload/jobs.ts),
+ * so it carries on when the user leaves the page; the page follows it and
+ * picks it up again on return. Also holds the posts (and a short video's
+ * edit) as the user changes them, until they are saved (closed_at).
+ * Nothing here is a post yet.
+ */
+export const mediaPostJobsTable = pgTable(
+  'media_post_jobs',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // Create from media's posts, or a short video edited from several files.
+    kind: varchar('kind', { length: 20 })
+      .$type<'post' | 'short_video'>()
+      .default('post')
+      .notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<'running' | 'done' | 'failed' | 'stopped'>()
+      .notNull(),
+    // What was asked: the upload(s), the platforms and the notes (jobs.ts).
+    input: jsonb('input').$type<Record<string, unknown>>().notNull(),
+    // What the AI wrote (AnalyzeResult), once done.
+    result: jsonb('result').$type<Record<string, unknown>>(),
+    // The posts as the user last left them, by platform, and the platforms ticked.
+    edits: jsonb('edits').$type<Record<string, unknown>>(),
+    error: text('error'),
+    completedAt: commonFieldDefs.date('completed_at'),
+    // Saved as posts, started over, or replaced by another writing.
+    closedAt: commonFieldDefs.date('closed_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('media_post_jobs_account_created_idx').on(
+      table.accountId,
+      table.createdAt
+    )
+  ]
+)
+
+export type MediaPostJob = typeof mediaPostJobsTable.$inferSelect
+
 // ---------------------------------------------------------------------------
 // 15. Schedules (1:1 with Account) — when automatic runs fire
 // ---------------------------------------------------------------------------

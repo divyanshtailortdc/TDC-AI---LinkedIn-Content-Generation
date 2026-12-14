@@ -13,6 +13,7 @@ import {
   uploadFormatOf
 } from '~/lib/media-upload/rules'
 import { MediaUploadError } from '~/lib/media-upload/service'
+import { closeMediaPostJob } from '~/lib/media-upload/jobs'
 import { parseMediaAnalysis } from '~/lib/media-upload/stored-analysis'
 import { EDIT_ASPECTS, type EditSource } from '~/lib/video/edit/plan'
 import {
@@ -71,7 +72,9 @@ const inputSchema = z.object({
   posts: z
     .array(postSchema)
     .min(1, 'Pick at least one platform.')
-    .max(PLATFORM_IDS.length)
+    .max(PLATFORM_IDS.length),
+  // The planning these posts came from, closed once they are saved.
+  jobId: z.string().uuid().optional()
 })
 
 export type CreateShortVideoInput = z.input<typeof inputSchema>
@@ -159,6 +162,10 @@ export async function createShortVideo(
       )
     )
   )
+  if (input.jobId)
+    await closeMediaPostJob(accountId, input.jobId).catch(err =>
+      console.warn('Could not close the short video job:', err)
+    )
   revalidatePath('/posts')
   return { success: true, results: created }
 }
