@@ -1,9 +1,8 @@
-import { AuthLogo } from '@/components/auth/auth-logo'
 import { PlatformMark } from '@/components/platform-mark'
 import { HeroPreview } from '@/components/site/hero-preview'
 import { YouTubeMark } from '@/components/site/mock-parts'
+import { SiteFooter } from '@/components/site/site-footer'
 import { SiteHeader } from '@/components/site/site-header'
-import { SITE_NAV } from '@/components/site/site-nav'
 import { WorkflowTabs } from '@/components/site/workflow-tabs'
 import { getSession } from '@/lib/session'
 import type { PlatformId } from '@/lib/platforms'
@@ -554,69 +553,5 @@ function SecondaryLink({
     >
       {children}
     </Link>
-  )
-}
-
-function SiteFooter({ start }: { start: { href: string; label: string } }) {
-  const columns: { title: string; links: { label: string; href: string }[] }[] = [
-    {
-      title: 'Product',
-      links: SITE_NAV.filter(item => item.href.startsWith('#'))
-    },
-    {
-      title: 'Help',
-      links: [
-        { label: 'Documentation', href: '/docs' },
-        { label: 'Quick Start', href: '/docs/getting-started' },
-        { label: 'Troubleshooting', href: '/docs/help/troubleshooting' },
-        { label: 'FAQ', href: '/docs/help/faq' }
-      ]
-    },
-    {
-      title: 'Account',
-      links:
-        start.href === '/signup'
-          ? [{ label: 'Sign in', href: '/login' }, start]
-          : [start]
-    }
-  ]
-
-  return (
-    <footer className="border-border bg-background border-t">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 md:grid-cols-[1.4fr_repeat(3,1fr)]">
-        <div>
-          <AuthLogo className="h-8 w-auto" />
-          <p className="text-muted mt-4 max-w-xs text-sm leading-relaxed">
-            Social posts researched, drafted and designed for you, and published
-            only when you say so.
-          </p>
-        </div>
-        {columns.map(column => (
-          <div key={column.title}>
-            <p className="text-foreground text-sm font-semibold">
-              {column.title}
-            </p>
-            <ul className="mt-4 space-y-2.5">
-              {column.links.map(link => (
-                <li key={link.label}>
-                  <Link
-                    href={link.href}
-                    className="text-muted hover:text-foreground text-sm transition-colors"
-                  >
-                    {link.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-      <div className="border-border border-t">
-        <p className="text-muted mx-auto max-w-6xl px-4 py-6 text-sm sm:px-6">
-          &copy; {new Date().getFullYear()} TDC Content Engine · Powered by
-          TDCCommerce
-        </p>
-      </div>
-    </footer>
   )
 }

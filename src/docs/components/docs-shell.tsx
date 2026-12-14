@@ -1,5 +1,6 @@
 'use client'
 
+import { CompactFooter } from '@/components/site/site-footer'
 import { ThemeToggle } from '@/components/theme-toggle'
 import {
   DocsSearchDialog,
@@ -138,9 +139,7 @@ export function DocsShell({ children }: { children: ReactNode }) {
         <main className="min-w-0 flex-1">{children}</main>
       </div>
 
-      <footer className="border-border text-muted border-t px-4 py-6 text-center text-sm">
-        TDC Content Engine · Created by The Developer Company
-      </footer>
+      <CompactFooter />
 
       {/* Mounted only while open, so it starts empty each time. */}
       {searchOpen && <DocsSearchDialog onClose={() => setSearchOpen(false)} />}

@@ -114,7 +114,7 @@ export function HelpButton({ assistant = false }: { assistant?: boolean }) {
   return (
     <div
       ref={containerRef}
-      className="fixed right-4 bottom-6 z-30 flex items-center gap-4"
+      className="fixed right-4 bottom-13 z-30 flex items-center gap-4"
     >
       <ul
         id={listId}

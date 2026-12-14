@@ -1,19 +1,11 @@
 import { AuthLogo } from '@/components/auth/auth-logo'
 import { PlatformMark } from '@/components/platform-mark'
-import { DEFAULT_PLATFORM_ID } from '@/lib/platforms'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { DOCS_PATH } from '@/docs/nav'
+import { DEFAULT_PLATFORM_ID } from '@/lib/platforms'
 import { BadgeCheck, Check, LifeBuoy, TrendingUp } from 'lucide-react'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-
-// Every link on the sign-in page points here, so there is one place to fill
-// them in; '#' marks a page that doesn't exist yet.
-const LINKS = {
-  support: '/docs',
-  terms: '#',
-  privacy: '#',
-  status: '#'
-}
 
 /** A sample post, showing the kind of content the engine writes. */
 function SamplePost() {
@@ -80,10 +72,8 @@ function SamplePost() {
   )
 }
 
-/** The sign-in page's frame: header, a showcase panel, the form, and a footer. */
+/** The sign-in page's frame: header, a showcase panel, and the form. */
 export default function AuthLayout({ children }: { children: ReactNode }) {
-  const linkClass = 'hover:text-foreground transition-colors'
-
   return (
     <div className="bg-background flex min-h-full flex-col">
       <header className="border-border bg-surface/80 flex h-14 shrink-0 items-center justify-between border-b px-4 backdrop-blur sm:px-8">
@@ -105,8 +95,8 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         </Link>
         <div className="flex items-center gap-4">
           <Link
-            href={LINKS.support}
-            className={`text-muted hidden items-center gap-1.5 text-[15px] sm:flex ${linkClass}`}
+            href={DOCS_PATH}
+            className="text-muted hover:text-foreground hidden items-center gap-1.5 text-[15px] transition-colors sm:flex"
           >
             <LifeBuoy aria-hidden className="h-4 w-4" />
             Support &amp; Guide
@@ -165,22 +155,8 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
 
         <main className="flex flex-col items-center justify-center px-4 py-10 sm:px-8">
           {children}
-          
         </main>
       </div>
-
-      <footer className="border-border bg-surface/80 text-muted flex shrink-0 flex-col gap-4 border-t px-6 py-6 text-[15px] sm:flex-row sm:items-center sm:justify-between sm:px-8">
-        <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 whitespace-nowrap">
-          <span className="text-foreground/80">
-            &copy; {new Date().getFullYear()} Content Engine.
-          </span>
-          <span aria-hidden className="text-muted/60">
-            •
-          </span>
-          <span>Powered by TDCCommerce</span>
-        </p>
-     
-      </footer>
     </div>
   )
 }
