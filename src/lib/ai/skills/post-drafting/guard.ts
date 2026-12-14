@@ -1,4 +1,5 @@
 import type { Idea } from '@/db/schema'
+import { goalLinksOf } from '@/lib/goal-ctas'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import { findLinks } from '~/lib/lint/links'
 import {
@@ -100,7 +101,9 @@ export function collectLinkSources(
   return Array.from(
     new Set(
       [
-        ...[...ctx.goals, ...ctx.selectedGoals, ctx.primaryGoal].map(g => g?.targetUrl),
+        ...[...ctx.goals, ...ctx.selectedGoals, ctx.primaryGoal].flatMap(g =>
+          goalLinksOf(g)
+        ),
         account.websiteUrl,
         ...Object.values(profileLinksOf(account)),
         otherProfileLink(account),

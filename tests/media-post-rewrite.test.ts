@@ -199,8 +199,23 @@ describe('what a post from media keeps of its media', () => {
       kind: 'video',
       analysis,
       notes: 'Launch week',
+      // Saved without a goal picked: written as before goals could be.
+      goalId: undefined,
       analysed: true
     })
+  })
+
+  it('keeps the goal picked for it, "No specific goal" included', () => {
+    const goalId = '7d0c2f4e-1b2a-4c3d-9e8f-0a1b2c3d4e5f'
+    const read = (fields: ReturnType<typeof storedAnalysisFields>) =>
+      storedUploadOf({ upload: { kind: 'video', fileName: null, summary: 'x', ...fields } })
+    const picked = storedAnalysisFields({ analysis, notes: '', goalId })
+    assert.deepStrictEqual(picked, { analysis, goalId })
+    assert.strictEqual(read(picked)?.goalId, goalId)
+    const none = storedAnalysisFields({ analysis, notes: '', goalId: null })
+    assert.deepStrictEqual(none, { analysis, goalId: null })
+    assert.strictEqual(read(none)?.goalId, null)
+    assert.strictEqual(read(storedAnalysisFields({ analysis, notes: '' }))?.goalId, undefined)
   })
 
   it('falls back to the summary for a post saved before analyses were kept', () => {

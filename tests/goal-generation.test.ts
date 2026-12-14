@@ -77,6 +77,7 @@ function goal(id: string, overrides: Partial<Goal>): Goal {
     title: id,
     objective: 'authority',
     keyMessage: null,
+    ctas: [],
     desiredAction: null,
     targetUrl: null,
     linkStrategy: 'first_comment',
@@ -92,16 +93,14 @@ const close = goal('goal-close', {
   title: 'Faster month-end close',
   objective: 'lead_gen',
   keyMessage: 'Daily reconciliation cuts month-end close time by 70%.',
-  desiredAction: 'Book a close review',
-  targetUrl: 'https://ledgerly.example/close-review',
+  ctas: [{ action: 'Book a close review', url: 'https://ledgerly.example/close-review' }],
   linkStrategy: 'body'
 })
 const hiring = goal('goal-hiring', {
   title: 'Hire senior accountants',
   objective: 'recruiting',
   keyMessage: 'Our team grew 40% this year because accountants want modern tooling.',
-  desiredAction: 'Apply for a role',
-  targetUrl: 'https://ledgerly.example/careers'
+  ctas: [{ action: 'Apply for a role', url: 'https://ledgerly.example/careers' }]
 })
 const gst = goal('goal-gst', {
   title: 'Explain input tax credit',
@@ -172,8 +171,8 @@ describe('the goals picked for a run decide what ideation sees', () => {
     for (const leak of [
       hiring.title,
       hiring.keyMessage!,
-      hiring.desiredAction!,
-      hiring.targetUrl!
+      hiring.ctas[0]!.action,
+      hiring.ctas[0]!.url!
     ]) {
       assert.ok(!instructions.includes(leak), leak)
     }
@@ -390,20 +389,23 @@ describe("a post is written for its own idea's goal", () => {
   it("lands that goal's message, call to action and link, and no other goal's", () => {
     const text = draftingText(idea({ goalId: close.id }))
     assert.ok(text.includes(close.keyMessage!))
-    assert.ok(text.includes(close.desiredAction!))
+    assert.ok(text.includes(close.ctas[0]!.action))
     // The close goal puts its link in the body.
-    assert.ok(text.includes(`include this link once, near the call to action: ${close.targetUrl}`))
+    assert.ok(text.includes(`include this link once, near the call to action: ${close.ctas[0]!.url}`))
     for (const other of [hiring, gst]) {
       assert.ok(!text.includes(other.keyMessage!), other.title)
       assert.ok(!text.includes(other.title), other.title)
     }
-    assert.ok(!text.includes(hiring.targetUrl!))
+    assert.ok(!text.includes(hiring.ctas[0]!.url!))
   })
 
   it('uses the goal as it is now, so a corrected link reaches the post', () => {
-    const stale = snapshotGoal({ ...close, targetUrl: 'https://old.example/x' })
+    const stale = snapshotGoal({
+      ...close,
+      ctas: [{ action: 'Book a close review', url: 'https://old.example/x' }]
+    })
     const text = draftingText(idea({ goalId: close.id, goalSnapshot: stale }))
-    assert.ok(text.includes(close.targetUrl!))
+    assert.ok(text.includes(close.ctas[0]!.url!))
     assert.ok(!text.includes('https://old.example/x'))
   })
 
@@ -611,8 +613,8 @@ describe('an idea serving several goals', () => {
     assert.match(text, /IT ALSO SUPPORTS these goals/)
     assert.ok(text.includes(`- ${gst.title}: ${gst.keyMessage}`))
     assert.ok(text.includes(close.keyMessage!))
-    assert.ok(text.includes(`Steer the reader toward: ${close.desiredAction}`))
-    assert.ok(text.includes(close.targetUrl!))
+    assert.ok(text.includes(`Steer the reader toward: ${close.ctas[0]!.action}`))
+    assert.ok(text.includes(close.ctas[0]!.url!))
     assert.ok(!text.includes(hiring.keyMessage!))
   })
 

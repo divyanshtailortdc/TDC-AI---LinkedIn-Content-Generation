@@ -34,7 +34,13 @@ const bodySchema = z.object({
       UPLOAD_NOTES_MAX_CHARS,
       `Keep the notes under ${UPLOAD_NOTES_MAX_CHARS} characters.`
     )
-    .default('')
+    .default(''),
+  /** The goal the posts serve (src/lib/media-upload/goal.ts); none when left out. */
+  goalId: z
+    .string()
+    .uuid('That goal was not found. Pick another one.')
+    .nullish()
+    .transform(v => v ?? null)
 })
 
 const fail = (status: number, error: string) =>

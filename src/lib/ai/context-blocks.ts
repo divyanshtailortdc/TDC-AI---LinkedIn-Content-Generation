@@ -20,6 +20,7 @@ import {
   type PlatformSpec
 } from '@/lib/platforms'
 import { parseAccountType } from '@/lib/identity-profile'
+import { goalActionsOf, goalCtasOf, type GoalCta } from '@/lib/goal-ctas'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
 import {
@@ -208,6 +209,13 @@ export interface GenerationContext {
   selectedGoals: Goal[]
   /** The first selected goal; drafting has exactly one. */
   primaryGoal: Goal | null
+  /**
+   * True when the author picked primaryGoal (or picked no goal) for this
+   * piece of work themselves: posts made from uploaded media then serve it
+   * (2026-12-14). Absent, primaryGoal is only the identity's newest goal,
+   * which such a post follows where its media is about the same thing.
+   */
+  goalChosen?: boolean
   preferencesId: string | null
   prefs: ResolvedPreferences
   history: ReviewHistory
@@ -528,7 +536,14 @@ export function renderGoalBlock(goal: Goal | null): string {
       ? `The one message to land: ${goal.keyMessage}`
       : 'Key message: not specified.'
   ]
-  if (goal.desiredAction) lines.push(`Desired reader action: ${goal.desiredAction}`)
+  const actions = goalActionsOf(goal)
+  if (actions.length === 1) lines.push(`Desired reader action: ${actions[0]}`)
+  if (actions.length > 1) {
+    lines.push(
+      'Desired reader actions (a piece asks for one, the one it leads to):',
+      ...actions.map(a => `- ${a}`)
+    )
+  }
   return lines.join('\n')
 }
 
@@ -554,13 +569,21 @@ export function renderGoalsBlock(
         goal.keyMessage
           ? `    The one message to land: ${goal.keyMessage}`
           : '    Key message: not specified.',
-        ...(goal.desiredAction
-          ? [`    Desired reader action: ${goal.desiredAction}`]
-          : []),
+        ...goalActionLines(goal),
         ...goalPlatformLine(goal, platforms)
       ].join('\n')
     )
     .join('\n')
+}
+
+/** What a goal asks readers to do, indented under it in the goals block. */
+function goalActionLines(goal: Goal): string[] {
+  const actions = goalActionsOf(goal)
+  if (actions.length === 0) return []
+  if (actions.length === 1) return [`    Desired reader action: ${actions[0]}`]
+  return [
+    `    Desired reader actions (a post asks for one): ${actions.join('; ')}`
+  ]
 }
 
 /** Where a goal's posts go, when that is only some of the run's platforms. */
@@ -578,7 +601,7 @@ function goalPlatformLine(goal: Goal, platforms: PlatformId[]): string[] {
 
 /** The words a goal is stated in: what research and retrieval look for. */
 export function goalText(goal: Goal): string {
-  return [goal.title, goal.keyMessage, goal.desiredAction]
+  return [goal.title, goal.keyMessage, ...goalActionsOf(goal)]
     .map(part => part?.trim())
     .filter(Boolean)
     .join('\n')
@@ -590,8 +613,7 @@ export function snapshotGoal(goal: Goal): GoalSnapshot {
     title: goal.title,
     objective: goal.objective,
     keyMessage: goal.keyMessage,
-    desiredAction: goal.desiredAction,
-    targetUrl: goal.targetUrl,
+    ctas: goalCtasOf(goal),
     linkStrategy: goal.linkStrategy === 'body' ? 'body' : 'first_comment'
   }
 }
@@ -617,6 +639,10 @@ export function withIdeaGoal(
     : snapshot
       ? {
           ...snapshot,
+          // A copy from before goals had several keeps the one it had.
+          ctas: goalCtasOf(snapshot),
+          desiredAction: null,
+          targetUrl: null,
           id: idea.goalId ?? idea.goalIds?.[0] ?? `snapshot-${idea.id}`,
           accountId: idea.accountId,
           // The copy does not keep them; drafting does not read them.
@@ -732,23 +758,44 @@ export function recentCtasOf(ctx: GenerationContext, limit = 6): string[] {
  * follows from the post, and the recent asks are shown so this one differs.
  */
 export function describeCta(ctx: GenerationContext): string {
-  const action = ctx.primaryGoal?.desiredAction?.trim()
+  const actions = goalActionsOf(ctx.primaryGoal)
   const recent = recentCtasOf(ctx)
   return [
     ctx.prefs.constraints.cta_required
       ? 'required.'
       : 'optional; leave it empty when no ask follows naturally from the post.',
-    action
-      ? `Steer the reader toward: ${action}. Name it only when this post's argument leads to it; otherwise ask a question the reader can answer from their own work. Never use the same sentence as an earlier post.`
-      : "Ask for something this reader can do or answer from their own work, and that follows from this post's argument.",
+    actions.length === 1
+      ? `Steer the reader toward: ${actions[0]}. Name it only when this post's argument leads to it; otherwise ask a question the reader can answer from their own work. Never use the same sentence as an earlier post.`
+      : actions.length > 1
+        ? `Steer the reader toward one of the goal's actions, the one this post's argument leads to: ${actions.map(a => `"${a}"`).join('; ')}. Ask for one only, and only when the argument leads to it; otherwise ask a question the reader can answer from their own work. When more than one fits, use one the recent asks below did not. Never use the same sentence as an earlier post.`
+        : "Ask for something this reader can do or answer from their own work, and that follows from this post's argument.",
     'It is an ask, not a summary of the post. Never a generic "Thoughts?", "Agree?" or "What do you think?".',
-    `Offer nothing the goal does not name: no call, demo, audit, download, template or DM offer${action ? ' beyond the action above' : ''}.`,
+    `Offer nothing the goal does not name: no call, demo, audit, download, template or DM offer${actions.length === 1 ? ' beyond the action above' : actions.length > 1 ? ' beyond the actions above' : ''}.`,
     recent.length > 0
       ? `Recent posts already ended with these asks, so do not repeat their wording or shape:\n${bullets(recent.map(r => `"${r}"`))}`
       : ''
   ]
     .filter(Boolean)
     .join(' ')
+}
+
+/**
+ * The link a post carries for its goal, as the drafting prompts name it: the
+ * link of the call to action the post asks for. With one link, that link;
+ * with several, each beside its action, and the first when the post asks for
+ * none of them (the goal's first call to action is its main one). Null when
+ * the goal has no link.
+ */
+export function describeGoalLink(goal: Goal | null | undefined): string | null {
+  const linked = goalCtasOf(goal).filter(
+    (cta): cta is GoalCta & { url: string } => Boolean(cta.url)
+  )
+  const urls = unique(linked.map(cta => cta.url))
+  if (urls.length === 0) return null
+  if (urls.length === 1) return urls[0]!
+  return `the link of the action the post asks for (${linked
+    .map(cta => (cta.action ? `"${cta.action}": ${cta.url}` : cta.url))
+    .join('; ')}); when it asks for none of them, ${urls[0]}`
 }
 
 export function renderGuardrailsBlock(ctx: GenerationContext): string {
@@ -832,7 +879,10 @@ export function accountSubjectText(ctx: GenerationContext): string {
     ...strings(ctx.account),
     ...ctx.offerings.flatMap(strings),
     ...ctx.audiences.flatMap(strings),
-    ...[...ctx.goals, ...ctx.selectedGoals].flatMap(strings)
+    ...[...ctx.goals, ...ctx.selectedGoals].flatMap(goal => [
+      ...strings(goal),
+      ...goalActionsOf(goal)
+    ])
   ].join(' ')
 }
 

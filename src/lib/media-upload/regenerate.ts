@@ -12,7 +12,6 @@ import {
   hasLivePublication
 } from '@/lib/publishing/publication-queries'
 import { and, eq } from 'drizzle-orm'
-import { loadGenerationContext } from '~/lib/ai/context'
 import { recheckPostText } from '~/lib/ai/pipeline/post-recheck'
 import { rewriteMediaPost } from '~/lib/ai/skills/media-post/rewrite'
 import type { MediaAnalysis } from '~/lib/ai/skills/media-post/schema'
@@ -23,6 +22,7 @@ import {
   type MediaPostDraft,
   type MediaPostPart
 } from './drafts'
+import { loadMediaContext } from './goal'
 import { uploadFormatOf, type UploadKind } from './rules'
 import { storedUploadOf } from './stored-analysis'
 
@@ -47,6 +47,8 @@ export async function rewriteUnsavedMediaPost(
     kind: UploadKind
     analysis: MediaAnalysis
     notes: string
+    /** The goal picked on the page; null for none. */
+    goalId: string | null
     draft: Omit<MediaPostDraft, 'formatId'>
     part: MediaPostPart
     instruction?: string | null
@@ -61,7 +63,7 @@ export async function rewriteUnsavedMediaPost(
         : 'That platform does not take images.'
     )
   }
-  const ctx = await loadGenerationContext(accountId)
+  const ctx = await loadMediaContext(accountId, input.goalId)
   const { draft } = await withAiSpend({ source: 'posts', accountId }, () =>
     rewriteMediaPost({
       ctx,
@@ -148,7 +150,8 @@ export async function regenerateSavedMediaPost(
     )
   }
 
-  const ctx = await loadGenerationContext(accountId)
+  // The goal it was made for, as it was made.
+  const ctx = await loadMediaContext(accountId, upload.goalId)
   const { draft: next } = await withAiSpend(
     { source: 'posts', accountId, draftId },
     () =>

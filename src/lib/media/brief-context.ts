@@ -1,3 +1,4 @@
+import { goalActionText } from '@/lib/goal-ctas'
 import type { Idea } from '@/db/schema'
 import {
   platformOf,
@@ -96,7 +97,8 @@ export function buildMediaBriefContext(
           title: goal.title,
           objective: goal.objective,
           keyMessage: goal.keyMessage,
-          desiredAction: goal.desiredAction
+          // Every call to action the goal has, in one line.
+          desiredAction: goalActionText(goal)
         }
       : null,
     idea: idea

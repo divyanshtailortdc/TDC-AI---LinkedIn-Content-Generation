@@ -212,8 +212,7 @@ describe('picking goals and ideas controls what is generated', { skip: !url }, (
     ids.close = await goal(ids.account, {
       title: 'Faster month-end close',
       keyMessage: 'Daily reconciliation keeps month-end small.',
-      desiredAction: 'Book a close review',
-      targetUrl: 'https://ledgerly.example/close-review',
+      ctas: [{ action: 'Book a close review', url: 'https://ledgerly.example/close-review' }],
       linkStrategy: 'body'
     })
     ids.gst = await goal(ids.account, {

@@ -25,6 +25,7 @@ import {
   type ChannelSettings,
   type PlatformId
 } from '@/lib/formats'
+import type { GoalCta } from '@/lib/goal-ctas'
 import { hasGoalTitle } from '@/lib/goal-titles'
 import { analyzedLink } from '@/lib/profile-insights/claim'
 import { removedProfileLinks } from '@/lib/identity-change'
@@ -97,8 +98,7 @@ export type SwitchGoal = {
   title: string
   objective: string
   keyMessage: string
-  desiredAction: string | null
-  targetUrl: string | null
+  ctas: GoalCta[]
   linkStrategy: 'body' | 'first_comment'
   platforms: string[]
 }
@@ -580,7 +580,14 @@ export async function switchIdentityData(
         .from(goalsTable)
         .where(eq(goalsTable.accountId, accountId))
       const same = all.find(g => hasGoalTitle([g.title], plan.goal!.title))
-      const values = { ...plan.goal, isActive: true, updatedAt: now }
+      // The legacy single call to action is cleared, as saving a goal does.
+      const values = {
+        ...plan.goal,
+        desiredAction: null,
+        targetUrl: null,
+        isActive: true,
+        updatedAt: now
+      }
       if (same) {
         await tx.update(goalsTable).set(values).where(eq(goalsTable.id, same.id))
         goal = 'reactivated'

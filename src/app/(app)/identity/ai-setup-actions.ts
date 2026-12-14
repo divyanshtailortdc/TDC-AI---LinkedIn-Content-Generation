@@ -25,6 +25,7 @@ import {
   type PlatformId
 } from '@/lib/formats'
 import { IDENTITY_PATH } from '@/lib/identity'
+import { cleanGoalCtas } from '@/lib/goal-ctas'
 import { snapshotOf, type IdentitySnapshot } from '@/lib/identity-change'
 import {
   IdentityProfileSchema,
@@ -633,8 +634,7 @@ export async function switchIdentityAction(
       title: payload.data.title.trim(),
       objective: payload.data.objectiveType,
       keyMessage: payload.data.keyMessage.trim(),
-      desiredAction: payload.data.desiredAction?.trim() || null,
-      targetUrl: payload.data.targetUrl?.trim() || null,
+      ctas: cleanGoalCtas(payload.data.ctas),
       linkStrategy: payload.data.linkStrategy,
       platforms: cleanGoalPlatforms(payload.data.platforms ?? [])
     }

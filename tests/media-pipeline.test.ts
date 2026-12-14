@@ -71,7 +71,7 @@ const ctx = {
     title: 'Meet buyers at the B2B EA conference',
     objective: 'awareness',
     keyMessage: 'We are at the B2B EA conference this November, booth 14.',
-    desiredAction: 'Book a slot at the booth'
+    ctas: [{ action: 'Book a slot at the booth', url: null }]
   },
   preferencesId: null,
   prefs: resolvePreferences(null, null),

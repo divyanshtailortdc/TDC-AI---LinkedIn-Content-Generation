@@ -29,8 +29,7 @@ const ctx = () =>
     offerings: [offering('Catalog AI', { url: 'https://www.tdccommerce.com/catalog-ai' })],
     goal: goal({
       title: 'Book demos',
-      desiredAction: 'Request a demo',
-      targetUrl: 'https://www.tdccommerce.com/demo'
+      ctas: [{ action: 'Request a demo', url: 'https://www.tdccommerce.com/demo' }]
     })
   })
 

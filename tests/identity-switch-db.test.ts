@@ -40,8 +40,7 @@ const tdcPlan = (over: Partial<SwitchPlan> = {}): SwitchPlan => ({
     title: 'Win D2C store builds',
     objective: 'leads',
     keyMessage: 'A store that sells needs more than a theme.',
-    desiredAction: 'Book a call',
-    targetUrl: 'https://tdccommerce.com/contact',
+    ctas: [{ action: 'Book a call', url: 'https://tdccommerce.com/contact' }],
     linkStrategy: 'first_comment',
     platforms: []
   },

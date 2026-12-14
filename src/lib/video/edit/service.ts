@@ -11,7 +11,6 @@ import {
 import type { PlatformId } from '@/lib/platforms'
 import { postCharCount } from '@/lib/post-text'
 import { randomUUID } from 'node:crypto'
-import { loadGenerationContext } from '~/lib/ai/context'
 import { writeMediaPosts, type MediaAnalysis } from '~/lib/ai/skills/media-post'
 import { withAiSpend } from '~/lib/ai/spend'
 import { draftColumnsOf, type MediaPostDraft } from '~/lib/media-upload/drafts'
@@ -37,6 +36,7 @@ import {
   loadUpload,
   MediaUploadError
 } from '~/lib/media-upload/service'
+import { loadMediaContext } from '~/lib/media-upload/goal'
 import { storedAnalysisFields } from '~/lib/media-upload/stored-analysis'
 import {
   canStoreUploads,
@@ -130,6 +130,8 @@ export async function analyzeShortVideo(
     files: ShortVideoFileInput[]
     platforms: PlatformId[]
     notes: string
+    /** The goal the posts serve; null for none (media-upload/goal). */
+    goalId: string | null
   },
   abortSignal?: AbortSignal
 ): Promise<ShortVideoAnalysis> {
@@ -160,7 +162,7 @@ export async function analyzeShortVideo(
   if (targets.length === 0)
     throw new MediaUploadError('Pick at least one platform that takes videos.')
 
-  const context = loadGenerationContext(accountId)
+  const context = loadMediaContext(accountId, input.goalId)
   context.catch(() => {})
 
   const shares = frameShares(uploads)
@@ -392,6 +394,8 @@ export async function createShortVideoPosts(
     summary: string
     analysis: MediaAnalysis | null
     notes: string
+    /** The goal the posts serve (null: none), kept for Regenerate. */
+    goalId?: string | null
     posts: MediaPostDraft[]
   }
 ): Promise<CreatedShortVideoPost[]> {
@@ -499,7 +503,8 @@ export async function createShortVideoPosts(
             summary: input.summary.slice(0, 1000),
             ...storedAnalysisFields({
               analysis: input.analysis,
-              notes: input.notes
+              notes: input.notes,
+              goalId: input.goalId
             })
           }
         },

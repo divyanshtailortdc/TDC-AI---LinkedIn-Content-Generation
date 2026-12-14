@@ -37,6 +37,12 @@ const bodySchema = z.object({
       `Keep the notes under ${UPLOAD_NOTES_MAX_CHARS} characters.`
     )
     .default(''),
+  /** The goal the posts serve (src/lib/media-upload/goal.ts); none when left out. */
+  goalId: z
+    .string()
+    .uuid('That goal was not found. Pick another one.')
+    .nullish()
+    .transform(v => v ?? null),
   instruction: z
     .string()
     .max(
@@ -93,6 +99,7 @@ export async function POST(request: Request) {
         kind: parsed.data.kind,
         analysis,
         notes: parsed.data.notes,
+        goalId: parsed.data.goalId,
         draft: parsed.data.draft,
         part: parsed.data.part,
         instruction: parsed.data.instruction ?? null

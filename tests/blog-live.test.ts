@@ -112,8 +112,7 @@ describe('writing a real blog', { skip: !live || !url }, () => {
           accountId,
           title: 'Win checkout trials',
           objective: 'lead_generation',
-          desiredAction: 'Start a free trial',
-          targetUrl: own[1]
+          ctas: [{ action: 'Start a free trial', url: own[1] ?? null }]
         })
         .returning()
       const created = await createClaimedBlog(database, {

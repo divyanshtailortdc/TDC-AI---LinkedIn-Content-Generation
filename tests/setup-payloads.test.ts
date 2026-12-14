@@ -14,8 +14,7 @@ const goal = {
   title: 'Book calls',
   objectiveType: 'lead_gen',
   keyMessage: 'Clean books help founders decide',
-  desiredAction: '',
-  targetUrl: '',
+  ctas: [{ action: '', url: '' }],
   linkStrategy: 'first_comment'
 }
 const prefs = {
@@ -82,7 +81,7 @@ describe('setup payloads', () => {
   it('rejects malformed goals', () => {
     bad(GoalPayloadSchema, { ...goal, objectiveType: 'viral' })
     bad(GoalPayloadSchema, { ...goal, linkStrategy: 'inline' })
-    bad(GoalPayloadSchema, { ...goal, targetUrl: 'javascript:alert(1)' })
+    bad(GoalPayloadSchema, { ...goal, ctas: [{ action: 'Read', url: 'javascript:alert(1)' }] })
     bad(GoalPayloadSchema, { ...goal, title: 'x'.repeat(201) })
     bad(GoalPayloadSchema, { ...goal, keyMessage: 42 })
   })
@@ -101,7 +100,7 @@ describe('setup payloads', () => {
 
   it('reports the first problem in plain words', () => {
     assert.throws(
-      () => parseSetupPayload(GoalPayloadSchema, { ...goal, targetUrl: 'nope' }),
+      () => parseSetupPayload(GoalPayloadSchema, { ...goal, ctas: [{ action: 'Read', url: 'nope' }] }),
       /URLs must start with http/
     )
   })

@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { PLATFORMS, type PlatformId, type StyleMix } from '@/lib/formats'
+import { goalActionText } from '@/lib/goal-ctas'
 
 import {
   audienceSegments,
@@ -111,7 +112,7 @@ export async function reviewGoalFit(
           title: goal.title,
           objective: goal.objective,
           keyMessage: goal.keyMessage,
-          desiredAction: goal.desiredAction
+          desiredAction: goalActionText(goal)
         })),
         ideas: subset.map((idea, i) => ({
           label: `I${i + 1}`,

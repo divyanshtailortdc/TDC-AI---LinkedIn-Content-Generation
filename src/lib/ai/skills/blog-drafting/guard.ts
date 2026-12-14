@@ -19,6 +19,7 @@ import {
   type FaqItem,
   type SearchIntent
 } from '@/lib/blogs/types'
+import { goalLinksOf } from '@/lib/goal-ctas'
 import { normalizeUrlForCompare } from '@/lib/urls'
 import type { GenerationContext } from '../../context-blocks'
 import type { BlogDraft, BlogSectionDraft } from './schema'
@@ -41,7 +42,7 @@ const unique = <T>(values: T[]) => Array.from(new Set(values))
 export function ownLinksOf(ctx: GenerationContext): string[] {
   return unique(
     [
-      ctx.primaryGoal?.targetUrl,
+      ...goalLinksOf(ctx.primaryGoal),
       ctx.account.websiteUrl,
       ...ctx.offerings.map(o => o.url)
     ]

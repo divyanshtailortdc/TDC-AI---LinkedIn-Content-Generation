@@ -395,6 +395,7 @@ export interface MediaGoal {
   title: string
   objective?: string | null
   keyMessage?: string | null
+  /** Every call to action the goal has, in one line (goalActionText). */
   desiredAction?: string | null
 }
 

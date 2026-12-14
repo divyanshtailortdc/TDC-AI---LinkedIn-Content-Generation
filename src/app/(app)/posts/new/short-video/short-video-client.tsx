@@ -73,8 +73,11 @@ import type { CreatedShortVideoPost } from '~/lib/video/edit/service'
 import {
   AnalysisCard,
   FOCUS_RING,
+  knownGoal,
   LABEL,
+  MediaGoalField,
   PostEditor,
+  type GoalChoice,
   type PlatformChoice
 } from '../create-from-media-client'
 import { createShortVideo } from './actions'
@@ -114,11 +117,14 @@ const without = <T extends object, K extends keyof T>(record: T, key: K) => {
 
 export function ShortVideoClient({
   platforms,
+  goals,
   storageReady,
   identityName,
   captionColors
 }: {
   platforms: PlatformChoice[]
+  /** The identity's active goals, newest first. */
+  goals: GoalChoice[]
   storageReady: boolean
   identityName: string
   /** The words on screen's colours, from the brand, for the preview. */
@@ -132,6 +138,8 @@ export function ShortVideoClient({
   const uploads = useRef(new Map<string, AbortController>())
 
   const [notes, setNotes] = useState('')
+  // The goal the posts serve; '' is "No specific goal".
+  const [goalId, setGoalId] = useState('')
   const [selected, setSelected] = useState<PlatformId[]>(() => {
     const mine = platforms.filter(p => p.postsHere).map(p => p.id)
     return mine.length > 0 ? mine : platforms.slice(0, 1).map(p => p.id)
@@ -317,6 +325,7 @@ export function ShortVideoClient({
           }))
         )
         setNotes(job.notes)
+        setGoalId(knownGoal(goals, job.goalId))
         setSelected(
           platforms.filter(p => job.selected.includes(p.id)).map(p => p.id)
         )
@@ -331,7 +340,7 @@ export function ShortVideoClient({
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [applyResult, follow, platforms])
+  }, [applyResult, follow, platforms, goals])
 
   // The captions and the edit as changed are kept on the job, a moment
   // after each change.
@@ -476,7 +485,8 @@ export function ShortVideoClient({
         {
           files: files.map(f => ({ uploadId: f.uploadId, fileName: f.name })),
           platforms: selected,
-          notes
+          notes,
+          goalId: goalId || null
         },
         controller.signal
       )
@@ -515,6 +525,7 @@ export function ShortVideoClient({
           part,
           analysis: generated.analysis,
           notes,
+          goalId: goalId || null,
           draft
         }
       )
@@ -609,6 +620,7 @@ export function ShortVideoClient({
         summary: generated.analysis.summary,
         analysis: generated.analysis,
         notes,
+        goalId: goalId || null,
         posts: shownDrafts.map(({ formatId: _, ...post }) => post),
         jobId: jobRef.current ?? undefined
       })
@@ -850,6 +862,12 @@ export function ShortVideoClient({
                     placeholder="What it is, who is in it, the occasion… The AI only states what it can see or what you write here."
                   />
                 </div>
+                <MediaGoalField
+                  id="short-goal"
+                  goals={goals}
+                  value={goalId}
+                  onChange={setGoalId}
+                />
               </section>
 
               <section className="border-border bg-surface rounded-2xl border p-4 shadow-xs">

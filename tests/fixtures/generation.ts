@@ -97,6 +97,7 @@ export function goal(overrides: Partial<Goal> = {}): Goal {
     title: 'Goal',
     objective: 'authority',
     keyMessage: null,
+    ctas: [],
     desiredAction: null,
     targetUrl: null,
     linkStrategy: 'first_comment',
@@ -285,8 +286,7 @@ export function goldenCases(): Array<{
       title: 'Book audit calls',
       objective: 'lead_generation',
       keyMessage: 'Most freight invoices hide errors',
-      desiredAction: 'Book a free audit call',
-      targetUrl: 'https://northwind.example/audit',
+      ctas: [{ action: 'Book a free audit call', url: 'https://northwind.example/audit' }],
       linkStrategy: 'first_comment'
     }),
     otherGoals: [
@@ -355,8 +355,7 @@ export function goldenCases(): Array<{
     goal: goal({
       title: 'Webinar sign-ups',
       keyMessage: 'Cash flow beats profit',
-      desiredAction: 'Register for the webinar',
-      targetUrl: 'https://ledgerly.example/webinar',
+      ctas: [{ action: 'Register for the webinar', url: 'https://ledgerly.example/webinar' }],
       linkStrategy: 'body'
     }),
     voice: voice({ emojiPolicy: 'liberal', hashtagPolicy: 'exactly 2' })

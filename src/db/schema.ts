@@ -641,9 +641,16 @@ export const goalsTable = pgTable('goals', {
     .notNull(),
   // The single thing every post under this goal has to land.
   keyMessage: text('key_message'),
+  // What readers are asked to do, each with its own link if it has one. A
+  // post ends on one of them: the one its argument leads to (src/lib/goal-ctas).
+  ctas: jsonb('ctas').$type<GoalCta[]>().default([]).notNull(),
+  // Legacy: the one call to action goals had before `ctas`. Migration 0077
+  // copied them into ctas; nothing reads them, and saving a goal clears them.
+  // Kept so code from before ctas still runs against a migrated database.
   desiredAction: text('desired_action'),
   targetUrl: text('target_url'),
-  // Where targetUrl (and any other link) goes: the first comment protects reach.
+  // Where the links of its calls to action (and any other link) go: the
+  // first comment protects reach.
   linkStrategy: varchar('link_strategy', { length: 20 })
     .$type<'body' | 'first_comment'>()
     .default('first_comment')
@@ -659,13 +666,25 @@ export const goalsTable = pgTable('goals', {
   ]
 )
 
+/**
+ * One thing a goal asks readers to do: the step in plain words, and the page
+ * it leads to, if any. Either may be empty, not both.
+ */
+export type GoalCta = {
+  action: string
+  url: string | null
+}
+
 /** What an idea keeps of its goal; see ideas.goalSnapshot. */
 export type GoalSnapshot = {
   title: string
   objective: string
   keyMessage: string | null
-  desiredAction: string | null
-  targetUrl: string | null
+  /** Absent on ideas made before goals had several; see goalCtasOf. */
+  ctas?: GoalCta[]
+  /** Legacy: the one call to action snapshots kept before `ctas`. */
+  desiredAction?: string | null
+  targetUrl?: string | null
   linkStrategy: 'body' | 'first_comment'
 }
 
