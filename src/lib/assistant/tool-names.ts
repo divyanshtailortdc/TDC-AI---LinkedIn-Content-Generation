@@ -68,6 +68,7 @@ export const ASSISTANT_TOOL_NAMES = [
   'removeKnowledgeSource',
   'loadSkill',
   'listGoals',
+  'listSkills',
   'listIdeas',
   'listPosts',
   'getPost',

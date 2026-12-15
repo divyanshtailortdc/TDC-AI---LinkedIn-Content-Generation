@@ -17,7 +17,12 @@ const scheduleAfter = (work: () => Promise<unknown>) => {
   after(work)
 }
 
-export async function triggerNewRun(goalIds: string[], channel?: string | null) {
+export async function triggerNewRun(
+  goalIds: string[],
+  channel?: string | null,
+  /** The skills picked for the run's ideas; null for the default. */
+  skillIds?: string[] | null
+) {
   await requireUser()
   try {
     const accountId = await requireIdentityId()
@@ -25,7 +30,8 @@ export async function triggerNewRun(goalIds: string[], channel?: string | null) 
       { accountId },
       goalIds,
       channel,
-      scheduleAfter
+      scheduleAfter,
+      skillIds
     )
     return { success: true, runId: run.id }
   } catch (err: any) {

@@ -1,3 +1,4 @@
+import { cleanSkillChoice, skillsUsedFor } from '@/lib/skill-library'
 import 'server-only'
 
 import { db } from '@/db'
@@ -236,7 +237,9 @@ export async function loadBlogContext(
 ): Promise<{ ctx: GenerationContext; idea: Idea | null }> {
   const [ctx, idea] = await Promise.all([
     loadGenerationContext(blog.accountId, {
-      goalIds: blog.goalId ? [blog.goalId] : []
+      goalIds: blog.goalId ? [blog.goalId] : [],
+      // The skills picked for it; null for the identity's "always on" ones.
+      skills: cleanSkillChoice(blog.skillIds)
     }),
     blog.ideaId
       ? db.query.ideasTable.findFirst({
@@ -1760,7 +1763,9 @@ export async function runBlogGeneration(
       verification,
       internalLinks,
       searchQuestions: asked.questions,
-      newImages
+      newImages,
+      // Planning and writing read the same instructions, so the same skills.
+      skillsUsed: skillsUsedFor(ctx.skills, { contentTypes: ['blog'], platforms: [] })
     }
     if (runAbort.signal.aborted) throw new Error('Generation cancelled')
     const saved = await saveGeneratedBlog(d.db, claim, result, {

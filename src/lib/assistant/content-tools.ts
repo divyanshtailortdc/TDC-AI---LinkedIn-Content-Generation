@@ -26,6 +26,8 @@ import {
   type PublishResult
 } from '@/lib/services/publishing'
 import { startRunForIdentity } from '@/lib/services/runs'
+import { cleanSkillChoice } from '@/lib/skill-library'
+import { listSkills } from '@/lib/skill-library/server'
 import { tool, type ToolSet } from 'ai'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
@@ -68,6 +70,34 @@ export interface ContentToolContext {
 
 const uuid = z.string().uuid()
 const formatId = z.enum(FORMAT_IDS)
+
+/**
+ * The skills a piece is written with, by id from listSkills. Left out, the
+ * identity's "always on" skills (or, for revisePost, the post's own) apply.
+ */
+const skillIdsInput = z
+  .array(uuid)
+  .max(30)
+  .optional()
+  .describe(
+    "Only when the user asks for particular skills: their skillIds from listSkills, used with the always-on ones. Leave out otherwise; the always-on skills apply."
+  )
+
+/**
+ * A skillIds input as the services take it: undefined keeps the default;
+ * otherwise the skills named, added to the identity's "always on" ones, so
+ * asking for one skill never drops the rest.
+ */
+async function skillChoiceOf(accountId: string, ids: string[] | undefined) {
+  if (ids === undefined) return undefined
+  const always = (await listSkills(accountId))
+    .filter(s => s.active && s.mode === 'always')
+    .map(s => s.id)
+  return cleanSkillChoice([...ids, ...always])
+}
+
+/** Where a skill's instructions are cut in listSkills: enough to recognise it. */
+const SKILL_PREVIEW_CHARS = 200
 const PROBLEM_FALLBACK = 'That did not work. Try again in a moment.'
 
 const formatLabel = (id: string | null | undefined) =>
@@ -171,6 +201,28 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       }))
     }),
 
+    listSkills: tool({
+      description:
+        "List the identity's skills: its own rules for the AI, used when writing ideas, posts, carousels, video scripts, images or blogs. alwaysOn skills apply by themselves; the others only when passed as skillIds.",
+      inputSchema: z.object({}),
+      execute: gate('listSkills', async () => ({
+        skills: (await listSkills(accountId))
+          .filter(s => s.active)
+          .map(s => ({
+            skillId: s.id,
+            name: s.name,
+            description: s.description,
+            alwaysOn: s.mode === 'always',
+            usedFor: s.contentTypes,
+            platforms: s.platforms.length > 0 ? s.platforms : 'all',
+            preview:
+              s.instructions.length > SKILL_PREVIEW_CHARS
+                ? `${s.instructions.slice(0, SKILL_PREVIEW_CHARS).trimEnd()}…`
+                : s.instructions
+          }))
+      }))
+    }),
+
     listIdeas: tool({
       description:
         "List the identity's ideas, newest first: proposed (waiting for a decision), approved, drafted (has posts).",
@@ -261,15 +313,17 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         platform: z
           .enum(PLATFORM_IDS)
           .optional()
-          .describe('Only when the user names one platform')
+          .describe('Only when the user names one platform'),
+        skillIds: skillIdsInput
       }),
-      execute: gate('startIdeaRun', async ({ goalIds, platform }) => {
+      execute: gate('startIdeaRun', async ({ goalIds, platform, skillIds }) => {
         try {
           const run = await startRunForIdentity(
             { accountId },
             goalIds,
             platform ?? null,
-            ctx.schedule
+            ctx.schedule,
+            await skillChoiceOf(accountId, skillIds)
           )
           return {
             runId: run.id,
@@ -326,9 +380,10 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         'Write posts for the ideas the user picked on the pick card, in the formats they picked. Runs in the background; then call waitForPosts.',
       inputSchema: z.object({
         ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS),
-        formats: z.array(formatId).min(1).max(6)
+        formats: z.array(formatId).min(1).max(6),
+        skillIds: skillIdsInput
       }),
-      execute: gate('writePosts', async ({ ideaIds, formats }) => {
+      execute: gate('writePosts', async ({ ideaIds, formats, skillIds }) => {
         if (ideaIds.some(id => !ctx.pickedIdeaIds.has(id))) {
           return {
             error:
@@ -340,7 +395,15 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         await approveManyIdeasForIdentity(accountId, ideaIds)
         const result = await startDraftingForActor(
           actor,
-          { ideaIds, formats, strictAccountScope: true },
+          {
+            ideaIds,
+            formats,
+            // Absent: each idea keeps its own skills (its run's).
+            ...(skillIds !== undefined && {
+              skillIds: await skillChoiceOf(accountId, skillIds)
+            }),
+            strictAccountScope: true
+          },
           ctx.schedule
         )
         if (!result.success) return { error: result.error }
@@ -382,10 +445,17 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         "Rewrite a post with the app's writer, saying what to change: the checks' problems, or the user's words. The checks run again; returns the problems left. The post goes back to review.",
       inputSchema: z.object({
         postId: uuid,
-        instruction: z.string().min(3).max(1000)
+        instruction: z.string().min(3).max(1000),
+        skillIds: skillIdsInput
       }),
-      execute: gate('revisePost', async ({ postId, instruction }) => {
-        await regeneratePostForActor(actor, postId, instruction, 'posts')
+      execute: gate('revisePost', async ({ postId, instruction, skillIds }) => {
+        await regeneratePostForActor(
+          actor,
+          postId,
+          instruction,
+          'posts',
+          await skillChoiceOf(accountId, skillIds)
+        )
         const post = await getPostDetailForActor(actor, postId)
         if (!post) return { error: 'Post not found.' }
         return {

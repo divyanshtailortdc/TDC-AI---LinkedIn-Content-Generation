@@ -1,5 +1,6 @@
 'use client'
 
+import type { SkillUse } from '@/lib/skill-library'
 import { buttonClassName } from '@/components/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -127,6 +128,8 @@ export interface PostDetail {
    * null follows the post's image (resolveMediaFormat).
    */
   mediaFormat?: string | null
+  /** The skills its current text was written with ("Written with"). */
+  skillsUsed?: SkillUse[] | null
   /** How many carousel slides it has (kept even when set to another type). */
   slideCount?: number
   ideaId?: string | null

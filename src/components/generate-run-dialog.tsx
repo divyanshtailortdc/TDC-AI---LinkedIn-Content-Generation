@@ -3,6 +3,8 @@
 import { triggerNewRun } from '@/app/(app)/runs/actions'
 import { Pagination } from '@/components/pagination'
 import { PlatformMark } from '@/components/platform-mark'
+import { SkillPicker } from '@/components/skills/skill-picker'
+import { DEFAULT_PLATFORM_ID } from '@/lib/platforms'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { ideaTarget } from '@/lib/ai/idea-selection'
 import { cn } from '@/lib/cn'
@@ -149,6 +151,9 @@ function PickerDialog({
     return () => window.removeEventListener('keydown', onKey)
   }, [isStarting, onClose])
 
+  // The skills the run's ideas are written with; its posts keep them.
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
+
   const toggle = (id: string) =>
     setSelected(prev =>
       prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
@@ -161,7 +166,7 @@ function PickerDialog({
     try {
       // In the order the goals are listed, so G1 is the first one shown.
       const goalIds = active.map(g => g.id).filter(id => chosen.includes(id))
-      const res = await triggerNewRun(goalIds, channel)
+      const res = await triggerNewRun(goalIds, channel, skillIds)
       if (res.success && res.runId) {
         // The action no longer revalidates; Back still shows the new run.
         markDataChanged()
@@ -385,6 +390,21 @@ function PickerDialog({
                   : 'Each idea is marked with the platforms it suits.'}
               </p>
             </fieldset>
+          )}
+          {active.length > 0 && (
+            <SkillPicker
+              target={{
+                contentTypes: ['ideas'],
+                platforms: channel
+                  ? [channel]
+                  : platforms.length > 0
+                    ? platforms
+                    : [DEFAULT_PLATFORM_ID]
+              }}
+              value={skillIds}
+              onChange={setSkillIds}
+              disabled={isStarting}
+            />
           )}
           {active.length > 0 && (
             <p className="text-muted text-[11px] leading-relaxed">

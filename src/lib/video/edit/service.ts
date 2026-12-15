@@ -13,6 +13,8 @@ import { postCharCount } from '@/lib/post-text'
 import { randomUUID } from 'node:crypto'
 import { writeMediaPosts, type MediaAnalysis } from '~/lib/ai/skills/media-post'
 import { withAiSpend } from '~/lib/ai/spend'
+import { skillsUsedFor, type SkillChoice } from '~/lib/skill-library'
+import { loadChosenSkills } from '~/lib/skill-library/server'
 import { draftColumnsOf, type MediaPostDraft } from '~/lib/media-upload/drafts'
 import {
   inspectImage,
@@ -132,6 +134,8 @@ export async function analyzeShortVideo(
     notes: string
     /** The goal the posts serve; null for none (media-upload/goal). */
     goalId: string | null
+    /** The skills picked (SkillChoice); null for the "always on" ones. */
+    skillIds?: SkillChoice
   },
   abortSignal?: AbortSignal
 ): Promise<ShortVideoAnalysis> {
@@ -162,7 +166,7 @@ export async function analyzeShortVideo(
   if (targets.length === 0)
     throw new MediaUploadError('Pick at least one platform that takes videos.')
 
-  const context = loadMediaContext(accountId, input.goalId)
+  const context = loadMediaContext(accountId, input.goalId, input.skillIds ?? null)
   context.catch(() => {})
 
   const shares = frameShares(uploads)
@@ -397,6 +401,11 @@ export async function createShortVideoPosts(
     /** The goal the posts serve (null: none), kept for Regenerate. */
     goalId?: string | null
     posts: MediaPostDraft[]
+    /**
+     * The skills the posts and the edit were planned with (SkillChoice):
+     * saved on each post as "Written with".
+     */
+    skillIds?: SkillChoice
   }
 ): Promise<CreatedShortVideoPost[]> {
   if (
@@ -431,6 +440,7 @@ export async function createShortVideoPosts(
       ? (fileNames[0] ?? null)
       : `${input.sources.length} files${fileNames[0] ? ` (${fileNames[0]}…)` : ''}`
 
+  const skills = await loadChosenSkills(accountId, input.skillIds ?? null)
   const created: CreatedShortVideoPost[] = []
   for (const post of input.posts) {
     const formatId = uploadFormatOf('video', post.platform)
@@ -510,6 +520,11 @@ export async function createShortVideoPosts(
         },
         // A Short is a video by its format; every other post says so.
         mediaFormat: isScript ? null : 'video',
+        // Its text, and the edit its moments were planned in.
+        skillsUsed: skillsUsedFor(skills, {
+          contentTypes: ['post', 'video'],
+          platforms: [post.platform]
+        }),
         status: 'draft'
       })
       let videoError: string | null = null

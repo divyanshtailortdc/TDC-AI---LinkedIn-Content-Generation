@@ -16,6 +16,7 @@ import { recheckPostText } from '~/lib/ai/pipeline/post-recheck'
 import { rewriteMediaPost } from '~/lib/ai/skills/media-post/rewrite'
 import type { MediaAnalysis } from '~/lib/ai/skills/media-post/schema'
 import { withAiSpend } from '~/lib/ai/spend'
+import { skillsUsedFor, type SkillChoice } from '~/lib/skill-library'
 import {
   draftColumnsOf,
   mediaDraftOfPost,
@@ -52,6 +53,8 @@ export async function rewriteUnsavedMediaPost(
     draft: Omit<MediaPostDraft, 'formatId'>
     part: MediaPostPart
     instruction?: string | null
+    /** The skills the page's writing used (SkillChoice); null for the default. */
+    skillIds?: SkillChoice
   },
   abortSignal?: AbortSignal
 ): Promise<MediaPostDraft> {
@@ -63,7 +66,7 @@ export async function rewriteUnsavedMediaPost(
         : 'That platform does not take images.'
     )
   }
-  const ctx = await loadMediaContext(accountId, input.goalId)
+  const ctx = await loadMediaContext(accountId, input.goalId, input.skillIds ?? null)
   const { draft } = await withAiSpend({ source: 'posts', accountId }, () =>
     rewriteMediaPost({
       ctx,
@@ -120,7 +123,9 @@ export async function regenerateSavedMediaPost(
   accountId: string,
   draftId: string,
   part: MediaPostPart,
-  instruction: string | null
+  instruction: string | null,
+  /** The skills ticked in Regenerate (SkillChoice); null for the "always on" ones. */
+  skillIds: SkillChoice = null
 ): Promise<void> {
   const draft = await db.query.postDraftsTable.findFirst({
     where: and(
@@ -151,7 +156,7 @@ export async function regenerateSavedMediaPost(
   }
 
   // The goal it was made for, as it was made.
-  const ctx = await loadMediaContext(accountId, upload.goalId)
+  const ctx = await loadMediaContext(accountId, upload.goalId, skillIds)
   const { draft: next } = await withAiSpend(
     { source: 'posts', accountId, draftId },
     () =>
@@ -221,6 +226,12 @@ export async function regenerateSavedMediaPost(
         editedBody: part === 'hook' ? locked.editedBody : null,
         charCount,
         lintFindings,
+        // Its text is written with these now; an edited short video's
+        // moments were planned before, so only the text's.
+        skillsUsed: skillsUsedFor(ctx.skills, {
+          contentTypes: ['post'],
+          platforms: [draft.platform as PlatformId]
+        }),
         status: isDraft ? 'draft' : 'awaiting_review',
         approvedAt: isDraft ? locked.approvedAt : null,
         updatedAt: new Date()

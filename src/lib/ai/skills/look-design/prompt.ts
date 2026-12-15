@@ -121,6 +121,9 @@ ${section('THE ARGUMENT', ctx.thesis)}${section(
   )}${section(
     `HOW THE ACCOUNT'S ${ctx.platformLook?.platform.toUpperCase() ?? ''} POSTS LOOK, AS ANALYSED EARLIER`,
     ctx.platformLook?.description
+  )}${section(
+    "THIS ACCOUNT'S SKILLS FOR IMAGES — its own rules; follow them wherever they bear on this image",
+    ctx.imageSkills
   )}EXAMPLES (attached, in this order)
 ${examples}${
     borrowed

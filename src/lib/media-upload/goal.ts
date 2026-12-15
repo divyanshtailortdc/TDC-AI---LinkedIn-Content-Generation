@@ -5,6 +5,7 @@ import { goalsTable } from '@/db/schema'
 import { goalPlatformsLabel } from '@/lib/formats'
 import { and, desc, eq } from 'drizzle-orm'
 import { loadGenerationContext, type GenerationContext } from '~/lib/ai/context'
+import type { SkillChoice } from '~/lib/skill-library'
 
 /**
  * The goal posts made from uploaded media serve (2026-12-14): picked on
@@ -54,15 +55,19 @@ export async function isOwnGoal(accountId: string, goalId: string): Promise<bool
  * What posts from uploaded media are written with: the identity's details
  * and the goal picked for them, which every post then serves (goalChosen).
  * Undefined (nothing recorded) keeps the identity's newest goal, followed
- * only where the media is about it.
+ * only where the media is about it. The skills picked are added to those of
+ * the goal.
  */
 export async function loadMediaContext(
   accountId: string,
-  goalId: string | null | undefined
+  goalId: string | null | undefined,
+  /** The skills picked (SkillChoice); null for the "always on" ones. */
+  skills: SkillChoice = null
 ): Promise<GenerationContext> {
-  if (goalId === undefined) return loadGenerationContext(accountId)
+  if (goalId === undefined) return loadGenerationContext(accountId, { skills })
   const ctx = await loadGenerationContext(accountId, {
-    goalIds: goalId ? [goalId] : []
+    goalIds: goalId ? [goalId] : [],
+    skills
   })
   return { ...ctx, goalChosen: true }
 }

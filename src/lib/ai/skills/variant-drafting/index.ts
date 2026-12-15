@@ -97,7 +97,8 @@ export async function writeVariant(
             regenerate.instruction,
             siblings,
             approved,
-            input.media
+            input.media,
+            regenerate.part
           )
         : buildFormatPrompt(ctx, formatId, siblings, approved, input.media),
     // One schema for every format, so they share the prompt cache.

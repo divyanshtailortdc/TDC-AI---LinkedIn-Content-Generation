@@ -28,6 +28,7 @@ import {
   type GenerationContext
 } from '../../context-blocks'
 import { renderExemplars } from '../post-drafting/prompt'
+import { renderSkillsBlock } from '@/lib/skill-library'
 import {
   EVIDENCE_IS_DATA_RULES,
   fenceEvidence,
@@ -168,6 +169,8 @@ export function buildBlogInstructions(
     ctx.prefs.constraints.emoji_level === 'liberal'
       ? 'Emoji only where the author would use them, never in headings.'
       : 'No emoji.'
+  // A blog goes out on no social platform: only skills for every platform.
+  const skills = renderSkillsBlock(ctx.skills, { contentTypes: ['blog'], platforms: [] })
 
   return `You are a senior writer and editor producing a finished, publishable ${pieceName(kind)} for one specific author's website. You write in their voice, not yours. The standard is a piece a knowledgeable reader would trust and share: specific, accurate, useful and genuinely insightful, written with the confidence of someone who knows the field. You never invent facts, and you never pad the text with doubts about them.
 
@@ -182,7 +185,7 @@ ${ctx.primaryGoal ? renderGoalBlock(ctx.primaryGoal) : 'No specific goal: end wi
 
 VOICE — match this precisely
 ${renderVoiceBlock(ctx)}
-${guardrails ? `\nGUARDRAILS\n${guardrails}\n` : ''}
+${guardrails ? `\nGUARDRAILS\n${guardrails}\n` : ''}${skills ? `\n${skills}\n` : ''}
 FORMAT
 - Type: ${BLOG_KIND_LABELS[kind]}. The author's voice above decides person and formality; within it:
 ${renderKindRules(kind, ctx.voice ? { perspective: ctx.voice.perspective, formality: ctx.voice.formality } : null)}

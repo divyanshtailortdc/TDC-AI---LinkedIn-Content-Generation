@@ -28,6 +28,7 @@ import {
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { SkillError } from '~/lib/ai/run-skill'
+import { cleanSkillChoice } from '~/lib/skill-library'
 import { isMediaPostPart } from '~/lib/media-upload/drafts'
 import {
   RegenerateMediaError,
@@ -100,7 +101,14 @@ export async function addPostVersion(
 
 const MAX_INSTRUCTION_CHARS = 1000
 
-export async function regeneratePost(draftId: string, instruction?: string | null) {
+export async function regeneratePost(
+  draftId: string,
+  instruction?: string | null,
+  /** The skills ticked in Regenerate; absent or null for the idea's own. */
+  skillIds?: string[] | null,
+  /** The hook, the body or the whole post (the default). */
+  part: string = 'post'
+) {
   const user = await requireUser()
   try {
     const accountId = await requireIdentityId()
@@ -108,7 +116,9 @@ export async function regeneratePost(draftId: string, instruction?: string | nul
       { userId: user.id, accountId },
       draftId,
       instruction,
-      'posts'
+      'posts',
+      skillIds ?? undefined,
+      part
     )
     const { posts } = await loadPostsPage(accountId, { ids: [draftId] })
     revalidatePath('/posts')
@@ -124,7 +134,9 @@ export async function regeneratePost(draftId: string, instruction?: string | nul
 export async function regenerateMediaPost(
   draftId: string,
   part: string,
-  instruction?: string | null
+  instruction?: string | null,
+  /** The skills ticked in Regenerate; absent or null for the default. */
+  skillIds?: string[] | null
 ) {
   await requireUser()
   try {
@@ -141,7 +153,13 @@ export async function regenerateMediaPost(
       )
     }
     const accountId = await requireIdentityId()
-    await regenerateSavedMediaPost(accountId, draftId, part, wanted || null)
+    await regenerateSavedMediaPost(
+      accountId,
+      draftId,
+      part,
+      wanted || null,
+      cleanSkillChoice(skillIds)
+    )
     const { posts } = await loadPostsPage(accountId, { ids: [draftId] })
     revalidatePath('/posts')
     return { success: true as const, post: posts[0] ?? null }

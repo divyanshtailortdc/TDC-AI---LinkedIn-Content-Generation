@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { cleanSkillChoice } from '@/lib/skill-library'
 import { db } from '@/db'
 import { feedbackTable, goalsTable, ideasTable, postDraftsTable } from '@/db/schema'
 import { requireOwnedIdea, requireOwnedRun } from '@/lib/account-guard'
@@ -371,6 +372,11 @@ export async function startDraftingForActor(
     formats?: string[]
     imageFormats?: string[]
     carouselFormats?: string[]
+    /**
+     * The skills picked in Create posts (SkillChoice), saved on the ideas
+     * for their posts. Absent: each idea keeps its own (its run's).
+     */
+    skillIds?: string[] | null
     /** When true, only scope to `actor.accountId` instead of letting `runId` pivot accounts. */
     strictAccountScope?: boolean
   },
@@ -393,6 +399,19 @@ export async function startDraftingForActor(
   }
   const accountId = run?.accountId ?? actor.accountId
   const runId = run?.id ?? null
+
+  if (options.skillIds !== undefined) {
+    await db
+      .update(ideasTable)
+      .set({ skillIds: cleanSkillChoice(options.skillIds), updatedAt: new Date() })
+      .where(
+        and(
+          inArray(ideasTable.id, ideaIds),
+          eq(ideasTable.accountId, accountId),
+          inArray(ideasTable.status, ['approved', 'drafted'])
+        )
+      )
+  }
 
   const nothingNew: string[] = []
   if (options.formats !== undefined) {

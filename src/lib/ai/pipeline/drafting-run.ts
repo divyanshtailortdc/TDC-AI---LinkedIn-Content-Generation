@@ -47,13 +47,22 @@ import {
   withoutMarkdown
 } from './post-lint'
 import { recheckPostText } from './post-recheck'
-import { getPlatform } from '@/lib/platforms'
+import { getPlatform, type PlatformId } from '@/lib/platforms'
 import { isPublishingConfigured } from '@/lib/publishing/config'
 import {
   cancelPendingPublications,
   hasLivePublication
 } from '@/lib/publishing/publication-queries'
-import { findRevision, lockPost, saveRevision } from '@/lib/post-revisions'
+import {
+  findRevision,
+  lockPost,
+  saveRevision,
+  type ReplacedBy
+} from '@/lib/post-revisions'
+import {
+  regeneratesByPart,
+  type RegeneratePart
+} from '../skills/shared/regenerate-part'
 import {
   collectBannedWords,
   loadIdeaContext,
@@ -83,6 +92,14 @@ import {
   type VariantDraft
 } from '../skills/variant-drafting'
 import { forFormat } from '../channel-context'
+import {
+  cleanSkillUses,
+  mergeSkillUses,
+  postContentTypes,
+  skillsUsedFor,
+  type SkillChoice,
+  type SkillUse
+} from '@/lib/skill-library'
 import type { GenerationContext } from '../context'
 import type { DraftingDb } from './drafting-claim'
 import { isVideoFormat, VIDEO_GENERATION_ENABLED } from '@/lib/video/formats'
@@ -578,6 +595,9 @@ async function prepareLinkedInPost(
       platform: platformOf(ctx).id,
       // Set only for a carousel; every other post follows its image.
       mediaFormat: slides ? 'carousel' : undefined,
+      skillsUsed: postSkillsUsed(ctx, platformOf(ctx).id, slides ? 'carousel' : mediaFormat, {
+        image: Boolean(media)
+      }),
       hook: draft.hook,
       body: draft.body,
       originalHook: draft.hook,
@@ -978,6 +998,10 @@ async function prepareFormatPost(
       platform: spec.platform,
       // Set only for a carousel; every other post follows its image.
       mediaFormat: carousel ? 'carousel' : undefined,
+      skillsUsed: postSkillsUsed(ctx, spec.platform, carousel ? 'carousel' : mediaFormat, {
+        script: spec.structure === 'script',
+        image: Boolean(image?.media)
+      }),
       hook: draft.hook,
       body: draft.body,
       originalHook: draft.hook,
@@ -1135,6 +1159,28 @@ async function startDraftedVideos(
         console.warn(`No video started for draft ${post.values.id}:`, err)
       }
     })
+  )
+}
+
+/**
+ * The skills a post was written with, for "Written with": those for its
+ * text (a carousel's caption also takes carousel skills, a script video
+ * ones) and, when it got a new image, the image skills.
+ */
+function postSkillsUsed(
+  ctx: GenerationContext,
+  platform: PlatformId,
+  mediaFormat: MediaFormat | null | undefined,
+  options: { script?: boolean; image?: boolean } = {}
+): SkillUse[] {
+  return mergeSkillUses(
+    skillsUsedFor(ctx.skills, {
+      contentTypes: postContentTypes(mediaFormat, { script: options.script }),
+      platforms: [platform]
+    }),
+    options.image || mediaFormat === 'carousel'
+      ? skillsUsedFor(ctx.skills, { contentTypes: ['image'], platforms: [platform] })
+      : []
   )
 }
 
@@ -1433,16 +1479,40 @@ async function hasActiveImage(draftId: string): Promise<boolean> {
   return Boolean(row)
 }
 
+/** The text a part regenerate keeps, to tell whether it changed meanwhile. */
+const keptText = (row: {
+  hook: string
+  body: string
+  cta: string | null
+  firstComment: string | null
+  hashtags: unknown
+  payload: unknown
+}) => [row.hook, row.body, row.cta ?? '', row.firstComment ?? '', row.hashtags ?? [], row.payload ?? null]
+
+/** How the version a regenerate replaces is labelled, by the part written. */
+const REPLACED_BY: Record<RegeneratePart, ReplacedBy> = {
+  hook: 'regenerate_hook',
+  body: 'regenerate_body',
+  post: 'regenerate'
+}
+
 /**
  * Writes a new version of a post from its idea, with what the reviewer wants
- * changed ("make it shorter"), or simply another take. The text is replaced;
- * the version it replaces is kept and can be restored. The image is left
- * alone, and the post goes back to review.
+ * changed ("make it shorter"), or simply another take. The version it
+ * replaces is kept and can be restored. The image is left alone, and the
+ * post goes back to review.
+ *
+ * `part` writes only the hook or only the body (a thread's first post, or
+ * the posts after it): the rest of the text stays as it stands, the user's
+ * edits included, and only that part is taken from what the model writes.
  */
 export async function regenerateDraft(
   accountId: string,
   draftId: string,
-  instruction: string | null
+  instruction: string | null,
+  /** The skills picked in Regenerate; absent for the idea's own. */
+  skillIds?: SkillChoice,
+  part: RegeneratePart = 'post'
 ): Promise<void> {
   const draft = await db.query.postDraftsTable.findFirst({
     where: and(
@@ -1471,7 +1541,20 @@ export async function regenerateDraft(
   }
 
   const formatId = formatOf(draft.formatId)
-  const ctx = await loadIdeaContext(idea)
+  if (part !== 'post') {
+    if (!regeneratesByPart(formatId)) {
+      throw new Error(
+        'A video script is written again as a whole. Regenerate the entire post instead.'
+      )
+    }
+    if (!draft.hook.trim() && !draft.body.trim()) {
+      throw new Error('This post has no text yet. Regenerate the entire post instead.')
+    }
+  }
+  const ctx = await loadIdeaContext(
+    idea,
+    skillIds !== undefined ? { skills: skillIds } : undefined
+  )
   const recordStep = stepRecorder(idea.runId)
   // The new text is written for what goes out with it now: a carousel's
   // caption as one, a single post never promising slides.
@@ -1480,7 +1563,8 @@ export async function regenerateDraft(
   })
   const regenerate: RegenerateRequest = {
     current: { hook: draft.hook, body: draft.body, cta: draft.cta, payload: draft.payload },
-    instruction: instruction?.trim() || null
+    instruction: instruction?.trim() || null,
+    part
   }
   const post =
     formatId === DEFAULT_FORMAT
@@ -1498,37 +1582,102 @@ export async function regenerateDraft(
         })
 
   const v = post.values
+  // One part: only it comes from the new text, the rest is the post's own.
+  // Counted and checked again as the post now reads.
+  let partText: {
+    text: Pick<
+      typeof draft,
+      'hook' | 'body' | 'cta' | 'firstComment' | 'hashtags' | 'payload'
+    >
+    charCount: number
+    lintFindings: typeof v.lintFindings
+  } | null = null
+  if (part !== 'post') {
+    const written = part === 'hook' ? v.hook : v.body
+    if (!written.trim()) {
+      throw new Error(`The new ${part} came back empty. Try again.`)
+    }
+    const text = {
+      hook: part === 'hook' ? v.hook : draft.hook,
+      body: part === 'body' ? v.body : draft.body,
+      cta: draft.cta,
+      firstComment: draft.firstComment,
+      hashtags: draft.hashtags,
+      payload: draft.payload
+    }
+    const checked = await recheckPostText(draft, text)
+    partText = {
+      text,
+      charCount: checked.charCount,
+      lintFindings: checked.lintFindings as typeof v.lintFindings
+    }
+  }
   await db.transaction(async tx => {
     const current = await lockPost(tx, draftId)
     if (!current) throw new Error('Draft not found')
+    // Edited (or regenerated elsewhere) while this was written: the new
+    // part was written against text that is gone, and would overwrite it.
+    if (
+      partText &&
+      JSON.stringify(keptText(current)) !== JSON.stringify(keptText(draft))
+    ) {
+      throw new Error('The post changed while the new text was being written. Try again.')
+    }
     await stopPublishingBeforeRewrite(tx, draftId, 'rewritten')
-    await saveRevision(tx, current, 'regenerate', {
+    await saveRevision(tx, current, REPLACED_BY[part], {
       instruction: regenerate.instruction
     })
     await tx
       .update(postDraftsTable)
       .set({
-        hook: v.hook,
-        body: v.body,
-        // What the model wrote for this version, so edits made to it are
-        // measured against the model's text, as for a first draft.
-        originalHook: v.hook,
-        originalBody: v.body,
-        cta: v.cta,
-        firstComment: v.firstComment,
-        hashtags: v.hashtags,
-        payload: v.payload ?? null,
-        charCount: v.charCount,
-        selfScores: v.selfScores,
-        selfFlags: v.selfFlags,
-        lintFindings: v.lintFindings,
-        formatVersion: v.formatVersion,
-        editedBody: null,
+        ...(partText
+          ? {
+              ...partText.text,
+              // What the model wrote for the part it wrote, so edits made to
+              // it are measured against its text, as for a first draft.
+              originalHook: part === 'hook' ? v.hook : current.originalHook,
+              originalBody: part === 'body' ? v.body : current.originalBody,
+              charCount: partText.charCount,
+              lintFindings: partText.lintFindings
+            }
+          : {
+              hook: v.hook,
+              body: v.body,
+              // What the model wrote for this version, so edits made to it
+              // are measured against the model's text, as for a first draft.
+              originalHook: v.hook,
+              originalBody: v.body,
+              cta: v.cta,
+              firstComment: v.firstComment,
+              hashtags: v.hashtags,
+              payload: v.payload ?? null,
+              charCount: v.charCount,
+              lintFindings: v.lintFindings,
+              formatVersion: v.formatVersion
+            }),
+        // One part: the scores were for a version mostly thrown away.
+        selfScores: partText ? current.selfScores : v.selfScores,
+        selfFlags: partText ? current.selfFlags : v.selfFlags,
+        // A rewrite keeps the post's media, so only its text's skills; a
+        // part keeps the rest, written with the skills it was written with.
+        skillsUsed: mergeSkillUses(
+          partText ? cleanSkillUses(current.skillsUsed) : null,
+          skillsUsedFor(ctx.skills, {
+            contentTypes: postContentTypes(mediaFormat, {
+              script: FORMATS[formatId].structure === 'script'
+            }),
+            platforms: [getPlatform(draft.platform).id]
+          })
+        ),
+        // A new hook leaves the body, and the user's edit of it, as it was.
+        editedBody: part === 'hook' ? current.editedBody : null,
         status: 'awaiting_review',
         approvedAt: null,
         updatedAt: new Date()
       })
       .where(eq(postDraftsTable.id, draftId))
+    // A new body keeps the openings offered with the hook it keeps.
+    if (part === 'body') return
     // The alternate openings belong to the version they were written with.
     await tx
       .delete(postVariantsTable)
@@ -1599,6 +1748,7 @@ export async function restoreRevision(
         payload: revision.payload ?? null,
         charCount,
         lintFindings,
+        skillsUsed: revision.skillsUsed ?? null,
         editedBody: revision.body,
         status: 'awaiting_review',
         approvedAt: null,

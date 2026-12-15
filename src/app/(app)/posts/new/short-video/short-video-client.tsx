@@ -4,6 +4,7 @@ import { Button, buttonClassName } from '@/components/button'
 import { FormAlert } from '@/components/form-alert'
 import { PageHeader } from '@/components/page-header'
 import { PlatformMark } from '@/components/platform-mark'
+import { SkillPicker } from '@/components/skills/skill-picker'
 import { showToast } from '@/components/toast-notification'
 import { Select, TextArea } from '@/components/ui/field'
 import {
@@ -140,6 +141,12 @@ export function ShortVideoClient({
   const [notes, setNotes] = useState('')
   // The goal the posts serve; '' is "No specific goal".
   const [goalId, setGoalId] = useState('')
+  // The skills the posts and the edit are planned with (SkillChoice): null
+  // until the picker reads the identity's skills, then the ids ticked.
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
+  // The skills the posts were last written with, saved as "Written with":
+  // ticks changed after writing apply to the next writing, not to these.
+  const writtenWith = useRef<string[] | null>(null)
   const [selected, setSelected] = useState<PlatformId[]>(() => {
     const mine = platforms.filter(p => p.postsHere).map(p => p.id)
     return mine.length > 0 ? mine : platforms.slice(0, 1).map(p => p.id)
@@ -326,6 +333,8 @@ export function ShortVideoClient({
         )
         setNotes(job.notes)
         setGoalId(knownGoal(goals, job.goalId))
+        setSkillIds(job.skillIds)
+        writtenWith.current = job.skillIds
         setSelected(
           platforms.filter(p => job.selected.includes(p.id)).map(p => p.id)
         )
@@ -480,13 +489,15 @@ export function ShortVideoClient({
     setProblems({})
     try {
       await flushEdits()
+      writtenWith.current = skillIds
       const { job } = await postJson<{ job: ShortVideoJobView }>(
         '/api/media-posts/short-video',
         {
           files: files.map(f => ({ uploadId: f.uploadId, fileName: f.name })),
           platforms: selected,
           notes,
-          goalId: goalId || null
+          goalId: goalId || null,
+          skillIds
         },
         controller.signal
       )
@@ -518,6 +529,7 @@ export function ShortVideoClient({
     setRewriting(prev => ({ ...prev, [platform]: part }))
     try {
       const { formatId: _, ...draft } = current
+      writtenWith.current = skillIds
       const { draft: next } = await postJson<{ draft: MediaPostDraft }>(
         '/api/media-posts/rewrite',
         {
@@ -526,7 +538,8 @@ export function ShortVideoClient({
           analysis: generated.analysis,
           notes,
           goalId: goalId || null,
-          draft
+          draft,
+          skillIds
         }
       )
       setDrafts(prev => {
@@ -622,7 +635,8 @@ export function ShortVideoClient({
         notes,
         goalId: goalId || null,
         posts: shownDrafts.map(({ formatId: _, ...post }) => post),
-        jobId: jobRef.current ?? undefined
+        jobId: jobRef.current ?? undefined,
+        skillIds: writtenWith.current ?? skillIds
       })
       if (!outcome.success) {
         setSubmitError(outcome.error)
@@ -867,6 +881,13 @@ export function ShortVideoClient({
                   goals={goals}
                   value={goalId}
                   onChange={setGoalId}
+                />
+                <SkillPicker
+                  className="mt-3"
+                  target={{ contentTypes: ['post', 'video'], platforms: selected }}
+                  value={skillIds}
+                  onChange={setSkillIds}
+                  disabled={analyzing}
                 />
               </section>
 

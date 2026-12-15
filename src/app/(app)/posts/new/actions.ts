@@ -33,6 +33,7 @@ import {
   MediaUploadError
 } from '~/lib/media-upload/service'
 import { parseMediaAnalysis } from '~/lib/media-upload/stored-analysis'
+import { cleanSkillChoice } from '~/lib/skill-library'
 
 /**
  * Create from media, the last step: makes a post per platform from what the
@@ -82,7 +83,13 @@ const inputSchema = z.object({
   scheduledAt: z.string().max(40).optional(),
   timezone: z.string().max(100).optional(),
   /** The writing the posts came from (src/lib/media-upload/jobs.ts): closed once they are saved. */
-  jobId: z.string().uuid().optional()
+  jobId: z.string().uuid().optional(),
+  /** The skills the posts were written with (SkillChoice), for "Written with". */
+  skillIds: z
+    .array(z.string().max(100))
+    .max(100)
+    .nullish()
+    .transform(v => cleanSkillChoice(v ?? null))
 })
 
 export type CreateMediaPostsInput = z.input<typeof inputSchema>
@@ -184,6 +191,7 @@ export async function createMediaPosts(
       goalId: input.goalId,
       posts: drafts,
       approved: input.intent !== 'draft',
+      skillIds: input.skillIds,
       media: input.media
     })
   } catch (err) {

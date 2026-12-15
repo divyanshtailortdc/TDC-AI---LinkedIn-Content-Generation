@@ -12,6 +12,7 @@ import {
 } from '~/lib/media-upload/regenerate'
 import { UPLOAD_NOTES_MAX_CHARS } from '~/lib/media-upload/rules'
 import { parseMediaAnalysis } from '~/lib/media-upload/stored-analysis'
+import { cleanSkillChoice } from '~/lib/skill-library'
 
 /**
  * Create from media, before anything is saved: writes one post's hook, body
@@ -60,7 +61,13 @@ const bodySchema = z.object({
     firstComment: text(5000),
     title: text(200),
     altText: text(1000)
-  })
+  }),
+  /** The skills the page's writing used (SkillChoice); null for the "always on" ones. */
+  skillIds: z
+    .array(z.string().max(100))
+    .max(100)
+    .nullish()
+    .transform(v => cleanSkillChoice(v ?? null))
 })
 
 const fail = (status: number, error: string) =>
@@ -102,7 +109,8 @@ export async function POST(request: Request) {
         goalId: parsed.data.goalId,
         draft: parsed.data.draft,
         part: parsed.data.part,
-        instruction: parsed.data.instruction ?? null
+        instruction: parsed.data.instruction ?? null,
+        skillIds: parsed.data.skillIds
       },
       request.signal
     )

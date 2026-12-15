@@ -1,6 +1,8 @@
 'use client'
 
 import { PlatformMark } from '@/components/platform-mark'
+import { SkillPicker } from '@/components/skills/skill-picker'
+import type { SkillTarget } from '@/lib/skill-library'
 import { cn } from '@/lib/cn'
 import {
   canHaveImage,
@@ -53,6 +55,7 @@ export function CreatePostsDialog({
   imageByDefault = true,
   drafted,
   confirmLabel,
+  initialSkillIds,
   onCancel,
   onConfirm
 }: {
@@ -77,6 +80,8 @@ export function CreatePostsDialog({
    */
   imageByDefault?: boolean
   confirmLabel: string
+  /** The ideas' own skills so far (picked for their run), ticked at first. */
+  initialSkillIds?: string[] | null
   onCancel: () => void
   /**
    * The chosen formats, one per platform, in the registry's order, those of
@@ -86,7 +91,9 @@ export function CreatePostsDialog({
   onConfirm: (
     formats: FormatId[],
     imageFormats: FormatId[],
-    carouselFormats: FormatId[]
+    carouselFormats: FormatId[],
+    /** The skills ticked (SkillChoice); null when none could be offered. */
+    skillIds: string[] | null
   ) => void
 }) {
   const titleId = useId()
@@ -160,6 +167,9 @@ export function CreatePostsDialog({
         : VIDEO_FORMATS.filter(v => v === id || prev.includes(v))
     )
 
+  // The skills the posts are written with: those that fit what is made.
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
+
   const missingType = chosen.find(p => !types[p])
   const ready =
     kind === 'video' ? videos.length > 0 : chosen.length > 0 && !missingType
@@ -173,6 +183,20 @@ export function CreatePostsDialog({
     f =>
       carousel.includes(FORMATS[f].platform) && supportsMediaFormat(f, 'carousel')
   )
+  const skillTarget: SkillTarget =
+    kind === 'video'
+      ? {
+          contentTypes: ['video'],
+          platforms: Array.from(new Set(videos.map(v => FORMATS[v].platform)))
+        }
+      : {
+          contentTypes: [
+            'post',
+            ...(carouselFormats.length > 0 ? (['carousel'] as const) : []),
+            ...(imageFormats.length > 0 ? (['image'] as const) : [])
+          ],
+          platforms: chosen
+        }
 
   // Modal: the page behind must not act on its keys. Listening in the capture
   // phase runs before the page's own listeners (as ConfirmDialog does);
@@ -402,6 +426,13 @@ export function CreatePostsDialog({
           </fieldset>
           </>
           )}
+          <SkillPicker
+            className="mt-5"
+            target={skillTarget}
+            value={skillIds}
+            onChange={setSkillIds}
+            initial={initialSkillIds}
+          />
         </div>
 
         <div className="border-border flex flex-wrap items-center justify-end gap-2 border-t px-6 py-4">
@@ -442,8 +473,8 @@ export function CreatePostsDialog({
             disabled={!ready}
             onClick={() =>
               kind === 'video'
-                ? onConfirm([...videos], [], [])
-                : onConfirm(formats, imageFormats, carouselFormats)
+                ? onConfirm([...videos], [], [], skillIds)
+                : onConfirm(formats, imageFormats, carouselFormats, skillIds)
             }
             className="bg-accent text-background hover:bg-accent-hover inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
           >

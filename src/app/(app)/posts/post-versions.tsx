@@ -1,7 +1,10 @@
 'use client'
 
 import { Pagination } from '@/components/pagination'
+import { SkillPicker } from '@/components/skills/skill-picker'
 import { cn } from '@/lib/cn'
+import { FORMATS, formatOf, isFormatId } from '@/lib/formats'
+import { postContentTypes, type SkillTarget } from '@/lib/skill-library'
 import { showToast } from '@/components/toast-notification'
 import { TextArea } from '@/components/ui/field'
 import { useAnchoredPanel } from '@/components/ui/floating'
@@ -51,6 +54,18 @@ function useDismiss(
   }, [open, setOpen, wrapper])
 }
 
+/** What a post's Regenerate writes, for its skill picker. */
+function regenerateTarget(post: PostDetail, uploaded = false): SkillTarget {
+  const script =
+    !uploaded && !!post.formatId && isFormatId(post.formatId)
+      ? FORMATS[post.formatId].structure === 'script'
+      : false
+  return {
+    contentTypes: uploaded ? ['post'] : postContentTypes(post.mediaFormat, { script }),
+    platforms: [post.platform]
+  }
+}
+
 const MEDIA_PART_CHOICES: Array<{
   part: MediaPostPart
   label: string
@@ -83,6 +98,80 @@ const MEDIA_PART_DONE: Record<MediaPostPart, string> = {
   post: 'New version written'
 }
 
+type PartChoice = (typeof MEDIA_PART_CHOICES)[number]
+
+/**
+ * What Regenerate offers on a post written from an idea, as on one made from
+ * media; a thread's hook is its first post and its body the posts after it.
+ */
+function ideaPartChoices(thread: boolean): PartChoice[] {
+  return [
+    thread
+      ? {
+          part: 'hook',
+          label: 'Regenerate first post',
+          description: 'A new opening post. The posts after it stay.',
+          icon: Type
+        }
+      : {
+          part: 'hook',
+          label: 'Regenerate hook',
+          description: 'A new opening. The body, call to action and hashtags stay.',
+          icon: Type
+        },
+    thread
+      ? {
+          part: 'body',
+          label: 'Regenerate the rest',
+          description: 'New posts after the first. The first post stays.',
+          icon: AlignLeft
+        }
+      : {
+          part: 'body',
+          label: 'Regenerate body',
+          description: 'New wording after the hook. The rest stays.',
+          icon: AlignLeft
+        },
+    {
+      part: 'post',
+      label: thread ? 'Regenerate entire thread' : 'Regenerate entire post',
+      description: 'A new version of all of it, from its idea.',
+      icon: Wand2
+    }
+  ]
+}
+
+/** The parts a Regenerate panel offers, each a button that starts it. */
+function PartChoiceList({
+  choices,
+  onPick
+}: {
+  choices: PartChoice[]
+  onPick: (part: MediaPostPart) => void
+}) {
+  return (
+    <ul className="space-y-1">
+      {choices.map(choice => (
+        <li key={choice.part}>
+          <button
+            type="button"
+            onClick={() => onPick(choice.part)}
+            className="hover:border-accent/40 hover:bg-surface-hover focus-visible:ring-foreground/30 block w-full cursor-pointer rounded-lg border border-transparent px-2.5 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+          >
+            <span className="text-foreground flex items-center gap-1.5 text-xs font-semibold">
+              <choice.icon aria-hidden className="text-accent h-3.5 w-3.5" />
+              {choice.label}
+            </span>
+            <span className="text-muted mt-0.5 block pl-5 text-[11px] leading-snug">
+              {choice.description}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /**
  * Regenerate for a post made from uploaded media (Create from media), which
  * has no idea to write again from: its hook, its body or the whole post is
@@ -111,6 +200,7 @@ export function MediaRegenerateControl({
   const [open, setOpen] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [running, setRunning] = useState<MediaPostPart | null>(null)
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
   const wrapper = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -129,10 +219,11 @@ export function MediaRegenerateControl({
     setRunning(part)
     onBusyChange?.(true)
     try {
-      const res = await regenerateMediaPost(post.id, part, instruction)
+      const res = await regenerateMediaPost(post.id, part, instruction, skillIds)
       if (res.success && res.post) {
         onDone(res.post)
         setInstruction('')
+        setSkillIds(null)
         const wasScheduled = post.publication?.status === 'scheduled'
         const backToReview =
           post.status === 'approved' && res.post.status !== 'approved'
@@ -232,32 +323,21 @@ export function MediaRegenerateControl({
             maxRows={8}
             className="bg-surface-hover p-2 text-xs leading-relaxed"
           />
+          <SkillPicker
+            className="mt-2"
+            target={regenerateTarget(post, true)}
+            value={skillIds}
+            onChange={setSkillIds}
+            usedBefore={post.skillsUsed}
+          />
           <p className="text-muted mt-2 mb-1.5 text-[11px]">
             Only the part you pick is written again. Your {media.kind} stays
             attached.
           </p>
-          <ul className="space-y-1">
-            {MEDIA_PART_CHOICES.map(choice => (
-              <li key={choice.part}>
-                <button
-                  type="button"
-                  onClick={() => void run(choice.part)}
-                  className="hover:border-accent/40 hover:bg-surface-hover focus-visible:ring-foreground/30 block w-full cursor-pointer rounded-lg border border-transparent px-2.5 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
-                >
-                  <span className="text-foreground flex items-center gap-1.5 text-xs font-semibold">
-                    <choice.icon
-                      aria-hidden
-                      className="text-accent h-3.5 w-3.5"
-                    />
-                    {choice.label}
-                  </span>
-                  <span className="text-muted mt-0.5 block pl-5 text-[11px] leading-snug">
-                    {choice.description}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <PartChoiceList
+            choices={MEDIA_PART_CHOICES}
+            onPick={part => void run(part)}
+          />
           <div className="mt-2 flex justify-end">
             <button
               type="button"
@@ -298,7 +378,8 @@ export function RegenerateControl({
 }) {
   const [open, setOpen] = useState(false)
   const [instruction, setInstruction] = useState('')
-  const [running, setRunning] = useState(false)
+  const [running, setRunning] = useState<MediaPostPart | null>(null)
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
   const wrapper = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -309,20 +390,31 @@ export function RegenerateControl({
 
   if (!post.ideaId) return null
 
-  const run = async () => {
+  // A video script is written again as a whole; anything else part by part.
+  const structure = FORMATS[formatOf(post.formatId)].structure
+  const thread = structure === 'thread'
+  const choices = structure === 'script' ? null : ideaPartChoices(thread)
+
+  const run = async (part: MediaPostPart) => {
     // Declined: the panel stays open with the instruction.
     if (confirmStart && !confirmStart()) return
     setOpen(false)
-    setRunning(true)
+    setRunning(part)
     onBusyChange?.(true)
     try {
-      const res = await regeneratePost(post.id, instruction)
+      const res = await regeneratePost(post.id, instruction, skillIds, part)
       if (res.success && res.post) {
         onDone(res.post)
         setInstruction('')
+        setSkillIds(null)
         showToast({
           type: 'success',
-          title: 'New version written',
+          title:
+            thread && part === 'hook'
+              ? 'New first post written'
+              : thread && part === 'body'
+                ? 'New posts written'
+                : MEDIA_PART_DONE[part],
           message: 'The previous version is under Earlier versions.'
         })
       } else {
@@ -339,7 +431,7 @@ export function RegenerateControl({
         message: err?.message || 'The new version could not be written.'
       })
     } finally {
-      setRunning(false)
+      setRunning(null)
       onBusyChange?.(false)
     }
   }
@@ -350,9 +442,10 @@ export function RegenerateControl({
         ref={button}
         type="button"
         onClick={() => setOpen(o => !o)}
-        disabled={disabled || running}
+        disabled={disabled || running !== null}
         aria-expanded={open}
         aria-controls={panelId}
+        aria-haspopup="dialog"
         className={cn(
           buttonClassName ??
             'text-muted hover:text-foreground inline-flex cursor-pointer items-center gap-2 text-sm font-medium',
@@ -364,7 +457,22 @@ export function RegenerateControl({
         ) : (
           <Wand2 aria-hidden className="h-3.5 w-3.5" />
         )}
-        <span>{running ? 'Writing…' : 'Regenerate'}</span>
+        <span>
+          {running === 'hook'
+            ? thread
+              ? 'Writing first post…'
+              : 'Writing hook…'
+            : running === 'body'
+              ? thread
+                ? 'Writing posts…'
+                : 'Writing body…'
+              : running
+                ? 'Writing…'
+                : 'Regenerate'}
+        </span>
+        {!running && choices && (
+          <ChevronDown aria-hidden className="text-muted h-3 w-3" />
+        )}
       </button>
       {open && (
         <div
@@ -393,6 +501,22 @@ export function RegenerateControl({
             maxRows={8}
             className="bg-surface-hover p-2 text-xs leading-relaxed"
           />
+          <SkillPicker
+            className="mt-2"
+            target={regenerateTarget(post)}
+            value={skillIds}
+            onChange={setSkillIds}
+            usedBefore={post.skillsUsed}
+          />
+          {choices && (
+            <>
+              <p className="text-muted mt-2 mb-1.5 text-[11px]">
+                Only the part you pick is written again. The image stays as it
+                is.
+              </p>
+              <PartChoiceList choices={choices} onPick={part => void run(part)} />
+            </>
+          )}
           <div className="mt-2.5 flex justify-end gap-2">
             <button
               type="button"
@@ -401,13 +525,15 @@ export function RegenerateControl({
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={() => void run()}
-              className="bg-accent text-background hover:bg-accent-hover h-7 cursor-pointer rounded-lg px-3 text-xs font-semibold"
-            >
-              Regenerate
-            </button>
+            {!choices && (
+              <button
+                type="button"
+                onClick={() => void run('post')}
+                className="bg-accent text-background hover:bg-accent-hover h-7 cursor-pointer rounded-lg px-3 text-xs font-semibold"
+              >
+                Regenerate
+              </button>
+            )}
           </div>
         </div>
       )}

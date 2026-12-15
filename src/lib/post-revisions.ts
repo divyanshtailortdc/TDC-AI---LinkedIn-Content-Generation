@@ -77,7 +77,8 @@ export async function saveRevision(
     firstComment: current.firstComment,
     hashtags: current.hashtags ?? [],
     payload: current.payload ?? null,
-    charCount: current.charCount
+    charCount: current.charCount,
+    skillsUsed: current.skillsUsed ?? null
   })
   return true
 }
