@@ -1,4 +1,5 @@
 import { GOAL_OBJECTIVES } from '@/lib/goal-objectives'
+import { MAX_GOAL_CTAS } from '@/lib/goal-ctas'
 import { CONTENT_STYLES, EMOJI_LEVELS } from '@/lib/formats/styles'
 import { z } from 'zod'
 import { idSchema } from './ids'
@@ -29,8 +30,16 @@ export const GoalPayloadSchema = z.object({
   title: text(200, 'Goal title'),
   objectiveType: z.enum(GOAL_OBJECTIVES),
   keyMessage: text(2000, 'Key message'),
-  desiredAction: text(500, 'Desired action').optional(),
-  targetUrl: optionalUrl,
+  // What readers are asked to do, each with its link; empty rows are dropped.
+  ctas: z
+    .array(
+      z.object({
+        action: text(500, 'Call to action'),
+        url: optionalUrl.nullable()
+      })
+    )
+    .max(MAX_GOAL_CTAS, `Use at most ${MAX_GOAL_CTAS} calls to action.`)
+    .default([]),
   linkStrategy: z.enum(['body', 'first_comment']),
   // The platforms its posts go on; empty is every platform. Absent keeps them.
   platforms: z.array(z.string().max(20)).max(20).optional()

@@ -980,12 +980,14 @@ function ReviewStep({
                   <p className="text-foreground mt-1 text-xs leading-relaxed">
                     {goal.keyMessage}
                   </p>
-                  {goal.desiredAction && (
-                    <p className="text-muted mt-1 text-xs">
-                      Call to action: {goal.desiredAction}
-                      {goal.targetUrl ? ` (${goal.targetUrl})` : ''}
-                    </p>
-                  )}
+                  {goal.ctas
+                    .filter(cta => cta.action)
+                    .map((cta, i) => (
+                      <p key={i} className="text-muted mt-1 text-xs">
+                        Call to action: {cta.action}
+                        {cta.url ? ` (${cta.url})` : ''}
+                      </p>
+                    ))}
                 </div>
                 <button
                   type="button"

@@ -2,6 +2,7 @@ import type { MediaFormat } from '@/lib/formats/types'
 import type { Idea } from '@/db/schema'
 import {
   describeCta,
+  describeGoalLink,
   describeHashtags,
   motifList,
   platformOf,
@@ -159,7 +160,7 @@ export function buildPrompt(
   const constraints = ctx.prefs.constraints
   const goal = ctx.primaryGoal
   const linkPlacement = resolveLinkPlacement(goal)
-  const goalLink = goal?.targetUrl || null
+  const goalLink = describeGoalLink(goal)
 
   const recentHooks = ctx.history.drafts
     .map(d => d.hook.trim())

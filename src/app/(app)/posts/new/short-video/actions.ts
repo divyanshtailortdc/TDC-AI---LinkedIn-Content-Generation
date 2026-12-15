@@ -69,6 +69,8 @@ const inputSchema = z.object({
   summary: text(2000),
   analysis: z.unknown().optional(),
   notes: text(UPLOAD_NOTES_MAX_CHARS),
+  /** The goal the posts serve, kept so Regenerate serves it too; null for none. */
+  goalId: z.string().uuid().nullable().default(null),
   posts: z
     .array(postSchema)
     .min(1, 'Pick at least one platform.')
@@ -143,6 +145,7 @@ export async function createShortVideo(
       summary: input.summary,
       analysis: parseMediaAnalysis(input.analysis),
       notes: input.notes,
+      goalId: input.goalId,
       posts: drafts
     })
   } catch (err) {

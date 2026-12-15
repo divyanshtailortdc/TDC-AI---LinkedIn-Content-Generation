@@ -5,9 +5,10 @@ import { FormAlert } from '@/components/form-alert'
 import { PageHeader } from '@/components/page-header'
 import { PlatformMark } from '@/components/platform-mark'
 import { showToast } from '@/components/toast-notification'
-import { FIELD_CLASS, TextArea, TextField } from '@/components/ui/field'
+import { FIELD_CLASS, Select, TextArea, TextField } from '@/components/ui/field'
 import { cn } from '@/lib/cn'
 import { formatCharCount, FORMATS } from '@/lib/formats'
+import { GOALS_PATH } from '@/lib/identity-path'
 import type { PlatformId } from '@/lib/platforms'
 import type { PublicationSummary } from '@/lib/publishing/engine'
 import {
@@ -96,6 +97,14 @@ export type PlatformChoice = {
   /** The identity's account there can be published to. */
   connected: boolean
   accountName: string | null
+}
+
+/** A goal the posts can be written for (src/lib/media-upload/goal.ts). */
+export type GoalChoice = {
+  id: string
+  title: string
+  /** "LinkedIn only" for a goal meant for some platforms; null for all. */
+  platformsLabel: string | null
 }
 
 type Upload = {
@@ -190,12 +199,81 @@ const emptyDraft = (
     : null
 }
 
+/** A goal the page was given back (a job's), or '' when it is not offered now. */
+export const knownGoal = (goals: GoalChoice[], id: string | null) =>
+  id && goals.some(g => g.id === id) ? id : ''
+
+/** Goal names can be a whole sentence; the menu shows the start. */
+const shortGoal = (title: string, max = 80) =>
+  title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
+
+/**
+ * The goal the posts are written for: each one lands its message and ends on
+ * its call to action, whatever the media shows. "No specific goal" writes
+ * them about the media alone. Used on Create from media and Short video.
+ */
+export function MediaGoalField({
+  id,
+  goals,
+  value,
+  onChange
+}: {
+  id: string
+  goals: GoalChoice[]
+  /** '' for "No specific goal". */
+  value: string
+  onChange: (goalId: string) => void
+}) {
+  return (
+    <div className="mt-4">
+      <label htmlFor={id} className={LABEL}>
+        Goal <span className="text-muted font-normal">(optional)</span>
+      </label>
+      <Select
+        id={id}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        aria-describedby={`${id}-hint`}
+      >
+        <option value="">No specific goal</option>
+        {goals.map(goal => (
+          <option key={goal.id} value={goal.id} title={goal.title}>
+            {shortGoal(goal.title)}
+            {goal.platformsLabel ? ` (${goal.platformsLabel})` : ''}
+          </option>
+        ))}
+      </Select>
+      <p id={`${id}-hint`} className="text-muted mt-1 text-xs">
+        {goals.length === 0 ? (
+          <>
+            You have no active goals.{' '}
+            <Link
+              href={GOALS_PATH}
+              className={cn('text-accent rounded font-medium hover:underline', FOCUS_RING)}
+            >
+              Add a goal
+            </Link>{' '}
+            to write posts toward it.
+          </>
+        ) : value ? (
+          "The posts make the goal's point through your media and end on its call to action."
+        ) : (
+          'The posts are about what your media shows.'
+        )}
+      </p>
+    </div>
+  )
+}
+
 export function CreateFromMediaClient({
   platforms,
+  goals,
   storageReady,
   identityName
 }: {
   platforms: PlatformChoice[]
+  /** The identity's active goals, newest first. */
+  goals: GoalChoice[]
   storageReady: boolean
   identityName: string
 }) {
@@ -217,6 +295,8 @@ export function CreateFromMediaClient({
 
   // ------------------------------------------------------------ the posts
   const [notes, setNotes] = useState('')
+  // The goal the posts serve; '' is "No specific goal".
+  const [goalId, setGoalId] = useState('')
   const [selected, setSelected] = useState<PlatformId[]>([])
   const [generated, setGenerated] = useState<Generated | null>(null)
   const [drafts, setDrafts] = useState<
@@ -418,6 +498,7 @@ export function CreateFromMediaClient({
           setPreview({ url: job.previewUrl, kind: job.upload.kind, local: false })
         }
         setNotes(job.notes)
+        setGoalId(knownGoal(goals, job.goalId))
         setSelected(
           platforms.filter(p => job.selected.includes(p.id)).map(p => p.id)
         )
@@ -432,7 +513,7 @@ export function CreateFromMediaClient({
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [applyResult, follow, platforms])
+  }, [applyResult, follow, platforms, goals])
 
   // The posts as edited are kept on the job, a moment after each change.
   useEffect(() => {
@@ -606,7 +687,8 @@ export function CreateFromMediaClient({
           uploadId: upload.uploadId,
           fileName: upload.fileName,
           platforms: selected,
-          notes
+          notes,
+          goalId: goalId || null
         },
         controller.signal
       )
@@ -649,6 +731,7 @@ export function CreateFromMediaClient({
           part,
           analysis: generated.analysis,
           notes,
+          goalId: goalId || null,
           draft
         },
         controller.signal
@@ -729,6 +812,7 @@ export function CreateFromMediaClient({
         summary: generated.analysis.summary,
         analysis: generated.analysis,
         notes,
+        goalId: goalId || null,
         media: {
           width: generated.media.width,
           height: generated.media.height,
@@ -1041,6 +1125,12 @@ export function CreateFromMediaClient({
                     maxRows={14}
                   />
                 </div>
+                <MediaGoalField
+                  id="media-goal"
+                  goals={goals}
+                  value={goalId}
+                  onChange={setGoalId}
+                />
               </section>
 
               <section className="border-border bg-surface rounded-2xl border p-4 shadow-xs">

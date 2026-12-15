@@ -18,6 +18,12 @@ import { triggerNewRun } from '@/app/(app)/runs/actions'
 import { FIELD_CLASS, Select, TextArea, TextField } from '@/components/ui/field'
 import type { GoalSuggestion } from '@/lib/ai/skills/goal-suggestions/schema'
 import { EMPTY_SUGGESTIONS } from '@/lib/ai/skills/profile-setup/schema'
+import {
+  goalCtasOf,
+  MAX_GOAL_CTAS,
+  singleGoalCta,
+  type GoalCta
+} from '@/lib/goal-ctas'
 import { hasGoalTitle } from '@/lib/goal-titles'
 import {
   GOAL_OBJECTIVES,
@@ -76,14 +82,27 @@ type RawGoal = {
   title: string
   objective: string
   keyMessage: string | null
-  desiredAction: string | null
-  targetUrl: string | null
+  /** What readers are asked to do, each with its link. */
+  ctas: GoalCta[] | null
   linkStrategy: string
   /** The platforms its posts go on; empty is every platform. */
   platforms?: string[]
   isActive: boolean
   createdAt: Date | string
 }
+
+/** A call to action row in the goal form; `key` keeps rows apart while editing. */
+type CtaRow = { key: number; action: string; url: string }
+
+let nextCtaKey = 0
+const ctaRow = (cta?: { action?: string | null; url?: string | null }): CtaRow => ({
+  key: nextCtaKey++,
+  action: cta?.action ?? '',
+  url: cta?.url ?? ''
+})
+/** The rows for a goal's calls to action; a goal without any shows one blank row. */
+const ctaRows = (ctas: GoalCta[]): CtaRow[] =>
+  ctas.length > 0 ? ctas.map(ctaRow) : [ctaRow()]
 
 /** Every objective with its label, for showing a saved goal's. */
 const OBJECTIVES = GOAL_OBJECTIVES.map(value => ({
@@ -143,8 +162,18 @@ export function GoalsClient({
   const [objectiveType, setObjectiveType] =
     useState<GoalPayload['objectiveType']>(defaultObjective)
   const [keyMessage, setKeyMessage] = useState('')
-  const [desiredAction, setDesiredAction] = useState('')
-  const [targetUrl, setTargetUrl] = useState('')
+  // What readers are asked to do; a post asks for one of them.
+  const [ctas, setCtas] = useState<CtaRow[]>(() => [ctaRow()])
+  const hasCtaLink = ctas.some(cta => cta.url.trim())
+  const updateCta = (key: number, change: Partial<Omit<CtaRow, 'key'>>) =>
+    setCtas(prev =>
+      prev.map(cta => (cta.key === key ? { ...cta, ...change } : cta))
+    )
+  const removeCta = (key: number) =>
+    setCtas(prev => {
+      const left = prev.filter(cta => cta.key !== key)
+      return left.length > 0 ? left : [ctaRow()]
+    })
   const [linkStrategy, setLinkStrategy] =
     useState<GoalPayload['linkStrategy']>('first_comment')
 
@@ -183,8 +212,9 @@ export function GoalsClient({
       title,
       objectiveType,
       keyMessage,
-      desiredAction,
-      targetUrl,
+      // The AI suggests one call to action: the form's first.
+      desiredAction: ctas[0]?.action ?? '',
+      targetUrl: ctas[0]?.url ?? '',
       linkStrategy,
       platforms: goalPlatforms
     }),
@@ -194,8 +224,20 @@ export function GoalsClient({
       if (next.title !== undefined) setTitle(next.title)
       if (next.objectiveType !== undefined) setObjectiveType(next.objectiveType)
       if (next.keyMessage !== undefined) setKeyMessage(next.keyMessage)
-      if (next.desiredAction !== undefined) setDesiredAction(next.desiredAction)
-      if (next.targetUrl !== undefined) setTargetUrl(next.targetUrl)
+      const { desiredAction, targetUrl } = next
+      if (desiredAction !== undefined || targetUrl !== undefined) {
+        setCtas(prev => {
+          const [first = ctaRow(), ...rest] = prev
+          return [
+            {
+              ...first,
+              ...(desiredAction !== undefined && { action: desiredAction }),
+              ...(targetUrl !== undefined && { url: targetUrl })
+            },
+            ...rest
+          ]
+        })
+      }
       if (next.linkStrategy !== undefined) setLinkStrategy(next.linkStrategy)
       if (next.platforms !== undefined) {
         setGoalPlatforms(cleanGoalPlatforms(next.platforms))
@@ -229,8 +271,7 @@ export function GoalsClient({
     setGoalPlatforms([])
     setObjectiveType(defaultObjective)
     setKeyMessage('')
-    setDesiredAction('')
-    setTargetUrl('')
+    setCtas([ctaRow()])
     setLinkStrategy('first_comment')
     setEditingGoalId(null)
   }
@@ -274,8 +315,7 @@ export function GoalsClient({
           title: s.title,
           objectiveType: s.objectiveType,
           keyMessage: s.keyMessage,
-          desiredAction: s.desiredAction || '',
-          targetUrl: s.targetUrl || '',
+          ctas: singleGoalCta(s.desiredAction, s.targetUrl),
           linkStrategy: 'first_comment',
           platforms: s.platforms ?? []
         }))
@@ -311,8 +351,9 @@ export function GoalsClient({
     setTitle(suggestion.title)
     setObjectiveType(suggestion.objectiveType)
     setKeyMessage(suggestion.keyMessage)
-    setDesiredAction(suggestion.desiredAction || '')
-    setTargetUrl(suggestion.targetUrl || '')
+    setCtas(
+      ctaRows(singleGoalCta(suggestion.desiredAction, suggestion.targetUrl))
+    )
     setError(null)
     setSuggestions(null)
     setShowNewGoal(true)
@@ -338,8 +379,8 @@ export function GoalsClient({
       title,
       objectiveType,
       keyMessage,
-      desiredAction,
-      targetUrl,
+      // Blank rows are dropped on the server.
+      ctas: ctas.map(({ action, url }) => ({ action, url })),
       linkStrategy,
       platforms: goalPlatforms
     }
@@ -446,8 +487,7 @@ export function GoalsClient({
     displayTitle: g.title,
     objectiveType: g.objective,
     keyMessage: g.keyMessage || '',
-    desiredAction: g.desiredAction || '',
-    targetUrl: g.targetUrl || '',
+    ctas: goalCtasOf(g),
     linkStrategy: (g.linkStrategy === 'body'
       ? 'body'
       : 'first_comment') as GoalPayload['linkStrategy'],
@@ -480,8 +520,7 @@ export function GoalsClient({
         : defaultObjective
     )
     setKeyMessage(goal.keyMessage)
-    setDesiredAction(goal.desiredAction)
-    setTargetUrl(goal.targetUrl)
+    setCtas(ctaRows(goal.ctas))
     setLinkStrategy(goal.linkStrategy)
     setGoalPlatforms(goal.platforms)
     setEditingGoalId(goal.id)
@@ -920,53 +959,97 @@ export function GoalsClient({
               />
             </FormField>
 
-            {/* CTA & Link */}
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <FormField label="Call to Action" optional>
-                <div className="relative">
-                  <MessageSquare className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-                  <input
-                    value={desiredAction}
-                    onChange={e => setDesiredAction(e.target.value)}
-                    placeholder="e.g. Comment with your experience"
-                    className={cn(FIELD_CLASS, 'pl-9')}
-                  />
-                </div>
-              </FormField>
-
-              <FormField label="Link to Share" optional>
-                <div className="relative">
-                  <LinkIcon className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
-                  <input
-                    type="url"
-                    value={targetUrl}
-                    onChange={e => setTargetUrl(e.target.value)}
-                    placeholder="https://example.com/page"
-                    className={cn(FIELD_CLASS, 'pl-9')}
-                  />
-                </div>
-                {/* The placement only matters once there is a link to place. */}
-                {targetUrl.trim() && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="text-muted shrink-0 text-xs">
-                      Put the link in
-                    </span>
-                    <Select
-                      value={linkStrategy}
-                      onChange={e =>
-                        setLinkStrategy(
-                          e.target.value as GoalPayload['linkStrategy']
-                        )
+            {/* Calls to action, each with its own link */}
+            <div className="min-w-0">
+              <p className="text-foreground text-sm font-medium">
+                Calls to Action
+                <span className="text-muted font-normal"> (Optional)</span>
+              </p>
+              <p className="text-muted mt-0.5 text-xs">
+                What readers are asked to do. Each post asks for one: the one
+                its argument leads to, with that one&apos;s link.
+              </p>
+              <ul className="mt-2 space-y-2">
+                {ctas.map((cta, index) => (
+                  <li
+                    key={cta.key}
+                    className="grid grid-cols-[1fr_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                  >
+                    <div className="relative col-start-1 row-start-1 min-w-0">
+                      <MessageSquare className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                      <input
+                        value={cta.action}
+                        onChange={e =>
+                          updateCta(cta.key, { action: e.target.value })
+                        }
+                        aria-label={`Call to action ${index + 1}`}
+                        placeholder={
+                          index === 0
+                            ? 'e.g. Book a free consultation'
+                            : 'e.g. Download the checklist'
+                        }
+                        className={cn(FIELD_CLASS, 'pl-9')}
+                      />
+                    </div>
+                    <div className="relative col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
+                      <LinkIcon className="text-muted pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+                      <input
+                        type="url"
+                        value={cta.url}
+                        onChange={e =>
+                          updateCta(cta.key, { url: e.target.value })
+                        }
+                        aria-label={`Link for call to action ${index + 1}`}
+                        placeholder="Link (optional) https://…"
+                        className={cn(FIELD_CLASS, 'pl-9')}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeCta(cta.key)}
+                      disabled={
+                        ctas.length === 1 && !cta.action && !cta.url
                       }
+                      aria-label={`Remove call to action ${index + 1}`}
+                      title="Remove"
+                      className="text-muted hover:text-foreground hover:bg-surface-hover col-start-2 row-start-1 flex h-9 w-9 items-center justify-center self-center rounded-lg transition-colors disabled:invisible sm:col-start-3"
                     >
-                      <option value="first_comment">
-                        First comment (better reach)
-                      </option>
-                      <option value="body">Post body</option>
-                    </Select>
-                  </div>
-                )}
-              </FormField>
+                      <X className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {ctas.length < MAX_GOAL_CTAS && (
+                <button
+                  type="button"
+                  onClick={() => setCtas(prev => [...prev, ctaRow()])}
+                  className="text-accent hover:text-accent-hover mt-2 inline-flex items-center gap-1.5 text-xs font-medium"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add another call to action
+                </button>
+              )}
+              {/* The placement only matters once there is a link to place. */}
+              {hasCtaLink && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-muted shrink-0 text-xs">
+                    Put links in
+                  </span>
+                  <Select
+                    value={linkStrategy}
+                    onChange={e =>
+                      setLinkStrategy(
+                        e.target.value as GoalPayload['linkStrategy']
+                      )
+                    }
+                  >
+                    <option value="first_comment">
+                      First comment (better reach)
+                    </option>
+                    <option value="body">Post body</option>
+                  </Select>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1177,29 +1260,44 @@ export function GoalsClient({
                         {/* What the reader should do, then how far it has got */}
                         <div className="mt-auto space-y-3 pt-5">
                           <div className="flex flex-wrap items-center gap-2">
-                            {g.desiredAction ? (
-                              <span className="border-border bg-surface-hover/50 text-foreground inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs">
-                                <MessageSquare className="text-muted h-3.5 w-3.5 shrink-0" />
-                                <span className="truncate">
-                                  CTA: {g.desiredAction}
-                                </span>
-                              </span>
+                            {g.ctas.length > 0 ? (
+                              g.ctas.map((cta, i) => (
+                                // The step, with its link on a line of its own
+                                // so neither is cut short on a narrow card.
+                                <div
+                                  key={i}
+                                  className="border-border bg-surface-hover/50 text-foreground flex w-full min-w-0 flex-col gap-1 rounded-lg border px-2.5 py-1.5 text-xs"
+                                  title={[
+                                    cta.action,
+                                    cta.url &&
+                                      `${cta.url} · ${
+                                        g.linkStrategy === 'body'
+                                          ? 'in post body'
+                                          : 'in first comment'
+                                      }`
+                                  ]
+                                    .filter(Boolean)
+                                    .join('\n')}
+                                >
+                                  {cta.action && (
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                      <MessageSquare className="text-muted h-3.5 w-3.5 shrink-0" />
+                                      <span className="truncate">
+                                        CTA: {cta.action}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {cta.url && (
+                                    <span className="text-muted flex min-w-0 items-center gap-1.5">
+                                      <LinkIcon className="h-3.5 w-3.5 shrink-0" />
+                                      <span className="truncate">{cta.url}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              ))
                             ) : (
                               <span className="text-muted text-xs">
                                 No CTA added
-                              </span>
-                            )}
-                            {g.targetUrl && (
-                              <span
-                                className="border-border text-muted inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs"
-                                title={`${g.targetUrl} · ${
-                                  g.linkStrategy === 'body'
-                                    ? 'in post body'
-                                    : 'in first comment'
-                                }`}
-                              >
-                                <LinkIcon className="h-3.5 w-3.5 shrink-0" />
-                                <span className="truncate">{g.targetUrl}</span>
                               </span>
                             )}
                           </div>

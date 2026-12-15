@@ -70,7 +70,9 @@ describe('the goals a new identity is created with', () => {
         'Grow the clinic community'
       ]
     )
-    assert.equal(goals[0]!.targetUrl, 'https://clinicbook.example/demo')
+    assert.deepEqual(goals[0]!.ctas, [
+      { action: 'Book a demo', url: 'https://clinicbook.example/demo' }
+    ])
     assert.equal(goals[1]!.linkStrategy, 'first_comment')
   })
 
@@ -134,8 +136,8 @@ describe('the goals a new identity is created with', () => {
       withMainGoal,
       context
     )
-    assert.equal(goals[1]!.targetUrl, 'https://clinicbook.example')
-    assert.equal(goals[2]!.targetUrl, undefined)
+    assert.deepEqual(goals[1]!.ctas, [{ action: '', url: 'https://clinicbook.example' }])
+    assert.deepEqual(goals[2]!.ctas, [])
   })
 
   it('drops lead generation when every platform is casual', () => {

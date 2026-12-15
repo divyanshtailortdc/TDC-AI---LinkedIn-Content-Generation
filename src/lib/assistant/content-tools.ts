@@ -164,6 +164,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           goalId: g.id,
           title: g.title,
           objective: g.objective,
+          callsToAction: g.ctas,
           platforms: g.platforms,
           active: g.isActive
         }))

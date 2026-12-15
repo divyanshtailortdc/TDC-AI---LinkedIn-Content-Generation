@@ -6,6 +6,7 @@ import {
   type EmojiLevel,
   type PlatformId
 } from '@/lib/formats'
+import { cleanGoalCtas, singleGoalCta } from '@/lib/goal-ctas'
 import { isGoalObjective } from '@/lib/goal-objectives'
 import {
   MAX_STARTER_GOALS,
@@ -153,8 +154,15 @@ function goalsOf(value: unknown): StarterGoal[] {
         title,
         objectiveType: goal.objectiveType,
         keyMessage,
-        desiredAction: text(goal.desiredAction) || undefined,
-        targetUrl: text(goal.targetUrl) || undefined,
+        // Progress saved before goals had several kept the one.
+        ctas: Array.isArray(goal.ctas)
+          ? cleanGoalCtas(
+              goal.ctas.map(cta => {
+                const row = record(cta)
+                return { action: text(row.action), url: text(row.url) }
+              })
+            )
+          : singleGoalCta(text(goal.desiredAction), text(goal.targetUrl)),
         linkStrategy: goal.linkStrategy === 'body' ? 'body' : 'first_comment',
         platforms: (Array.isArray(goal.platforms) ? goal.platforms : []).filter(
           (p): p is string => typeof p === 'string'

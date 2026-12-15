@@ -5,6 +5,7 @@ import { PLATFORMS, type PlatformId } from '@/lib/platforms'
 import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
 import { requireUser } from '@/lib/session'
 import { getCurrentConnections } from '@/lib/publishing/current-connection'
+import { loadMediaGoalChoices } from '~/lib/media-upload/goal'
 import { uploadPlatforms } from '~/lib/media-upload/rules'
 import { canStoreUploads } from '~/lib/media/image-store'
 import {
@@ -23,9 +24,10 @@ export default async function CreateFromMediaPage() {
   // Through the identity's active provider (Buffer unless it chose another).
   const user = await requireUser()
   const configured: PlatformId[] = configuredPlatformsFor(await activeProviderOf(user.id, identity.id))
-  const [channels, connections] = await Promise.all([
+  const [channels, connections, goals] = await Promise.all([
     loadChannels(identity.id),
-    configured.length > 0 ? getCurrentConnections(identity.id) : []
+    configured.length > 0 ? getCurrentConnections(identity.id) : [],
+    loadMediaGoalChoices(identity.id)
   ])
 
   // Every platform media can go to, in the registry's order: whether the
@@ -49,6 +51,7 @@ export default async function CreateFromMediaPage() {
   return (
     <CreateFromMediaClient
       platforms={platforms}
+      goals={goals}
       storageReady={canStoreUploads()}
       identityName={identity.name}
     />

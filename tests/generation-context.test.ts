@@ -116,6 +116,7 @@ function goal(overrides: Partial<Goal>): Goal {
     title: 'Goal',
     objective: 'authority',
     keyMessage: null,
+    ctas: [],
     desiredAction: null,
     targetUrl: null,
     linkStrategy: 'first_comment',
@@ -250,7 +251,7 @@ const ACCOUNTS = [
         title: 'Discovery calls',
         objective: 'lead_gen',
         keyMessage: 'Clean books are a growth tool, not a compliance chore.',
-        desiredAction: 'Book a discovery call'
+        ctas: [{ action: 'Book a discovery call', url: null }]
       }),
       voice: voice({ perspective: 'I' })
     })

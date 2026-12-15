@@ -65,6 +65,8 @@ const inputSchema = z.object({
    */
   analysis: z.unknown().optional(),
   notes: text(UPLOAD_NOTES_MAX_CHARS),
+  /** The goal the posts serve, kept so Regenerate serves it too; null for none. */
+  goalId: z.string().uuid().nullable().default(null),
   media: z.object({
     width: z.number().nullable(),
     height: z.number().nullable(),
@@ -179,6 +181,7 @@ export async function createMediaPosts(
       summary: input.summary,
       analysis: parseMediaAnalysis(input.analysis),
       notes: input.notes,
+      goalId: input.goalId,
       posts: drafts,
       approved: input.intent !== 'draft',
       media: input.media

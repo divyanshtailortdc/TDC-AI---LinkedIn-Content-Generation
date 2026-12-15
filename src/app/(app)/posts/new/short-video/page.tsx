@@ -5,6 +5,7 @@ import { PLATFORMS, type PlatformId } from '@/lib/platforms'
 import { publishConfigs } from '@/lib/publishing/config'
 import { getCurrentConnections } from '@/lib/publishing/current-connection'
 import { loadBrandTheme } from '~/lib/ai/context'
+import { loadMediaGoalChoices } from '~/lib/media-upload/goal'
 import { uploadPlatforms } from '~/lib/media-upload/rules'
 import { canStoreUploads } from '~/lib/media/image-store'
 import { captionColors } from '~/lib/video/edit/plan'
@@ -20,10 +21,11 @@ export default async function ShortVideoPage() {
   if (!identity) return <NoIdentity title="Short video" />
 
   const configured = Object.keys(publishConfigs()) as PlatformId[]
-  const [channels, connections, brand] = await Promise.all([
+  const [channels, connections, brand, goals] = await Promise.all([
     loadChannels(identity.id),
     configured.length > 0 ? getCurrentConnections(identity.id) : [],
-    loadBrandTheme(identity.id)
+    loadBrandTheme(identity.id),
+    loadMediaGoalChoices(identity.id)
   ])
   const platforms: PlatformChoice[] = uploadPlatforms('video').map(id => {
     const connection = connections.find(c => c.platform === id)
@@ -42,6 +44,7 @@ export default async function ShortVideoPage() {
   return (
     <ShortVideoClient
       platforms={platforms}
+      goals={goals}
       storageReady={canStoreUploads()}
       identityName={identity.name}
       captionColors={captionColors(brand)}

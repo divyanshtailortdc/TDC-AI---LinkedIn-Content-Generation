@@ -279,7 +279,9 @@ describe('repeated closing asks', () => {
 
   it('shows recent asks to the drafting model so the next one differs', () => {
     const ctx = {
-      primaryGoal: { desiredAction: 'Message me about a 2-week AI readiness assessment' },
+      primaryGoal: {
+        ctas: [{ action: 'Message me about a 2-week AI readiness assessment', url: null }]
+      },
       prefs: { constraints: { cta_required: true } },
       history: {
         ...EMPTY_HISTORY,

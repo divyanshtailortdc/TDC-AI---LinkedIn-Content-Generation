@@ -56,8 +56,7 @@ const ctx = () =>
     voice: voice({ tone: 'candid', emojiPolicy: 'none' }),
     goal: goal({
       title: 'Win trials',
-      desiredAction: 'Start a free trial',
-      targetUrl: 'https://northwind.test/trial'
+      ctas: [{ action: 'Start a free trial', url: 'https://northwind.test/trial' }]
     })
   })
 

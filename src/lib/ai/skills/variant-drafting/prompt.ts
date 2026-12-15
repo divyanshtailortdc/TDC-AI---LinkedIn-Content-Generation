@@ -18,6 +18,7 @@ import {
 import { channelNote, forFormat } from '../../channel-context'
 import {
   describeCta,
+  describeGoalLink,
   motifList,
   recentMotifs,
   renderAlsoSupportsBlock,
@@ -178,7 +179,7 @@ function emojiRule(ctx: GenerationContext, spec: FormatSpec): string {
 
 /** Where the goal's link goes on this platform, if it has one. */
 function linkRule(ctx: GenerationContext, spec: FormatSpec): string {
-  const link = ctx.primaryGoal?.targetUrl || null
+  const link = describeGoalLink(ctx.primaryGoal)
   const comment = spec.commentLabel.toLowerCase()
   if (spec.links.inBody === 'not_clickable') {
     return link

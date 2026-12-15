@@ -25,7 +25,6 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { env } from '@/env'
-import { loadGenerationContext } from '~/lib/ai/context'
 import { writeMediaPosts, type MediaAnalysis } from '~/lib/ai/skills/media-post'
 import { withAiSpend } from '~/lib/ai/spend'
 import { EMPTY_USAGE } from '~/lib/ai/usage'
@@ -58,6 +57,7 @@ import {
   loadUploadAnalysisCache,
   saveUploadAnalysisCache
 } from './cache'
+import { loadMediaContext } from './goal'
 import { storedAnalysisFields } from './stored-analysis'
 import { canTranscribe, transcribeVideo, type HeardVideo } from './transcribe'
 import {
@@ -435,7 +435,13 @@ async function hearVideo(
 
 export async function analyzeUpload(
   accountId: string,
-  input: { uploadId: string; platforms: PlatformId[]; notes: string },
+  input: {
+    uploadId: string
+    platforms: PlatformId[]
+    notes: string
+    /** The goal the posts serve; null for none (see ./goal). */
+    goalId: string | null
+  },
   abortSignal?: AbortSignal
 ): Promise<AnalyzeResult> {
   const upload = await loadUpload(accountId, input.uploadId)
@@ -449,7 +455,7 @@ export async function analyzeUpload(
   }
 
   // The author's details load while the media is read.
-  const context = loadGenerationContext(accountId)
+  const context = loadMediaContext(accountId, input.goalId)
   context.catch(() => {})
 
   let facts: UploadFacts
@@ -635,6 +641,8 @@ export async function createPostsFromUpload(
     analysis?: MediaAnalysis | null
     /** The author's notes, kept for Regenerate. */
     notes?: string
+    /** The goal the posts serve (null: none), kept for Regenerate. */
+    goalId?: string | null
     posts: MediaPostDraft[]
     approved: boolean
     /**
@@ -706,7 +714,8 @@ export async function createPostsFromUpload(
               summary: input.summary.slice(0, 1000),
               ...storedAnalysisFields({
                 analysis: input.analysis ?? null,
-                notes: input.notes ?? ''
+                notes: input.notes ?? '',
+                goalId: input.goalId
               })
             }
           },

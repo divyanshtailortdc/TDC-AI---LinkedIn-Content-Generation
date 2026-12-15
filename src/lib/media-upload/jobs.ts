@@ -21,6 +21,7 @@ import {
   type ShortVideoAnalysis
 } from '~/lib/video/edit/service'
 import type { MediaPostDraft } from './drafts'
+import { isOwnGoal } from './goal'
 import {
   SHORT_VIDEO_MAX_FILES,
   SHORT_VIDEO_MAX_TOTAL_BYTES,
@@ -62,6 +63,8 @@ interface PostJobInput {
   byteSize: number
   platforms: PlatformId[]
   notes: string
+  /** The goal picked (./goal); null for none, absent on jobs from before. */
+  goalId?: string | null
 }
 
 /** What Short video asked of a job, as stored. */
@@ -74,6 +77,8 @@ interface ShortVideoJobInput {
   }>
   platforms: PlatformId[]
   notes: string
+  /** The goal picked (./goal); null for none, absent on jobs from before. */
+  goalId?: string | null
 }
 
 /** The posts (and a short video's edit) as the user last left them. */
@@ -94,6 +99,8 @@ interface JobViewBase {
   startedAt: string
   platforms: PlatformId[]
   notes: string
+  /** The goal the posts are written for; null for none. */
+  goalId: string | null
   /** The posts to show: the result, with the user's edits over it. */
   drafts: Partial<Record<PlatformId, MediaPostDraft>> | null
   /** The platforms ticked when the user last edited, else those asked for. */
@@ -260,7 +267,11 @@ async function linkTo(accountId: string, uploadId: string): Promise<string | nul
 }
 
 function baseViewOf(job: MediaPostJob): JobViewBase {
-  const input = job.input as unknown as { platforms: PlatformId[]; notes: string }
+  const input = job.input as unknown as {
+    platforms: PlatformId[]
+    notes: string
+    goalId?: string | null
+  }
   const edits = job.edits as unknown as JobEdits | null
   return {
     id: job.id,
@@ -268,6 +279,7 @@ function baseViewOf(job: MediaPostJob): JobViewBase {
     startedAt: job.createdAt.toISOString(),
     platforms: input.platforms,
     notes: input.notes,
+    goalId: input.goalId ?? null,
     drafts: draftsOf(job),
     selected: edits?.applied ? edits.platforms : input.platforms,
     error: job.error
@@ -441,6 +453,13 @@ async function openJob(
   return job
 }
 
+/** Refuses a goal that is not the identity's (deleted meanwhile, or another's). */
+async function assertOwnGoal(accountId: string, goalId: string | null) {
+  if (goalId && !(await isOwnGoal(accountId, goalId))) {
+    throw new MediaUploadError('That goal was not found. Pick another one.')
+  }
+}
+
 /**
  * Starts writing posts from an upload (Create from media), and answers at
  * once. Refuses an upload it cannot use (MediaUploadError) before starting.
@@ -452,8 +471,10 @@ export async function startMediaPostJob(
     fileName: string | null
     platforms: PlatformId[]
     notes: string
+    goalId: string | null
   }
 ): Promise<MediaPostJobView> {
+  await assertOwnGoal(accountId, request.goalId)
   const upload = await loadUpload(accountId, request.uploadId)
   if (targetsFor(upload.kind, request.platforms).length === 0) {
     throw new MediaUploadError(
@@ -469,7 +490,8 @@ export async function startMediaPostJob(
     mediaType: upload.mediaType,
     byteSize: upload.byteSize,
     platforms: request.platforms,
-    notes: request.notes
+    notes: request.notes,
+    goalId: request.goalId
   }
   const job = await openJob(accountId, 'post', input)
   inBackground(() =>
@@ -478,7 +500,12 @@ export async function startMediaPostJob(
       signal =>
         analyzeUpload(
           accountId,
-          { uploadId: input.uploadId, platforms: input.platforms, notes: input.notes },
+          {
+            uploadId: input.uploadId,
+            platforms: input.platforms,
+            notes: input.notes,
+            goalId: request.goalId
+          },
           signal
         ),
       'The posts could not be written. Try again.'
@@ -497,8 +524,10 @@ export async function startShortVideoJob(
     files: Array<{ uploadId: string; fileName: string | null }>
     platforms: PlatformId[]
     notes: string
+    goalId: string | null
   }
 ): Promise<ShortVideoJobView> {
+  await assertOwnGoal(accountId, request.goalId)
   const ids = [...new Set(request.files.map(f => f.uploadId))]
   if (ids.length === 0) throw new MediaUploadError('Add at least one photo or video clip.')
   if (ids.length > SHORT_VIDEO_MAX_FILES) {
@@ -524,7 +553,8 @@ export async function startShortVideoJob(
   const input: ShortVideoJobInput = {
     files,
     platforms: request.platforms,
-    notes: request.notes
+    notes: request.notes,
+    goalId: request.goalId
   }
   const job = await openJob(accountId, 'short_video', input)
   inBackground(() =>
@@ -536,7 +566,8 @@ export async function startShortVideoJob(
           {
             files: files.map(f => ({ uploadId: f.uploadId, fileName: f.fileName })),
             platforms: input.platforms,
-            notes: input.notes
+            notes: input.notes,
+            goalId: request.goalId
           },
           signal
         ),

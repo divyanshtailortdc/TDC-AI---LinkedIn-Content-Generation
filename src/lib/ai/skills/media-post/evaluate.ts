@@ -91,8 +91,12 @@ export function buildEvaluationPrompt(input: {
     'VOICE',
     renderVoiceBlock(input.ctx),
     '',
-    'GOAL',
-    renderGoalBlock(input.ctx.primaryGoal),
+    input.ctx.goalChosen && input.ctx.primaryGoal
+      ? 'GOAL (the author picked it for these posts: each serves it and ends on one of its calls to action)'
+      : 'GOAL',
+    input.ctx.goalChosen && !input.ctx.primaryGoal
+      ? 'The author picked no goal for these posts.'
+      : renderGoalBlock(input.ctx.primaryGoal),
     '',
     `ANALYZED ${input.kind.toUpperCase()} INSIGHTS (style: ${style})`,
     renderAnalysis(input.analysis),

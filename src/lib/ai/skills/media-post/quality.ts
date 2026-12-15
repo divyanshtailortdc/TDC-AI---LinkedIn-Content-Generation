@@ -33,6 +33,7 @@ import {
   type WritingCheck
 } from '~/lib/lint/writing-rules'
 import { recentCtasOf, styleFor, type GenerationContext } from '../../context'
+import { goalActionsOf } from '@/lib/goal-ctas'
 import { buildFormatLintOptions } from '../../pipeline/post-lint'
 import {
   collectFigureSources,
@@ -414,7 +415,7 @@ const nameWordsOf = (subject: string) =>
 function goalNamesOf(ctx: GenerationContext): string[] {
   const goal = ctx.primaryGoal
   if (!goal) return []
-  const text = [goal.title, goal.keyMessage, goal.desiredAction]
+  const text = [goal.title, goal.keyMessage, ...goalActionsOf(goal)]
     .filter(Boolean)
     .join('.\n')
   const names = new Set<string>()
@@ -443,6 +444,8 @@ function goalNamesLeaked(
   evidence: string
 ): string[] {
   const { ctx, analysis } = check
+  // A goal the author picked for this media is what its posts serve.
+  if (ctx.goalChosen) return []
   const known = [
     evidence,
     analysis.message.subject,

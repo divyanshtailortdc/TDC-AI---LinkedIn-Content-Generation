@@ -13,6 +13,7 @@ import {
 import { withAiSpend } from '@/lib/ai/spend'
 import type { AiSpendSource } from '@/lib/ai/spend-sources'
 import { cleanGoalPlatforms } from '@/lib/formats'
+import { cleanGoalCtas } from '@/lib/goal-ctas'
 import type { GoalObjective } from '@/lib/goal-objectives'
 import {
   duplicateGoalMessage,
@@ -35,8 +36,8 @@ export type GoalPayload = {
   title: string
   objectiveType: GoalObjective
   keyMessage: string
-  desiredAction?: string
-  targetUrl?: string
+  /** What readers are asked to do, each with its link if it has one. */
+  ctas: Array<{ action: string; url?: string | null }>
   linkStrategy: 'body' | 'first_comment'
   platforms?: string[]
 }
@@ -51,8 +52,10 @@ export function toGoalColumns(payload: GoalPayload) {
     title: payload.title.trim(),
     objective: payload.objectiveType,
     keyMessage: payload.keyMessage.trim(),
-    desiredAction: payload.desiredAction?.trim() || null,
-    targetUrl: payload.targetUrl?.trim() || null,
+    ctas: cleanGoalCtas(payload.ctas),
+    // Superseded by ctas; cleared so they never disagree with it.
+    desiredAction: null,
+    targetUrl: null,
     linkStrategy: (payload.linkStrategy === 'body'
       ? 'body'
       : 'first_comment') as GoalPayload['linkStrategy'],
@@ -103,8 +106,7 @@ export async function listIdentityGoals(
       title: goalsTable.title,
       objective: goalsTable.objective,
       keyMessage: goalsTable.keyMessage,
-      desiredAction: goalsTable.desiredAction,
-      targetUrl: goalsTable.targetUrl,
+      ctas: goalsTable.ctas,
       linkStrategy: goalsTable.linkStrategy,
       platforms: goalsTable.platforms,
       isActive: goalsTable.isActive,

@@ -1,5 +1,6 @@
 import { mixOf, type ContentStyle } from '@/lib/formats/styles'
 import { isGoalObjective, objectivesFor } from '@/lib/goal-objectives'
+import { singleGoalCta } from '@/lib/goal-ctas'
 import { hasGoalTitle } from '@/lib/goal-titles'
 import type { PlatformId } from '@/lib/platforms'
 import { buildGoalPayload } from '@/lib/settings-merge'
@@ -86,8 +87,7 @@ export function buildStarterGoals(
       title,
       objectiveType: goal.objectiveType,
       keyMessage,
-      desiredAction: desiredAction || undefined,
-      targetUrl,
+      ctas: singleGoalCta(desiredAction, targetUrl),
       linkStrategy: 'first_comment',
       platforms: scoped.length < context.platforms.length ? scoped : []
     })

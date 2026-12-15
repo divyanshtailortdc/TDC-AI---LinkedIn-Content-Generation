@@ -1,4 +1,11 @@
+import type { Goal } from '@/db/schema'
 import { FORMATS, PLATFORMS, type FormatId } from '@/lib/formats'
+import {
+  describeGoalCta,
+  goalActionsOf,
+  goalCtasOf,
+  goalLinksOf
+} from '@/lib/goal-ctas'
 import type { PlatformId } from '@/lib/platforms'
 import type { MediaPostDraft } from '~/lib/media-upload/drafts'
 import { VIDEO_TITLE_MAX } from '~/lib/media-upload/drafts'
@@ -11,6 +18,7 @@ import {
   renderGuardrailsBlock,
   renderIdentityBlock,
   renderVoiceBlock,
+  resolveLinkPlacement,
   type GenerationContext
 } from '../../context'
 import { renderExemplars } from '../post-drafting/prompt'
@@ -238,23 +246,118 @@ export function postStyleBlock(style: PostStyle): string[] {
  * never an offer the author did not make.
  */
 function renderCtaBlock(ctx: GenerationContext): string {
-  const action = ctx.primaryGoal?.desiredAction?.trim()
-  const recent = recentCtasOf(ctx)
+  if (ctx.goalChosen) return renderChosenGoalCtaBlock(ctx, ctx.primaryGoal)
+  // A goal with several calls to action offers them all; a post asks for
+  // one, the one it leads to.
+  const actions = goalActionsOf(ctx.primaryGoal)
+  const action =
+    actions.length > 1
+      ? `one of these (the one this post leads to): ${actions.join('; ')}`
+      : (actions[0] ?? null)
   return [
-    'End every post with one call to action, in cta, after the conclusion: the one next step that follows from this post, said plainly and specifically. Never a generic "Thoughts?", "Agree?" or "What do you think?", never a summary of the post, never engagement bait ("comment YES", "tag someone").',
+    CTA_OPENING,
     action
       ? `The author's current goal asks readers to: ${action}. Ask for that only when the goal is about what this media shows (the same product, service or topic), tied to what the post showed, never in the same sentence as an earlier post. When the goal is about something else, leave it out of the post entirely, its product and its topic too.`
       : null,
-    "When the media shows the author's own product or service (see TRUTH), or promotes a product (it is a product video, or its end card or voice-over invites viewers to the product), and no goal is about something else it shows, the call to action is one direct step to see it, by name (\"Discover <product>\", \"See how <product> recommends products for your store\"), with a link only when the author's details give it or the media shows it, placed as the platform says.",
-    'Otherwise, ask one question the reader can answer from their own work, following from the post\'s point.',
-    'One ask only: a step or a question, never both ("…which product would it be? Explore the platform." asks twice).',
-    `Offer nothing the author's goal, the notes or the media do not name: no free trial, demo, call, audit, discount, download, template or DM offer${action ? ' beyond the action above' : ''}.`,
-    recent.length > 0
-      ? `Recent posts already ended with these asks; do not repeat their wording or shape:\n${recent.map(r => `- "${r}"`).join('\n')}`
-      : null
+    productCtaRule(', and no goal is about something else it shows'),
+    QUESTION_CTA,
+    ONE_ASK,
+    `Offer nothing the author's goal, the notes or the media do not name: no free trial, demo, call, audit, discount, download, template or DM offer${action ? (actions.length > 1 ? ' beyond the actions above' : ' beyond the action above') : ''}.`,
+    recentAsksLine(ctx)
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+const CTA_OPENING =
+  'End every post with one call to action, in cta, after the conclusion: the one next step that follows from this post, said plainly and specifically. Never a generic "Thoughts?", "Agree?" or "What do you think?", never a summary of the post, never engagement bait ("comment YES", "tag someone").'
+
+const QUESTION_CTA =
+  "Otherwise, ask one question the reader can answer from their own work, following from the post's point."
+
+const ONE_ASK =
+  'One ask only: a step or a question, never both ("…which product would it be? Explore the platform." asks twice).'
+
+/** The call to action a post about a product earns; `unless` limits it. */
+const productCtaRule = (unless = '') =>
+  `When the media shows the author's own product or service (see TRUTH), or promotes a product (it is a product video, or its end card or voice-over invites viewers to the product)${unless}, the call to action is one direct step to see it, by name ("Discover <product>", "See how <product> recommends products for your store"), with a link only when the author's details give it or the media shows it, placed as the platform says.`
+
+function recentAsksLine(ctx: GenerationContext): string | null {
+  const recent = recentCtasOf(ctx)
+  return recent.length > 0
+    ? `Recent posts already ended with these asks; do not repeat their wording or shape:\n${recent.map(r => `- "${r}"`).join('\n')}`
+    : null
+}
+
+/**
+ * The call to action when the author picked the goal these posts serve, on
+ * Create from media or Short video (2026-12-14): each post asks for one of
+ * the goal's calls to action, the one that follows from what it showed,
+ * whatever the media is about. "No specific goal" (null), or a goal without
+ * any, ends on a step to see the product or a question.
+ */
+function renderChosenGoalCtaBlock(
+  ctx: GenerationContext,
+  goal: Goal | null
+): string {
+  const asks = goalCtasOf(goal)
+    .map(cta => describeGoalCta(cta))
+    .filter(Boolean)
+  return [
+    CTA_OPENING,
+    asks.length === 1
+      ? `The author picked a goal for these posts, and it asks readers to: ${asks[0]}. Every post's call to action asks for that, in that post's own words, as the step that follows from what the post showed.`
+      : asks.length > 1
+        ? `The author picked a goal for these posts, and it asks readers to do one of these:\n${asks.map(a => `- ${a}`).join('\n')}\nEach post's call to action asks for one of them, the one that follows best from what the post showed, in that post's own words.`
+        : null,
+    asks.length > 0
+      ? "An ask's link goes where the platform below says. Never invent a step or a link of your own."
+      : productCtaRule(),
+    asks.length > 0 ? null : QUESTION_CTA,
+    ONE_ASK,
+    `Offer nothing ${goal ? 'the goal, ' : ''}the notes or the media do not name: no free trial, demo, call, audit, discount, download, template or DM offer${asks.length > 0 ? " beyond the goal's asks above" : ''}.`,
+    recentAsksLine(ctx)
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/**
+ * The links of the goal the author picked for these posts. The identity's
+ * newest goal, not picked, gives none: such a post leaves it out unless the
+ * media is about it, and links only what the author's details give.
+ */
+function chosenGoalLinks(ctx: GenerationContext): string[] {
+  return ctx.goalChosen ? goalLinksOf(ctx.primaryGoal) : []
+}
+
+/**
+ * Where links go in a post on this platform, the picked goal's among them:
+ * in the post when the goal says so and the platform makes links work
+ * there, else in the comment field the platform has, else the bio.
+ */
+function linkRules(ctx: GenerationContext, formatId: FormatId): Array<string | null> {
+  const spec = FORMATS[formatId]
+  const noUrl =
+    spec.links.inBody === 'not_clickable'
+      ? 'Never write a URL: links do not work here.'
+      : null
+  if (chosenGoalLinks(ctx).length === 0) {
+    return [noUrl ?? spec.links.note ?? null, commentRule(formatId)]
+  }
+  if (spec.links.fallback === 'link_in_bio') {
+    return [
+      `${noUrl ?? ''} When the call to action is one of the goal's asks with a link, say the link is in the bio.`.trim(),
+      commentRule(formatId)
+    ]
+  }
+  const inPost = !noUrl && resolveLinkPlacement(ctx.primaryGoal) === 'body'
+  return [
+    noUrl ?? spec.links.note ?? null,
+    inPost
+      ? `When the call to action is one of the goal's asks with a link, put that link in the post once, beside the call to action. ${spec.commentLabel}: leave empty.`
+      : `${spec.commentLabel}${spec.links.fallback === 'reply' ? ' (published under the post)' : ''}: when the call to action is one of the goal's asks with a link, that link, with a few words on what it opens; keep it out of the post itself. Otherwise leave it empty unless a link the author's details give, or the media shows, belongs with this post.`
+  ]
 }
 
 /** Longest approved example shown as the quality bar; longer ones are cut at a paragraph. */
@@ -305,6 +408,23 @@ export function renderKnowledgeOverview(ctx: GenerationContext): string {
     .join('\n')
 }
 
+/**
+ * The goal the posts serve. One the author picked on Create from media or
+ * Short video (2026-12-14) is served by every post, whatever the media is
+ * about; "No specific goal" means none. Otherwise (a post saved before the
+ * goal could be picked) it is the identity's newest goal, followed only
+ * where the media is about the same thing.
+ */
+function renderGoalSection(ctx: GenerationContext): string {
+  if (!ctx.goalChosen) {
+    return `THE AUTHOR'S CURRENT GOAL (steer toward it only where this media is about the same thing; never bring its product or topic into a post about something else)\n${renderGoalBlock(ctx.primaryGoal)}`
+  }
+  if (!ctx.primaryGoal) {
+    return 'GOAL\nThe author picked no goal for these posts: each one makes the case for what the media shows.'
+  }
+  return `THE GOAL THE AUTHOR PICKED FOR THESE POSTS (every post serves it: it lands the goal's message through what the media shows and leads to the goal's call to action, without claiming the media shows anything it does not)\n${renderGoalBlock(ctx.primaryGoal)}`
+}
+
 /** Stable per identity. */
 export function buildInstructions(ctx: GenerationContext): string {
   // The author's own posts teach the voice; approved examples set the bar.
@@ -326,8 +446,7 @@ ${renderAudienceBlock(ctx)}
 VOICE
 ${renderVoiceBlock(ctx)}
 ${knowledgeOverview ? `\nBRAND KNOWLEDGE BASE (verified company positioning, terminology and proof points — draw on these naturally when relevant, never invent beyond them)\n${knowledgeOverview}\n` : ''}${exemplars ? `\nHOW THE AUTHOR WRITES (rhythm and tone only; never reuse their content)\n${exemplars}\n` : ''}${benchmark ? `\nTHE QUALITY BAR\n${benchmark}\n` : ''}
-THE AUTHOR'S CURRENT GOAL (steer toward it only where this media is about the same thing; never bring its product or topic into a post about something else)
-${renderGoalBlock(ctx.primaryGoal)}
+${renderGoalSection(ctx)}
 ${guardrails ? `\nGUARDRAILS\n${guardrails}\n` : ''}
 TRUTH
 ${MEDIA_TRUTH_RULES}
@@ -532,10 +651,7 @@ export function renderPlatformBlock(
         : coverageRule(formatId),
     `Hashtags: ${hashtags}${/^none/.test(hashtags) ? '' : ', one per item in the hashtags field'}.`,
     `Emoji: ${emoji}.`,
-    spec.links.inBody === 'not_clickable'
-      ? 'Never write a URL: links do not work here.'
-      : (spec.links.note ?? null),
-    commentRule(formatId),
+    ...linkRules(ctx, formatId),
     isShort
       ? `title: what the viewer gets from the video, in the words they would search, at most ${VIDEO_TITLE_MAX} characters. The hook, body and call to action together are the video's description.`
       : 'title: leave empty.',

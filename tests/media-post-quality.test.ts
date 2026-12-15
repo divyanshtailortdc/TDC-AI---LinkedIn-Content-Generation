@@ -13,7 +13,11 @@ import {
   twoAsksIn,
   verifiedAnalysis
 } from '../src/lib/ai/skills/media-post/quality'
-import { buildWritePrompt } from '../src/lib/ai/skills/media-post/prompt'
+import {
+  buildInstructions,
+  buildWritePrompt,
+  renderPlatformBlock
+} from '../src/lib/ai/skills/media-post/prompt'
 import { hashtagsInResults } from '../src/lib/ai/skills/media-post/hashtags-in-use'
 import type {
   MediaAnalysis,
@@ -240,7 +244,12 @@ describe('checking a post written from a video', () => {
         ...ctx.primaryGoal!,
         title: 'Get found by AI shoppers',
         keyMessage: 'Buyers now ask AI assistants where to buy.',
-        desiredAction: 'Visit the site to see how TDC Signal tracks AI visibility'
+        ctas: [
+          {
+            action: 'Visit the site to see how TDC Signal tracks AI visibility',
+            url: null
+          }
+        ]
       }
     }
     const leaky = draft({
@@ -260,6 +269,51 @@ describe('checking a post written from a video', () => {
     assert.ok(!about.some(p => /current goal/.test(p)), about.join('\n'))
     // A goal's ordinary words, and a post that leaves the goal out, pass.
     assert.deepStrictEqual(mediaPostProblems(goodPost, { ...check, ctx: goalCtx }), [])
+    // A goal the author picked for this video is what the post serves.
+    const picked = mediaPostProblems(leaky, { ...check, ctx: { ...goalCtx, goalChosen: true } })
+    assert.ok(!picked.some(p => /current goal/.test(p)), picked.join('\n'))
+  })
+
+  it('serves the goal the author picked, with its link where the platform takes it', () => {
+    const goal = {
+      ...ctx.primaryGoal!,
+      title: 'Win tracking page customers',
+      ctas: [{ action: 'Book a demo', url: 'https://northwind.example/demo' }],
+      linkStrategy: 'first_comment' as const
+    }
+    const picked = { ...ctx, primaryGoal: goal, selectedGoals: [goal], goalChosen: true }
+
+    const instructions = buildInstructions(picked)
+    assert.ok(instructions.includes('THE GOAL THE AUTHOR PICKED FOR THESE POSTS'))
+    assert.ok(instructions.includes('Title: Win tracking page customers'))
+    assert.ok(instructions.includes('The author picked a goal for these posts, and it asks readers to: Book a demo (link: https://northwind.example/demo).'))
+    assert.ok(!instructions.includes("THE AUTHOR'S CURRENT GOAL"))
+    assert.ok(!instructions.includes('and no goal is about something else it shows'))
+
+    // Its link: the first comment on LinkedIn, the post on request, the bio on Instagram.
+    const linkedin = renderPlatformBlock(picked, 'linkedin', 'linkedin.post', 'video')
+    assert.match(linkedin, /First comment: when the call to action is one of the goal's asks with a link, that link/)
+    const inPost = renderPlatformBlock(
+      { ...picked, primaryGoal: { ...goal, linkStrategy: 'body' as const } },
+      'linkedin',
+      'linkedin.post',
+      'video'
+    )
+    assert.match(inPost, /put that link in the post once, beside the call to action\. First comment: leave empty\./)
+    const instagram = renderPlatformBlock(picked, 'instagram', 'instagram.caption', 'video')
+    assert.match(instagram, /Never write a URL: links do not work here\. When the call to action is one of the goal's asks with a link, say the link is in the bio\./)
+
+    // "No specific goal": about the media alone.
+    const none = buildInstructions({ ...ctx, primaryGoal: null, selectedGoals: [], goalChosen: true })
+    assert.ok(none.includes('The author picked no goal for these posts'))
+    assert.ok(none.includes('and no goal is about something else') === false)
+    assert.ok(none.includes('the call to action is one direct step to see it'))
+
+    // Not picked (a post saved before goals could be): as before.
+    const before = buildInstructions(ctx)
+    assert.ok(before.includes("THE AUTHOR'S CURRENT GOAL (steer toward it only where this media is about the same thing"))
+    assert.ok(before.includes('and no goal is about something else it shows'))
+    assert.ok(!renderPlatformBlock(ctx, 'linkedin', 'linkedin.post', 'video').includes("the goal's asks"))
   })
 
   it('sends back a description of the screen, for a product only', () => {

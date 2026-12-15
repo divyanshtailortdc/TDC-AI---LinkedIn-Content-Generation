@@ -8,6 +8,7 @@ import type {
   ProfileSuggestions,
   VoiceSuggestions
 } from '@/lib/ai/skills/profile-setup/schema'
+import { singleGoalCta } from '@/lib/goal-ctas'
 import { hasGoalTitle } from '@/lib/goal-titles'
 import type { IdentityProfileField } from '@/lib/identity-profile'
 
@@ -258,8 +259,8 @@ export function buildGoalPayload(
       title: values.title,
       objectiveType: values.objectiveType,
       keyMessage: values.keyMessage,
-      desiredAction: values.desiredAction || undefined,
-      targetUrl: values.targetUrl || undefined,
+      // The setup analysis suggests one; more can be added on the goal.
+      ctas: singleGoalCta(values.desiredAction, values.targetUrl),
       linkStrategy: values.linkStrategy,
       platforms: values.platforms
     }

@@ -97,15 +97,21 @@ export function analysisFromSummary(summary: string): MediaAnalysis {
   }
 }
 
-/** The payload.upload fields kept for Regenerate, as stored. */
+/**
+ * The payload.upload fields kept for Regenerate, as stored. `goalId` is the
+ * goal picked for the posts, null for "No specific goal"; left out when not
+ * given, so the post is rewritten as one saved before goals could be picked.
+ */
 export function storedAnalysisFields(input: {
   analysis: MediaAnalysis | null
   notes: string
-}): { analysis?: MediaAnalysis; notes?: string } {
+  goalId?: string | null
+}): { analysis?: MediaAnalysis; notes?: string; goalId?: string | null } {
   const notes = input.notes.trim().slice(0, UPLOAD_NOTES_MAX_CHARS)
   return {
     ...(input.analysis ? { analysis: input.analysis } : {}),
-    ...(notes ? { notes } : {})
+    ...(notes ? { notes } : {}),
+    ...(input.goalId !== undefined ? { goalId: input.goalId } : {})
   }
 }
 
@@ -119,6 +125,11 @@ export function storedUploadOf(
   kind: 'image' | 'video'
   analysis: MediaAnalysis
   notes: string
+  /**
+   * The goal picked for it (null: none); undefined for a post saved before
+   * the goal could be picked (see ./goal).
+   */
+  goalId: string | null | undefined
   /** False when only the summary was kept (analysisFromSummary). */
   analysed: boolean
 } | null {
@@ -134,6 +145,12 @@ export function storedUploadOf(
     kind: upload.kind,
     analysis: analysis ?? analysisFromSummary(upload.summary),
     notes,
+    goalId:
+      typeof raw.goalId === 'string' && raw.goalId
+        ? raw.goalId
+        : raw.goalId === null
+          ? null
+          : undefined,
     analysed: analysis !== null
   }
 }

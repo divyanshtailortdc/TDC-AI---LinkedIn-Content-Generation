@@ -4,7 +4,13 @@ import { GOAL_OBJECTIVES } from '../profile-setup/schema'
 
 export const MAX_SUGGESTIONS = 3
 
-export type GoalSuggestion = Omit<GoalPayload, 'linkStrategy'> & {
+/**
+ * A suggested goal with one call to action, as the model writes it; saving
+ * turns it into the goal's first call to action (more can be added).
+ */
+export type GoalSuggestion = Omit<GoalPayload, 'linkStrategy' | 'ctas'> & {
+  desiredAction?: string
+  targetUrl?: string
   /** What in the profile the goal is built on, shown so the user can judge it. */
   basedOn: string
 }

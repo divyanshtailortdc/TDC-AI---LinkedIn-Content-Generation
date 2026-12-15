@@ -781,7 +781,7 @@ describe('applying suggestions', () => {
     const built = buildGoalPayload(suggestions.goals)
     assert.ok('payload' in built)
     assert.strictEqual(built.payload.objectiveType, 'lead_gen')
-    assert.strictEqual(built.payload.targetUrl, undefined)
+    assert.ok(built.payload.ctas.every(cta => !cta.url))
     // The suggested placement went with the link the user never provided.
     assert.strictEqual(built.payload.linkStrategy, 'first_comment')
 

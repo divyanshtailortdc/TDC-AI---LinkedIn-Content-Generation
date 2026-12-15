@@ -2,6 +2,7 @@ import type { Idea } from '@/db/schema'
 import { renderKindRules } from '@/lib/blogs/kinds'
 import { STYLE_BLUEPRINTS } from '@/lib/blogs/styles'
 import { hasVideoMaterial, videoClock } from '@/lib/blogs/video'
+import { goalLinksOf } from '@/lib/goal-ctas'
 import {
   BLOG_KIND_LABELS,
   BLOG_LENGTH_SPECS,
@@ -17,6 +18,7 @@ import {
   type PlanSection
 } from '@/lib/blogs/types'
 import {
+  describeGoalLink,
   renderAudienceBlock,
   renderGoalBlock,
   renderGuardrailsBlock,
@@ -435,13 +437,18 @@ function renderBlueprint(style: BlogStyle): string {
 }
 
 function renderLinks(input: BlogPromptInput): string {
-  const goalLink = input.ctx.primaryGoal?.targetUrl?.trim()
+  const goalLink = describeGoalLink(input.ctx.primaryGoal)
+  const goalLinkCount = goalLinksOf(input.ctx.primaryGoal).length
   const internal = input.plan?.internalLinks ?? []
   const lines: string[] = []
   if (input.ownLinks.length > 0) {
     lines.push(
       `Links you may use besides the sources: ${input.ownLinks.join(', ')}.${
-        goalLink ? ` Link the goal's page (${goalLink}) at most once, in the call to action.` : ''
+        goalLinkCount === 1
+          ? ` Link the goal's page (${goalLink}) at most once, in the call to action.`
+          : goalLinkCount > 1
+            ? ` In the call to action, link ${goalLink}, at most once.`
+            : ''
       }`
     )
   }

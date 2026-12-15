@@ -540,6 +540,13 @@
       "when": 1797224963372,
       "tag": "0076_greedy_monster_badoon",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797241748026,
+      "tag": "0077_goal_ctas",
+      "breakpoints": true
     }
   ]
 }
