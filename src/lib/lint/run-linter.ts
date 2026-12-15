@@ -23,6 +23,7 @@ import {
   longestSharedRun
 } from './writing-checks'
 import { findLinks, unknownLinks } from './links'
+import { sameOpening, usesPhrase } from '@/lib/diversity/phrases'
 import {
   DEFAULT_WRITING_THRESHOLDS,
   type WritingCheck,
@@ -123,6 +124,18 @@ export interface LintOptions {
   evidenceTexts?: string[] | null
   /** Closing asks of the account's recent posts; a near repeat is flagged. */
   recentCtas?: string[] | null
+  /**
+   * How the account's recent posts of other ideas open, newest first; a post
+   * that starts with the same words is flagged. Drafting time only: an
+   * edited post's own opening is in the history.
+   */
+  recentOpenings?: string[] | null
+  /**
+   * Wording the author's learned preferences rule out (~/lib/learning): they
+   * took it out of earlier posts. Drafting time only, never the author's
+   * own edits.
+   */
+  avoidPhrases?: string[] | null
   /** Thresholds, skipped checks and the author's own posts; see writing-rules. */
   writing?: WritingSettings | null
   /**
@@ -849,6 +862,32 @@ export function runLinter(opts: LintOptions): LintFinding[] {
         `"${copied.text}" is word for word from a source. Paraphrase it, or put it in quotation marks and name the source.`
       )
     }
+  }
+
+  // 14. Variety and the author's learned wording (~/lib/diversity, ~/lib/learning).
+  // Blocking, so the one revision pass rewrites them before review.
+  const sharedOpening = hook
+    ? opts.recentOpenings?.find(earlier => sameOpening(hook, earlier))
+    : undefined
+  if (sharedOpening) {
+    const earlier = sharedOpening.replace(/\s+/g, ' ').trim()
+    findings.push({
+      rule: 'repeated_opening',
+      severity: 'error',
+      message: `The hook starts the way a recent post did ("${earlier.length > 120 ? `${earlier.slice(0, 119)}…` : earlier}"). Open this one differently.`,
+      passed: false
+    })
+  }
+  const taught = [
+    ...new Set((opts.avoidPhrases ?? []).filter(p => usesPhrase(fullText, p)))
+  ]
+  if (taught.length > 0) {
+    findings.push({
+      rule: 'learned_phrase',
+      severity: 'error',
+      message: `${taught.map(p => `"${p}"`).join(', ')}: the author has taken this wording out of earlier posts. Say it another way.`,
+      passed: false
+    })
   }
 
   const cta = opts.cta?.trim()

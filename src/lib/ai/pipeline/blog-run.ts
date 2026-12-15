@@ -247,7 +247,12 @@ export async function loadBlogContext(
         })
       : undefined
   ])
-  return { ctx, idea: idea ?? null }
+  // The piece itself is not an earlier piece to differ from.
+  const history = {
+    ...ctx.history,
+    blogs: (ctx.history.blogs ?? []).filter(b => b.id !== blog.id)
+  }
+  return { ctx: { ...ctx, history }, idea: idea ?? null }
 }
 
 const DEFAULT_DEPS: BlogRunDeps = {

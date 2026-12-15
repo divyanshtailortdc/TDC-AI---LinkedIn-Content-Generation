@@ -87,7 +87,8 @@ export async function writeVariant(
           revise.failedChecks,
           siblings,
           approved,
-          input.media
+          input.media,
+          idea
         )
       : regenerate
         ? buildRegeneratePrompt(
@@ -97,9 +98,10 @@ export async function writeVariant(
             regenerate.instruction,
             siblings,
             approved,
-            input.media
+            input.media,
+            idea
           )
-        : buildFormatPrompt(ctx, formatId, siblings, approved, input.media),
+        : buildFormatPrompt(ctx, formatId, siblings, approved, input.media, { idea }),
     // One schema for every format, so they share the prompt cache.
     schema: VariantOutputSchema,
     timeoutMs: DRAFTING_TIMEOUT_MS,

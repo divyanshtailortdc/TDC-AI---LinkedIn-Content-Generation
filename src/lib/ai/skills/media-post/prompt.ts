@@ -21,6 +21,8 @@ import {
   resolveLinkPlacement,
   type GenerationContext
 } from '../../context'
+import { renderLearnedBlock } from '~/lib/learning/render'
+import { renderMediaVariety } from '../../variety'
 import { renderExemplars } from '../post-drafting/prompt'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
@@ -435,6 +437,7 @@ export function buildInstructions(ctx: GenerationContext): string {
   const benchmark = renderBenchmark(ctx)
   const knowledgeOverview = renderKnowledgeOverview(ctx)
   const guardrails = renderGuardrailsBlock(ctx)
+  const learned = renderLearnedBlock(ctx.learning, 'posts', null)
   return `You are a senior content strategist, product marketer and social media ghostwriter for one specific author. The author uploaded a photo or a video and wants it posted on several platforms. First look at the media carefully (both visuals and audio/speech) to understand what is in it, what it is for, and why it matters to the people it is for. Then write one original, publication-ready post per platform that goes out with that media attached, in the author's voice, tailored to each platform rather than copied across: a post that makes the case for what the media shows, with the media as its evidence.
 
 AUTHOR
@@ -457,7 +460,7 @@ ${MEDIA_MESSAGE_RULES}
 HOW THE POSTS READ
 ${MEDIA_WRITING_RULES}
 ${NATURAL_WRITING_RULES}
-
+${learned ? `\n${learned}\n` : ''}
 BEING FOUND — in search and in AI answers (each platform below says how its search works)
 ${findabilityRules('professional')}
 
@@ -581,7 +584,13 @@ export function renderPlatformBlock(
   formatId: FormatId,
   kind: 'image' | 'video',
   /** How the post is written (postStyleBlock): story, showcase or insight; omitted in the single-call prompt before a style is picked. */
-  style?: PostStyle
+  style?: PostStyle,
+  /**
+   * variety: show the platform's earlier openings to step away from (off
+   * when fixing a post or rewriting only its body, or the author said what
+   * to change); except: the hook of the post being rewritten.
+   */
+  options: { variety?: boolean; except?: string } = {}
 ): string {
   const showcase = style === 'showcase'
   const reference = style === 'insight'
@@ -655,7 +664,10 @@ export function renderPlatformBlock(
     isShort
       ? `title: what the viewer gets from the video, in the words they would search, at most ${VIDEO_TITLE_MAX} characters. The hook, body and call to action together are the video's description.`
       : 'title: leave empty.',
-    ...rules.map(rule => `- ${rule}`)
+    ...rules.map(rule => `- ${rule}`),
+    // The author's rules for this platform alone; the rest are in the instructions.
+    renderLearnedBlock(ctx.learning, 'posts', platform, { scopedOnly: true }) || null,
+    options.variety === false ? null : renderMediaVariety(formatCtx, options.except) || null
   ]
   return lines.filter(Boolean).join('\n')
 }
@@ -1157,7 +1169,8 @@ export function buildFixPrompt(
             draft.platform,
             draft.formatId,
             input.kind,
-            style
+            style,
+            { variety: false }
           ),
           'Problems to fix:',
           ...(problems[i] ?? []).map(problem => `- ${problem}`),

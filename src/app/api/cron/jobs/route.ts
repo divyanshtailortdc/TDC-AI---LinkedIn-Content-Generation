@@ -3,6 +3,7 @@ import { after } from 'next/server'
 import { env } from '~/env'
 import { recoverAbandonedDrafting } from '~/jobs/drafting-queue'
 import { runKnowledgeJobs } from '~/jobs/knowledge'
+import { runLearningPass } from '~/lib/learning/pass'
 import { runPublishing } from '~/jobs/publishing'
 import { runVideoFinishing } from '~/jobs/videos'
 import { runMailExtraction } from '~/jobs/mail-extraction'
@@ -20,7 +21,8 @@ export const maxDuration = 300
  * runsJobTimers): fails runs whose process died, starts the runs of due
  * schedules, runs queued runs, resumes abandoned drafting, syncs the inbox
  * when it is due and extracts what arrived, publishes posts that are due
- * (as late as this is called), and refreshes knowledge-base websites. Call it every few minutes from a scheduler with
+ * (as late as this is called), refreshes knowledge-base websites, and learns
+ * from the authors' feedback. Call it every few minutes from a scheduler with
  * `Authorization: Bearer <CRON_SECRET>`; Vercel Cron sends that header itself.
  * A schedule's slot stays due for two hours, so a late call still starts it.
  */
@@ -63,7 +65,9 @@ export async function GET(request: Request) {
       runPublishing().catch(err => console.error('Cron publishing error:', err)),
       runVideoFinishing().catch(err => console.error('Cron video error:', err)),
       // Websites in the knowledge base that are due for a refresh.
-      runKnowledgeJobs().catch(err => console.error('Cron knowledge error:', err))
+      runKnowledgeJobs().catch(err => console.error('Cron knowledge error:', err)),
+      // What the authors' feedback taught (src/lib/learning/pass.ts).
+      runLearningPass().catch(err => console.error('Cron learning error:', err))
     ])
   )
 

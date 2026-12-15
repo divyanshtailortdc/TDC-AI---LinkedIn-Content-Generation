@@ -547,6 +547,13 @@
       "when": 1797241748026,
       "tag": "0077_goal_ctas",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797315167062,
+      "tag": "0078_writing_learning",
+      "breakpoints": true
     }
   ]
 }

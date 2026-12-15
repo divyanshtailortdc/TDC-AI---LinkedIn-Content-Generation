@@ -185,7 +185,8 @@ export function buildRewritePrompt(
       draft.platform,
       draft.formatId,
       kind,
-      styleOf(input.analysis)
+      styleOf(input.analysis),
+      { variety: part !== 'body' && !instruction, except: draft.hook }
     ),
     '',
     'THE POST AS IT STANDS',
@@ -303,7 +304,8 @@ export async function rewriteMediaPost(
     ctx,
     kind,
     analysis: input.analysis,
-    notes: input.notes
+    notes: input.notes,
+    ownHook: current.hook
   }
   const clean = (item: MediaPostItem) =>
     toDraft(current.platform, current.formatId, item, { kind, voiceMaxHashtags })

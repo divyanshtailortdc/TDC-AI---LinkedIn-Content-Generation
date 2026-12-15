@@ -27,6 +27,7 @@ import {
 } from '@/lib/formats'
 import type { GoalCta } from '@/lib/goal-ctas'
 import { hasGoalTitle } from '@/lib/goal-titles'
+import { forgetLearned } from '@/lib/learning/forget'
 import { analyzedLink } from '@/lib/profile-insights/claim'
 import { removedProfileLinks } from '@/lib/identity-change'
 import { deriveHeadline, handleFrom } from '@/lib/identity-profile'
@@ -544,6 +545,9 @@ export async function switchIdentityData(
         )
       )
       .returning({ id: writingExampleImportsTable.id })
+    // So do the preferences learned from the reviewer's edits to its posts;
+    // rules the author wrote themselves stay (~/lib/learning/forget).
+    await forgetLearned(tx, accountId, now)
 
     // Where it posts stays; how each platform sounds, and the guardrails,
     // are the new company's.

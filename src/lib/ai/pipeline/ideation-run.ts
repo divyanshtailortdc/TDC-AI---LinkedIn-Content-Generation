@@ -1,4 +1,5 @@
 import { db } from '@/db'
+import { loadMeaningHistory } from '../review-history'
 import {
   ideasTable,
   researchFindingsTable,
@@ -623,7 +624,13 @@ async function researchAndIdeate(
   // word-overlap check below misses both, so they are dropped by meaning
   // first (../semantic-repeats). The earlier ideas' meaning is embedded while
   // the new ones are written; the check embeds only the new ones after.
-  const earlierIdeas = ctx.history.ideas.filter(i => i.runId !== runId)
+  // Every earlier idea since the identity's switch (not only the prompt's
+  // last 40), and what was written without an idea: posts from media and
+  // blogs (../review-history loadMeaningHistory).
+  const earlierIdeas = await loadMeaningHistory(db, ctx.account.id, runId).catch(err => {
+    console.warn('Could not load the earlier work for the repeat check; using the recent ideas:', err)
+    return ctx.history.ideas.filter(i => i.runId !== runId)
+  })
   const ahead = embedAhead(earlierIdeas.map(ideaMeaningText), signal)
 
   // Written in parts at once when IDEATION_PARTS allows (./ideation-parts):

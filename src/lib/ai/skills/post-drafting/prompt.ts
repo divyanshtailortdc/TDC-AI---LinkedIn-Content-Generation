@@ -12,8 +12,8 @@ import {
   renderConstraintsBlock,
   renderGoalBlock,
   renderGuardrailsBlock,
+  renderFeedbackSection,
   renderIdentityBlock,
-  renderReviewerFeedbackBlock,
   renderVoiceBlock,
   resolveLinkPlacement,
   styleFor,
@@ -32,6 +32,7 @@ import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
 import type { DraftGenerationResult } from './schema'
+import { renderPostVariety } from '../../variety'
 
 /** The exemplars that teach rhythm better than any slider can. */
 export function renderExemplars(ctx: GenerationContext): string {
@@ -75,7 +76,13 @@ export function buildInstructions(ctx: GenerationContext): string {
   const goal = ctx.primaryGoal
   const exemplars = renderExemplars(ctx)
   const guardrails = renderGuardrailsBlock(ctx)
-  const feedback = renderReviewerFeedbackBlock(ctx)
+  // What learning taught for this platform, or the raw corrections without it.
+  const feedback = renderFeedbackSection(
+    ctx,
+    'posts',
+    platformOf(ctx).id,
+    "REVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them"
+  )
   const alsoSupports = renderAlsoSupportsBlock(ctx)
   // A casual or fun platform gets posts for followers; a professional one
   // the prompt it always had.
@@ -128,7 +135,7 @@ ${NATURAL_WRITING_RULES}
 BEING FOUND — in search and in AI answers
 ${findabilityRules(style)}
 - On ${platformOf(ctx).name}: ${FORMAT_PLATFORMS[platformOf(ctx).id].discovery}
-${feedback ? `\nREVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them\n${feedback}\n` : ''}${profile ? `\n${profile}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR WRITES — match the voice, rhythm and idiom of these examples. They are style references only: do not reuse their claims, names, numbers or links unless the evidence below supports them.\n\n${exemplars}` : ''}`
+${feedback}${profile ? `\n${profile}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR WRITES — match the voice, rhythm and idiom of these examples. They are style references only: do not reuse their claims, names, numbers or links unless the evidence below supports them.\n\n${exemplars}` : ''}`
 }
 
 /** The approved idea, its evidence, and exactly what to produce. */
@@ -155,7 +162,13 @@ export function buildPrompt(
   /** 'carousel' for a post that goes out with slides; anything else changes nothing. */
   mediaFormat?: MediaFormat | null,
   /** The media is settled: a post without slides is told so (NO_SLIDES_LINE). */
-  mediaFixed = false
+  mediaFixed = false,
+  /**
+   * Ask for the opening style and shape that differ from the recent posts
+   * (../../variety). Off for a rewrite the reviewer gave instructions for:
+   * theirs come first.
+   */
+  variety = true
 ): string {
   const constraints = ctx.prefs.constraints
   const goal = ctx.primaryGoal
@@ -178,9 +191,12 @@ export function buildPrompt(
       : ''
   // Only for an idea made from a shared post, so every other prompt stays as it was.
   const reference = renderReferenceForDrafting(idea.reference)
+  // Only with three or more earlier posts here, so a new account's prompt
+  // stays as it was.
+  const brief = variety ? renderPostVariety(ctx, idea) : ''
 
   return `Write the post for this approved idea.
-${recent}${habits}
+${recent}${habits}${brief ? `\n${brief}\n` : ''}
 Title: ${idea.title}
 Thesis: ${idea.thesis || ''}
 Angle: ${idea.angle || ''}
@@ -222,7 +238,7 @@ export function buildRegeneratePrompt(
   mediaFormat?: MediaFormat | null,
   mediaFixed = false
 ): string {
-  return `${buildPrompt(ctx, idea, mediaFormat, mediaFixed)}
+  return `${buildPrompt(ctx, idea, mediaFormat, mediaFixed, !instruction)}
 
 The reviewer asked for a new version of this post.${
     instruction

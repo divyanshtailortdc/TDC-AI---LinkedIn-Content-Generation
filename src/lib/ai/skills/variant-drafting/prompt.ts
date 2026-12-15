@@ -25,8 +25,8 @@ import {
   renderAudienceBlock,
   renderGoalBlock,
   renderGuardrailsBlock,
+  renderFeedbackSection,
   renderIdentityBlock,
-  renderReviewerFeedbackBlock,
   renderVoiceBlock,
   resolveLinkPlacement,
   styleFor,
@@ -40,6 +40,8 @@ import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
 import type { VariantDraft } from './schema'
 import { GOAL_HEADING } from '../post-drafting/prompt'
+import { renderLearnedBlock } from '@/lib/learning/render'
+import { renderPostVariety } from '../../variety'
 
 /**
  * The prompt for every non-LinkedIn format, in three parts sent in this
@@ -107,7 +109,14 @@ export function buildSharedInstructions(
   style: ContentStyle = 'professional'
 ): string {
   const guardrails = renderGuardrailsBlock(ctx)
-  const feedback = renderReviewerFeedbackBlock(ctx)
+  // Shared by every platform: what learning taught that holds on all of
+  // them (each request adds its own platform's), or the raw corrections.
+  const feedback = renderFeedbackSection(
+    ctx,
+    'posts',
+    null,
+    "REVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them"
+  )
   const alsoSupports = renderAlsoSupportsBlock(ctx)
   const casual = isCasualStyle(style) ? style : null
 
@@ -143,7 +152,7 @@ ${NATURAL_WRITING_RULES}
 
 BEING FOUND — in search and in AI answers (each request says how its platform's search works)
 ${findabilityRules(style)}
-${feedback ? `\nREVIEWER FEEDBACK ON EARLIER POSTS — the author's own corrections; apply them\n${feedback}\n` : ''}`
+${feedback}`
 }
 
 export function buildIdeaBlock(idea: Idea): string {
@@ -320,13 +329,25 @@ export function buildFormatPrompt(
   /** This idea's posts the reviewer approved on other platforms. */
   approvedSiblings: ApprovedSibling[] = [],
   /** What goes out with the text. */
-  media?: MediaPlan
+  media?: MediaPlan,
+  /**
+   * The idea, for the opening style and shape to vary (../../variety); off
+   * (`variety: false`) for a rewrite the reviewer gave instructions for.
+   */
+  options: { idea?: Pick<Idea, 'id' | 'supportingEvidence'>; variety?: boolean } = {}
 ): string {
   const spec = FORMATS[formatId]
   const platform = PLATFORMS[spec.platform]
   const ctx = forFormat(baseCtx, formatId)
   const visual = mediaRule(media)
   const note = channelNote(ctx, spec.platform)
+  // Only with three or more earlier posts here, so other prompts stay as they were.
+  const brief =
+    options.idea && options.variety !== false
+      ? renderPostVariety(ctx, options.idea, spec.platform)
+      : ''
+  // What the author taught about this platform alone; the rest is shared.
+  const learned = renderLearnedBlock(ctx.learning, 'posts', spec.platform, { scopedOnly: true })
 
   const recentHooks = ctx.history.drafts
     .map(d => d.hook.trim())
@@ -393,6 +414,8 @@ export function buildFormatPrompt(
           `This author's recent ideas and posts keep using the same specifics: ${motifList(overused)}. Use other examples, objects, places and situations in this ${spec.label}, unless the idea is about one of them.`
         ]
       : []),
+    ...(brief ? ['', brief] : []),
+    ...(learned ? ['', learned] : []),
     ...(exemplars ? ['', exemplars] : []),
     '',
     renderProduceList(ctx, spec, media, Boolean(profile))
@@ -438,11 +461,12 @@ export function buildRegeneratePrompt(
   instruction: string | null,
   siblingOpenings: string[] = [],
   approvedSiblings: ApprovedSibling[] = [],
-  media?: MediaPlan
+  media?: MediaPlan,
+  idea?: Pick<Idea, 'id' | 'supportingEvidence'>
 ): string {
   const spec = FORMATS[formatId]
   const shown = renderVersion(formatId, current)
-  return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media)}
+  return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media, { idea, variety: !instruction })}
 
 The reviewer asked for a new version of this ${spec.label}.${
     instruction
@@ -469,12 +493,13 @@ export function buildRevisionPrompt(
   failedChecks: string[],
   siblingOpenings: string[] = [],
   approvedSiblings: ApprovedSibling[] = [],
-  media?: MediaPlan
+  media?: MediaPlan,
+  idea?: Pick<Idea, 'id' | 'supportingEvidence'>
 ): string {
   const spec = FORMATS[formatId]
   const shown = renderVersion(formatId, previous)
   const length = formatCharCount(formatId, previous)
-  return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media)}
+  return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media, { idea })}
 
 Your previous draft failed these checks. Rewrite it so every one passes, keeping the argument and the voice intact.
 

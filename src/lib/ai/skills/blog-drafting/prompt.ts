@@ -23,7 +23,7 @@ import {
   renderGoalBlock,
   renderGuardrailsBlock,
   renderIdentityBlock,
-  renderReviewerFeedbackBlock,
+  renderFeedbackSection,
   renderVoiceBlock,
   type GenerationContext
 } from '../../context-blocks'
@@ -162,7 +162,14 @@ export function buildBlogInstructions(
   const reader = readerContext(ctx, brief)
   const spec = BLOG_LENGTH_SPECS[brief.length]
   const guardrails = renderGuardrailsBlock(ctx)
-  const feedback = renderReviewerFeedbackBlock(ctx)
+  // What learning taught for blogs, or the raw corrections without it.
+  const feedback = renderFeedbackSection(
+    ctx,
+    'blogs',
+    'blog',
+    "REVIEWER FEEDBACK ON EARLIER WORK — the author's own corrections; apply them"
+  )
+  const earlier = renderEarlierPieces(ctx)
   const exemplars = renderExemplars(ctx)
   const emojiRule =
     ctx.prefs.constraints.emoji_level === 'liberal'
@@ -249,7 +256,22 @@ HOW IT SHOULD READ
 - Write about the subject, never about your research or these instructions: never "our sources", "the sources provided" or "the material we have"; never "this isn't a pitch" or "here's the candid bit".
 - The closing section is the payoff: the decision, recommendation or rule of thumb the piece has earned, stated plainly with the condition it depends on, then the first concrete step (what to do, and how the reader will know it worked), then the call to action. It never summarises the sections, never lists caveats or what is unknown, and is never headed "Conclusion". The call to action reads as the natural next step, not an advert. ${WEB_PAGE_CTA}
 - Write the way this author would explain it to one capable reader, not the way a brochure is written.
-${feedback ? `\nREVIEWER FEEDBACK ON EARLIER WORK — the author's own corrections; apply them\n${feedback}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR WRITES — match the voice, rhythm and idiom of these examples, not their social-post format or length. They are style references only; do not reuse their claims, names, numbers or links unless the evidence below supports them:\n\n${exemplars}` : ''}`
+${feedback}${earlier ? `\n${earlier}\n` : ''}${exemplars ? `\nHOW THIS AUTHOR WRITES — match the voice, rhythm and idiom of these examples, not their social-post format or length. They are style references only; do not reuse their claims, names, numbers or links unless the evidence below supports them:\n\n${exemplars}` : ''}`
+}
+
+/**
+ * The identity's latest other blogs and articles: a new piece takes a
+ * different angle and opens differently. The context's history leaves out
+ * the piece being written (blog-run). Empty for an identity's first piece.
+ */
+export function renderEarlierPieces(ctx: GenerationContext): string {
+  const blogs = (ctx.history.blogs ?? []).slice(0, 6)
+  if (blogs.length === 0) return ''
+  const openings = blogs.filter(b => b.opening).length
+  return `EARLIER PIECES ON THIS SITE — readers may know them. Take a different angle from each, and do not open the way they opened${openings ? ' (their first lines are shown)' : ''}:
+${blogs
+  .map(b => `- ${b.title}${b.keyword ? ` (${b.keyword})` : ''}${b.opening ? `\n  opened: "${b.opening.replace(/\s+/g, ' ').slice(0, 200)}"` : ''}`)
+  .join('\n')}`
 }
 
 /** What kind of page a knowledge passage comes from, for the writer alone. */

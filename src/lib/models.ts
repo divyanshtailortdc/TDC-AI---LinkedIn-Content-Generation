@@ -21,6 +21,17 @@ export const defaultModel = 'claude-sonnet-5-5'
  */
 export const fastModel = 'claude-haiku-5-5'
 
+/**
+ * Distils an author's feedback into writing preferences (stage 'learning',
+ * src/lib/learning/distill.ts). The simulated-reviewer eval
+ * (debug/learning/eval-distill.mts, 2026-12-15: six hidden preferences in 11
+ * pieces of feedback, four one-off corrections) scored Haiku 5.5 and Sonnet
+ * 5.5 the same, every judgment right, every preference found, none invented
+ * or naming a one-off's specifics, twice each; Haiku at $0.0009 a batch,
+ * Sonnet $0.017. A failed call is retried on Sonnet (runSkill).
+ */
+export const learningModel: string = fastModel
+
 /** Multimodal model used to analyze video keyframes + transcripts via AI Gateway. */
 export const videoVisionModel: string = defaultModel
 

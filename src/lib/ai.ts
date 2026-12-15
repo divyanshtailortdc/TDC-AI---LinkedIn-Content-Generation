@@ -6,6 +6,7 @@ import {
   fastModel,
   isAnthropicModel,
   isVisionCapableModel,
+  learningModel,
   mediaPostModel,
   mediaReviewModel,
   videoVisionModel
@@ -67,6 +68,7 @@ export type AIStage =
   | 'blog_video'
   | 'selection'
   | 'assistant'
+  | 'learning'
 
 /**
  * Effort is the first quality/cost lever. Ideation and drafting carry the
@@ -160,7 +162,13 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // steps of a skill, calls the app's own pipeline and answers from search
   // results while the user waits, so it trades depth for speed, as
   // identity_setup does. The posts themselves are written by their stages.
-  assistant: { model: defaultModel, effort: 'low' }
+  assistant: { model: defaultModel, effort: 'low' },
+  // Reads a batch of an author's edits, rewrite requests and verdicts and
+  // proposes writing preferences (src/lib/learning/distill.ts): judging
+  // what is general and what was about one piece, on a few thousand tokens,
+  // a few times a day per identity at most. What is followed is decided in
+  // code, so a weak answer cannot make a rule on its own.
+  learning: { model: learningModel, effort: 'low' }
 }
 
 /** The model and effort a stage runs at. */

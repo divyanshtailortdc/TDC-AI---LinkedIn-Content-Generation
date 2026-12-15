@@ -54,6 +54,7 @@ import {
   hasLivePublication
 } from '@/lib/publishing/publication-queries'
 import { findRevision, lockPost, saveRevision } from '@/lib/post-revisions'
+import { harvestSignals } from '@/lib/learning/harvest'
 import {
   collectBannedWords,
   loadIdeaContext,
@@ -83,6 +84,14 @@ import {
   type VariantDraft
 } from '../skills/variant-drafting'
 import { forFormat } from '../channel-context'
+import {
+  checkRepeat,
+  draftGuidance,
+  earlierPostsOf,
+  postVariety,
+  varietyLintOptions,
+  withRepeat
+} from '../variety'
 import type { GenerationContext } from '../context'
 import type { DraftingDb } from './drafting-claim'
 import { isVideoFormat, VIDEO_GENERATION_ENABLED } from '@/lib/video/formats'
@@ -508,17 +517,25 @@ async function prepareLinkedInPost(
   // in the history and would be flagged as a repeat of itself.
   const recentCtas = recentCtasOf(ctx)
   const linkSources = collectLinkSources(ctx, idea, reviewerTexts(options))
+  const platform = platformOf(ctx).id
+  const variety = varietyLintOptions(ctx, platform, { ideaId: idea.id })
   const lintOptions = (d: DraftGenerationResult): LintOptions => ({
     ...buildPostLintOptions(ctx, idea, d),
     linkSources,
     recentCtas,
+    ...variety,
     mediaFormat
   })
+  // Earlier posts of other ideas it must not retell (~/lib/diversity/post-repeats).
+  const earlier = earlierPostsOf(ctx, { ideaId: idea.id })
 
   const lintStart = Date.now()
   let lintFindings: LintFinding[] = runLinter(lintOptions(draft))
   let revised = false
   ;({ draft, lintFindings } = clearMarkdown(draft, lintFindings, lintOptions))
+  let repeat = await checkRepeat(draft, earlier)
+  const firstRepeat = repeat
+  lintFindings = withRepeat(lintFindings, repeat)
 
   // --------------------------------------------------------- single revision
   const blocking = lintFindings.filter(f => f.severity === 'error' && !f.passed)
@@ -529,11 +546,13 @@ async function prepareLinkedInPost(
         { previous: draft, failedChecks: blocking.map(f => f.message) }
       )
       revisionUsage = revision.usage
-      const revisedFindings = runLinter(lintOptions(revision.draft))
+      const revisedRepeat = await checkRepeat(revision.draft, earlier)
+      const revisedFindings = withRepeat(runLinter(lintOptions(revision.draft)), revisedRepeat)
       // Only keep the rewrite if it actually improved matters.
       if (blockingCount(revisedFindings) < blocking.length) {
         draft = revision.draft
         lintFindings = revisedFindings
+        repeat = revisedRepeat
         revised = true
       }
     } catch (err) {
@@ -592,6 +611,14 @@ async function prepareLinkedInPost(
       selfScores: draft.selfScores,
       selfFlags: draft.selfFlags,
       lintFindings,
+      guidance: draftGuidance(
+        ctx,
+        platform,
+        options.regenerate?.instruction ? null : postVariety(ctx, idea, platform),
+        draft.hook,
+        repeat,
+        firstRepeat
+      ),
       status: 'awaiting_review'
     },
     alternateHooks: (draft.alternateHooks || []).slice(0, variantLimit),
@@ -614,7 +641,7 @@ async function prepareLinkedInPost(
     // No slides: the post gets a single image, and its caption is checked
     // again for promising slides it no longer has.
     mediaFormat = 'image'
-    lintFindings = runLinter(lintOptions(draft))
+    lintFindings = withRepeat(runLinter(lintOptions(draft)), repeat)
   }
   const { draftId, media } = await planPostImage(
     ctx,
@@ -869,23 +896,27 @@ async function prepareFormatPost(
     mediaFormat = 'carousel'
   }
 
-  const recentCtas = recentCtasOf(forFormat(ctx, formatId))
-  const linkSources = collectLinkSources(
-    forFormat(ctx, formatId),
-    idea,
-    reviewerTexts(options)
-  )
+  const formatCtx = forFormat(ctx, formatId)
+  const recentCtas = recentCtasOf(formatCtx)
+  const linkSources = collectLinkSources(formatCtx, idea, reviewerTexts(options))
+  const variety = varietyLintOptions(formatCtx, spec.platform, { ideaId: idea.id })
   const lintOptions = (d: VariantDraft): LintOptions => ({
     ...buildFormatLintOptions(ctx, formatId, idea, d),
     linkSources,
     recentCtas,
+    ...variety,
     mediaFormat
   })
+  // This format's earlier posts of other ideas, which it must not retell.
+  const earlier = earlierPostsOf(formatCtx, { ideaId: idea.id })
 
   const lintStart = Date.now()
   let lintFindings = runLinter(lintOptions(draft))
   let revised = false
   ;({ draft, lintFindings } = clearMarkdown(draft, lintFindings, lintOptions))
+  let repeat = await checkRepeat(draft, earlier)
+  const firstRepeat = repeat
+  lintFindings = withRepeat(lintFindings, repeat)
   const blocking = lintFindings.filter(f => f.severity === 'error' && !f.passed)
   if (blocking.length > 0) {
     try {
@@ -901,10 +932,12 @@ async function prepareFormatPost(
         { previous: draft, failedChecks: blocking.map(f => f.message) }
       )
       revisionUsage = revision.usage
-      const revisedFindings = runLinter(lintOptions(revision.draft))
+      const revisedRepeat = await checkRepeat(revision.draft, earlier)
+      const revisedFindings = withRepeat(runLinter(lintOptions(revision.draft)), revisedRepeat)
       if (blockingCount(revisedFindings) < blocking.length) {
         draft = revision.draft
         lintFindings = revisedFindings
+        repeat = revisedRepeat
         revised = true
       }
     } catch (err) {
@@ -946,7 +979,7 @@ async function prepareFormatPost(
       : null
   if (mediaFormat === 'carousel' && options.withMedia !== false && !carousel) {
     mediaFormat = spec.withImage ? 'image' : 'text'
-    lintFindings = runLinter(lintOptions(draft))
+    lintFindings = withRepeat(runLinter(lintOptions(draft)), repeat)
   }
 
   // An image when Create posts asked for one ("Add an image": an X or a
@@ -992,6 +1025,14 @@ async function prepareFormatPost(
       charCount: formatCharCount(formatId, draft),
       selfScores: draft.selfScores,
       selfFlags: draft.selfFlags,
+      guidance: draftGuidance(
+        formatCtx,
+        spec.platform,
+        options.regenerate?.instruction ? null : postVariety(formatCtx, idea, spec.platform),
+        draft.hook,
+        repeat,
+        firstRepeat
+      ),
       lintFindings,
       status: 'awaiting_review'
     },
@@ -1497,6 +1538,12 @@ export async function regenerateDraft(
           ...(await siblingsOf(idea.id, formatId))
         })
 
+  // The reviewer's edits to the version being replaced are read for the
+  // learning first: the rewrite resets what they are measured against.
+  await harvestSignals(accountId).catch(err =>
+    console.warn('Could not read the edits before the rewrite:', err)
+  )
+
   const v = post.values
   await db.transaction(async tx => {
     const current = await lockPost(tx, draftId)
@@ -1522,6 +1569,7 @@ export async function regenerateDraft(
         selfScores: v.selfScores,
         selfFlags: v.selfFlags,
         lintFindings: v.lintFindings,
+        guidance: v.guidance ?? null,
         formatVersion: v.formatVersion,
         editedBody: null,
         status: 'awaiting_review',
