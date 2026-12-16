@@ -56,6 +56,7 @@ export function CreatePostsDialog({
   drafted,
   confirmLabel,
   initialSkillIds,
+  goalIds,
   onCancel,
   onConfirm
 }: {
@@ -82,6 +83,8 @@ export function CreatePostsDialog({
   confirmLabel: string
   /** The ideas' own skills so far (picked for their run), ticked at first. */
   initialSkillIds?: string[] | null
+  /** The ideas' goals: the skills they add are used whatever is ticked. */
+  goalIds?: string[]
   onCancel: () => void
   /**
    * The chosen formats, one per platform, in the registry's order, those of
@@ -432,6 +435,7 @@ export function CreatePostsDialog({
             value={skillIds}
             onChange={setSkillIds}
             initial={initialSkillIds}
+            goalIds={goalIds}
           />
         </div>
 

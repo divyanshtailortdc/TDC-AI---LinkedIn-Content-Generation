@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { CreatePostsDialog } from '@/components/create-posts-dialog'
+import { ideaGoalIds } from '@/lib/skill-library'
 import { Pagination } from '@/components/pagination'
 import { PAGE_SIZE, paginate } from '@/lib/pagination'
 import type { FormatId } from '@/lib/formats'
@@ -1198,6 +1199,13 @@ export function RunDetailClient({
           confirmLabel="Create posts"
           // The skills picked for this run start ticked.
           initialSkillIds={Array.isArray(run.skillIds) ? run.skillIds : null}
+          goalIds={[
+            ...new Set(
+              ideas
+                .filter((i) => selectedApproved.includes(i.id))
+                .flatMap((i) => ideaGoalIds(i))
+            )
+          ]}
           onCancel={() => setCreateDialogOpen(false)}
           onConfirm={(formats, imageFormats, carouselFormats, skillIds) => {
             setCreateDialogOpen(false)

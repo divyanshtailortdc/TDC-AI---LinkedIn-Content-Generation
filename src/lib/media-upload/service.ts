@@ -679,7 +679,12 @@ export async function createPostsFromUpload(
       ? { width, height, durationSeconds: size(input.media.durationSeconds) }
       : null
 
-  const skills = await loadChosenSkills(accountId, input.skillIds ?? null)
+  // As the writing had them (loadMediaContext): with the picked goal's own.
+  const skills = await loadChosenSkills(
+    accountId,
+    input.skillIds ?? null,
+    typeof input.goalId === 'string' ? [input.goalId] : []
+  )
   const created: CreatedMediaPost[] = []
   const now = new Date()
   for (const post of input.posts) {

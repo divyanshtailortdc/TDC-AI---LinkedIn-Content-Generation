@@ -48,7 +48,7 @@ export function buildPrompt(input: {
   style?: StyleMix
   /** The profile says what the account already posts (profileShowsPosts). */
   learned?: boolean
-  /** The picked skills under their heading (renderSkillsBlock), or ''. */
+  /** The picked skills under their heading (renderGoalSkills), or ''. */
   skills?: string
 }): string {
   return `<profile>

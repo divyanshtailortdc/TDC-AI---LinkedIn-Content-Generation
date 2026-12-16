@@ -440,7 +440,12 @@ export async function createShortVideoPosts(
       ? (fileNames[0] ?? null)
       : `${input.sources.length} files${fileNames[0] ? ` (${fileNames[0]}…)` : ''}`
 
-  const skills = await loadChosenSkills(accountId, input.skillIds ?? null)
+  // As the writing had them (loadMediaContext): with the picked goal's own.
+  const skills = await loadChosenSkills(
+    accountId,
+    input.skillIds ?? null,
+    typeof input.goalId === 'string' ? [input.goalId] : []
+  )
   const created: CreatedShortVideoPost[] = []
   for (const post of input.posts) {
     const formatId = uploadFormatOf('video', post.platform)

@@ -130,6 +130,8 @@ export interface PostDetail {
   mediaFormat?: string | null
   /** The skills its current text was written with ("Written with"). */
   skillsUsed?: SkillUse[] | null
+  /** The goals whose skills Regenerate adds whatever is picked. */
+  skillGoalIds?: string[]
   /** How many carousel slides it has (kept even when set to another type). */
   slideCount?: number
   ideaId?: string | null

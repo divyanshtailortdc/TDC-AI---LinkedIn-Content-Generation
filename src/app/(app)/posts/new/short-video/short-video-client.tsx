@@ -887,6 +887,7 @@ export function ShortVideoClient({
                   target={{ contentTypes: ['post', 'video'], platforms: selected }}
                   value={skillIds}
                   onChange={setSkillIds}
+                  goalIds={goalId ? [goalId] : []}
                   disabled={analyzing}
                 />
               </section>

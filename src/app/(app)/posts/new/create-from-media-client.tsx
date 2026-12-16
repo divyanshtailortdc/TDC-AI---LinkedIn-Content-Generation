@@ -1150,6 +1150,7 @@ export function CreateFromMediaClient({
                   target={{ contentTypes: ['post'], platforms: selected }}
                   value={skillIds}
                   onChange={setSkillIds}
+                  goalIds={goalId ? [goalId] : []}
                   disabled={analyzing}
                 />
               </section>

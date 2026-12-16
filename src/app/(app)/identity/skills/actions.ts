@@ -11,12 +11,14 @@ import {
   SKILL_TEMPLATES,
   templateSkills,
   WRITING_CONTENT_TYPES,
+  type GoalSkills,
   type SkillContentType,
   type SkillRecord
 } from '@/lib/skill-library'
 import {
   createSkills,
   deleteSkill,
+  listGoalSkills,
   listSkills,
   reorderSkills,
   setSkillState,
@@ -84,14 +86,23 @@ const SkillPayloadSchema = z.object({
 })
 export type SkillPayload = z.input<typeof SkillPayloadSchema>
 
-/** The identity's skills, for a picker. Empty when there is no identity. */
-export async function loadSkillLibrary(): Promise<Result<{ skills: SkillRecord[] }>> {
+/**
+ * The identity's skills for a picker, with the skills its goals add to what
+ * is written for them. Empty when there is no identity.
+ */
+export async function loadSkillLibrary(): Promise<
+  Result<{ skills: SkillRecord[]; goals: GoalSkills[] }>
+> {
   const user = await requireUser()
   try {
     const accountId = await activeAccountId(user.id)
-    return { success: true, skills: await listSkills(accountId) }
+    const [skills, goals] = await Promise.all([
+      listSkills(accountId),
+      listGoalSkills(accountId)
+    ])
+    return { success: true, skills, goals }
   } catch {
-    return { success: true, skills: [] }
+    return { success: true, skills: [], goals: [] }
   }
 }
 

@@ -21,6 +21,8 @@ export function RegenerateDialog({
   referenceLinks: initialLinks,
   sourceSites: initialSites,
   skillsUsed,
+  skillIds: initialSkillIds,
+  goalId,
   onCancel,
   onConfirm
 }: {
@@ -36,6 +38,8 @@ export function RegenerateDialog({
   skillsUsed: SkillUse[] | null
   /** The skills picked for the blog, when some were: ticked at first instead. */
   skillIds?: string[] | null
+  /** The blog's goal: the skills it adds are used whatever is ticked. */
+  goalId?: string | null
   onCancel: () => void
   /** Resolves true once the new version has started. */
   onConfirm: (choice: {
@@ -109,7 +113,8 @@ export function RegenerateDialog({
           value={skillIds}
           onChange={setSkillIds}
           usedBefore={skillsUsed}
-          initial={skillIds}
+          initial={initialSkillIds}
+          goalIds={goalId ? [goalId] : []}
           disabled={pending}
         />
         <div className="space-y-1.5">

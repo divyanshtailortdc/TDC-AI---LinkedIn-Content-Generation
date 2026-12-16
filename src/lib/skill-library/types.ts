@@ -93,6 +93,12 @@ export type SkillRecord = {
 export type SkillUse = { id: string; name: string }
 
 /**
+ * A goal that adds skills (picked on the goal) to everything written for
+ * it, whatever is picked for the piece: the pickers show them locked.
+ */
+export type GoalSkills = { id: string; title: string; skillIds: string[] }
+
+/**
  * Which skills one generation uses: null for the identity's default (its
  * active "always on" skills), or exactly the skills with these ids (still
  * only those that fit what is written).

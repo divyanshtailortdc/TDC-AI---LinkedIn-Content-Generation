@@ -312,6 +312,7 @@ export function NewBlogForm({
             target={{ contentTypes: ['blog'], platforms: [] }}
             value={skillIds}
             onChange={setSkillIds}
+            goalIds={goalId ? [goalId] : []}
             disabled={pending}
             className="bg-surface rounded-2xl shadow-xs"
           />

@@ -329,6 +329,7 @@ export function MediaRegenerateControl({
             value={skillIds}
             onChange={setSkillIds}
             usedBefore={post.skillsUsed}
+            goalIds={post.skillGoalIds}
           />
           <p className="text-muted mt-2 mb-1.5 text-[11px]">
             Only the part you pick is written again. Your {media.kind} stays
@@ -507,6 +508,7 @@ export function RegenerateControl({
             value={skillIds}
             onChange={setSkillIds}
             usedBefore={post.skillsUsed}
+            goalIds={post.skillGoalIds}
           />
           {choices && (
             <>

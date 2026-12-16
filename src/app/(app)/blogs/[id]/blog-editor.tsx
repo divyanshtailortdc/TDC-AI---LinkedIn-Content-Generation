@@ -1040,6 +1040,7 @@ export function BlogEditor({
           sourceSites={saved.brief.sourceSites ?? []}
           skillsUsed={saved.skillsUsed}
           skillIds={saved.skillIds}
+          goalId={saved.goalId}
           onCancel={() => setDialog(null)}
           onConfirm={regenerate}
         />
