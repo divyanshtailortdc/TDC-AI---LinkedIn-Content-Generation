@@ -202,7 +202,9 @@ export async function rejectIdeaForUser(
       accountId: idea.accountId,
       verdict: 'rejected',
       reasonText: reason.trim(),
-      reasonTags: ['idea_rejected']
+      // The idea it is about, so learning reads the reason with the idea
+      // (src/lib/learning/harvest.ts).
+      reasonTags: ['idea_rejected', `idea:${idea.id}`]
     })
   }
   return { id: idea.id }

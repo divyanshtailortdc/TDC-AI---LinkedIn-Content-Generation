@@ -35,6 +35,8 @@ import {
 import { recentCtasOf, styleFor, type GenerationContext } from '../../context'
 import { goalActionsOf } from '@/lib/goal-ctas'
 import { buildFormatLintOptions } from '../../pipeline/post-lint'
+import { forFormat } from '../../channel-context'
+import { varietyLintOptions } from '../../variety'
 import {
   collectFigureSources,
   collectLinkSources
@@ -84,6 +86,11 @@ export interface MediaCheckContext {
    * (not kept with the post: Regenerate has analysis.spoken instead).
    */
   transcript?: string
+  /**
+   * The hook of the saved post being rewritten: it is in the history, and is
+   * not an earlier post to open differently from.
+   */
+  ownHook?: string
 }
 
 /** A transcript this long is speech a post could read back; shorter is a line or two. */
@@ -617,6 +624,10 @@ export function mediaPostProblems(
     ],
     minCitations: 0,
     recentCtas: recentCtasOf(ctx),
+    // The platform's recent openings, and wording the author has taught us to avoid.
+    ...varietyLintOptions(forFormat(ctx, draft.formatId), spec.platform, {
+      own: check.ownHook
+    }),
     mediaFormat: kind,
     writing: { ...settings, authorText: authorText || null }
   })

@@ -10,7 +10,7 @@ import logoDark from '@/img/tdccommercelogo-dark.webp'
 import logoLight from '@/img/tdccommercelogo.webp'
 import { BRAND_THEME_PATH } from '@/lib/brand/theme-path'
 import { cn } from '@/lib/cn'
-import { GOALS_PATH, IDENTITY_PATH } from '@/lib/identity-path'
+import { GOALS_PATH, IDENTITY_PATH, LEARNING_PATH } from '@/lib/identity-path'
 import { useIdeasToReview } from '@/lib/ideas-badge'
 import { INBOX_PATH } from '@/lib/inbox-path'
 import { NEWSLETTERS_PATH } from '@/lib/newsletters-path'
@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  GraduationCap,
   Inbox,
   LayoutDashboard,
   Lightbulb,
@@ -446,7 +447,8 @@ export function Sidebar({
   const { open, setOpen } = useMobileNav()
   // The drawer always shows the full sidebar; only the desktop rail collapses.
   const collapsed = collapsedPref && isDesktop
-  // Brand Theme styles the identity's posts, so it waits for one. The list
+  // Brand Theme styles the identity's posts, and Learned Preferences reads
+  // its feedback, so they wait for one. The list
   // of identities opens from the switcher's "Manage identities".
   const accountSetupItems: SubNavItem[] = [
     {
@@ -456,7 +458,11 @@ export function Sidebar({
     },
     { href: GOALS_PATH, label: 'Goals', icon: Target, tour: 'nav-goals' },
     ...(hasIdentity
-      ? [{ href: BRAND_THEME_PATH, label: 'Brand Theme', icon: Palette }]
+      ? [
+          { href: BRAND_THEME_PATH, label: 'Brand Theme', icon: Palette },
+          // What the identity's edits and decisions taught; fills by itself.
+          { href: LEARNING_PATH, label: 'Learned Preferences', icon: GraduationCap }
+        ]
       : [])
   ]
   const toggle = () => setCollapsed(!collapsedPref)

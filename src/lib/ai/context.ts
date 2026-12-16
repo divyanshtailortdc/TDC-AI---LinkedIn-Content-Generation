@@ -30,6 +30,7 @@ import {
 } from '@/lib/skill-library'
 import { listSkills } from '@/lib/skill-library/server'
 import { loadReviewHistory } from './review-history'
+import { loadLearningContext } from '@/lib/learning/store'
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import {
   EMPTY_HISTORY,
@@ -94,8 +95,8 @@ async function loadPlatformInsightRows(accountId: string): Promise<InsightRow[]>
  * `lintOnly` loads just what the quality checks read (buildPostLintOptions):
  * the voice, sample posts, offerings (figures, links and the products a post
  * may name, in the author's details), preferences and goals. Audiences,
- * knowledge, review history and brand are left empty, so a context loaded
- * this way must not be used to write a prompt.
+ * knowledge, review history, brand and learning are left empty, so a
+ * context loaded this way must not be used to write a prompt.
  */
 export async function loadGenerationContext(
   accountId: string,
@@ -126,6 +127,7 @@ export async function loadGenerationContext(
     history,
     brand,
     insightRows,
+    learning,
     skillLibrary
   ] = await Promise.all([
     db.query.accountsTable.findFirst({ where: eq(accountsTable.id, accountId) }),
@@ -170,6 +172,8 @@ export async function loadGenerationContext(
     full ? loadReviewHistory(db, accountId) : EMPTY_HISTORY,
     full ? loadBrandTheme(accountId) : resolveBrandTheme(undefined),
     full ? loadPlatformInsightRows(accountId) : [],
+    // What the author's own feedback taught (src/lib/learning).
+    full ? loadLearningContext(accountId) : undefined,
     full ? loadSkillLibrary(accountId) : []
   ])
 
@@ -241,6 +245,7 @@ export async function loadGenerationContext(
     platform,
     // What its profiles showed, while they are still this identity's.
     platformInsights: insightsInUse(insightRows, account),
+    ...(learning ? { learning } : {}),
     skills
   }
 }

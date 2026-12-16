@@ -13,3 +13,6 @@ export const IDENTITIES_PATH = '/identities'
 
 /** The identity's goals: the setup step after Knowledge. */
 export const GOALS_PATH = `${IDENTITY_PATH}/goals`
+
+/** What the identity's posts have taught: learned writing preferences and how varied posts are. */
+export const LEARNING_PATH = `${IDENTITY_PATH}/learning`

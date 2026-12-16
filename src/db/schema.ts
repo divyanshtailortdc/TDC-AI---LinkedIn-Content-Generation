@@ -123,6 +123,24 @@ import {
   type PageStructuredData,
   type PageType
 } from '../lib/knowledge/types'
+import {
+  LEARNING_SIGNAL_KINDS,
+  LEARNING_SURFACES,
+  PREFERENCE_CATEGORIES,
+  PREFERENCE_ORIGINS,
+  PREFERENCE_STATUSES,
+  SIGNAL_OUTCOMES,
+  type DraftGuidance,
+  type EditFeatures,
+  type LearningSignalKind,
+  type LearningSurface,
+  type PreferenceCategory,
+  type PreferenceData,
+  type PreferenceEvidence,
+  type PreferenceOrigin,
+  type PreferenceStatus,
+  type SignalOutcome
+} from '../lib/learning/types'
 import { authUsersTable } from './auth-schema'
 
 export * from './auth-schema'
@@ -1136,6 +1154,12 @@ export const postDraftsTable = pgTable('post_drafts', {
   >(),
   // The post this one was rewritten from, when it was derived from a sibling.
   sourceDraftId: uuid('source_draft_id'),
+  // What the text was written with (src/lib/learning/types.ts, DraftGuidance):
+  // the opening style asked for and the one written, how many learned
+  // preferences the prompt carried. The Learning page compares posts written
+  // with them against posts written without. Null for older posts and for
+  // posts not written by drafting.
+  guidance: jsonb('guidance').$type<DraftGuidance | null>(),
   // The skills its current text was written with ("Written with"); null
   // for text written before skills existed.
   skillsUsed: jsonb('skills_used').$type<SkillUse[] | null>(),
@@ -2594,6 +2618,132 @@ export const visualExamplesTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// 26c. Learning — what the writer learns from the author (src/lib/learning)
+// ---------------------------------------------------------------------------
+
+// One row per identity, made the first time its learning runs: whether it
+// learns at all, when the author last reset what was learned, and how far
+// the feedback has been read and distilled.
+export const writingProfilesTable = pgTable('writing_profiles', {
+  id: commonFieldDefs.id(),
+  accountId: uuid('account_id')
+    .notNull()
+    .unique()
+    .references(() => accountsTable.id, { onDelete: 'cascade' }),
+  // Off: nothing is read or distilled, and prompts carry no preferences. The
+  // preferences stay, for when it is turned on again.
+  enabled: boolean('enabled').default(true).notNull(),
+  // Feedback from before this is never read again: set by "Start over".
+  resetAt: commonFieldDefs.date('reset_at'),
+  // The feedback in the app's own tables was last read into learning_signals.
+  harvestedAt: commonFieldDefs.date('harvested_at'),
+  // Pending signals were last distilled into preferences.
+  distilledAt: commonFieldDefs.date('distilled_at'),
+  // Bumped whenever the preferences change; drafts record which they used.
+  version: integer('version').default(0).notNull(),
+  // Why the last distillation failed, for the Learning page; null when it ran.
+  lastError: text('last_error'),
+  ...commonFieldDefs.dates
+})
+
+// One piece of feedback: an edit, an instruction, a verdict. Read from the
+// tables the app already writes (posts, their versions, feedback, ideas,
+// blogs and their versions; src/lib/learning/harvest.ts), so nothing the
+// author does is slowed by learning, and history from before learning existed
+// counts. `dedupeKey` names its source (post_edit:<post>:<version>), so
+// reading again updates a row rather than adding one.
+export const learningSignalsTable = pgTable(
+  'learning_signals',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 20 }).$type<LearningSignalKind>().notNull(),
+    surface: varchar('surface', { length: 10 }).$type<LearningSurface>().notNull(),
+    // The post's platform id, 'blog' for a blog or article; null for an idea.
+    platform: varchar('platform', { length: 30 }),
+    // The post, idea or blog it is about. No foreign key: the signal outlives
+    // what it was about, as the preferences it taught do.
+    subjectId: uuid('subject_id'),
+    dedupeKey: text('dedupe_key').notNull(),
+    // What the model wrote and what the author made of it (edits); for a
+    // verdict, the piece's opening.
+    before: text('before'),
+    after: text('after'),
+    // The instruction or reason, in the author's words.
+    note: text('note'),
+    // The edit measured in code (src/lib/learning/edit-features.ts).
+    features: jsonb('features').$type<EditFeatures | null>(),
+    occurredAt: commonFieldDefs.date('occurred_at').notNull(),
+    // When it was last distilled; null while it waits. Updated feedback (a
+    // post edited again) is distilled again.
+    distilledAt: commonFieldDefs.date('distilled_at'),
+    outcome: varchar('outcome', { length: 12 }).$type<SignalOutcome>(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    uniqueIndex('learning_signals_account_key_uq').on(table.accountId, table.dedupeKey),
+    index('learning_signals_account_pending_idx').on(table.accountId, table.distilledAt),
+    index('learning_signals_account_occurred_idx').on(table.accountId, table.occurredAt),
+    check('learning_signals_kind_check', sql`${table.kind} in (${sqlList(LEARNING_SIGNAL_KINDS)})`),
+    check('learning_signals_surface_check', sql`${table.surface} in (${sqlList(LEARNING_SURFACES)})`),
+    check(
+      'learning_signals_outcome_check',
+      sql`${table.outcome} is null or ${table.outcome} in (${sqlList(SIGNAL_OUTCOMES)})`
+    )
+  ]
+)
+
+// What the writer follows for one identity: learned from feedback, counted
+// from edits, or written by the author. Every prompt that writes for the
+// identity reads the active ones that apply to it (src/lib/learning/render.ts).
+export const writingPreferencesTable = pgTable(
+  'writing_preferences',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // A counted habit's stable name (length:linkedin, phrase:<words>), so
+    // counting again updates it; null for learned and written preferences.
+    key: text('key'),
+    category: varchar('category', { length: 12 }).$type<PreferenceCategory>().notNull(),
+    rule: text('rule').notNull(),
+    origin: varchar('origin', { length: 10 }).$type<PreferenceOrigin>().notNull(),
+    status: varchar('status', { length: 10 }).$type<PreferenceStatus>().notNull(),
+    // Empty: the category's surfaces (CATEGORY_SURFACES).
+    surfaces: jsonb('surfaces').$type<LearningSurface[]>().default([]).notNull(),
+    // Platform ids ('blog' for blogs); empty means every platform.
+    platforms: jsonb('platforms').$type<string[]>().default([]).notNull(),
+    data: jsonb('data').$type<PreferenceData>().default({}).notNull(),
+    evidence: jsonb('evidence')
+      .$type<PreferenceEvidence>()
+      .default({ signals: [], subjects: [], examples: [] })
+      .notNull(),
+    // Different pieces the feedback behind it was about.
+    support: integer('support').default(0).notNull(),
+    // Different pieces whose feedback went against it.
+    contradictions: integer('contradictions').default(0).notNull(),
+    // Some of that feedback was in the author's words.
+    fromWords: boolean('from_words').default(false).notNull(),
+    // The author rewrote it: learning never changes or retires it again.
+    userEdited: boolean('user_edited').default(false).notNull(),
+    lastEvidenceAt: commonFieldDefs.date('last_evidence_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    index('writing_preferences_account_idx').on(table.accountId, table.status),
+    uniqueIndex('writing_preferences_account_key_uq')
+      .on(table.accountId, table.key)
+      .where(sql`${table.key} is not null`),
+    check('writing_preferences_category_check', sql`${table.category} in (${sqlList(PREFERENCE_CATEGORIES)})`),
+    check('writing_preferences_origin_check', sql`${table.origin} in (${sqlList(PREFERENCE_ORIGINS)})`),
+    check('writing_preferences_status_check', sql`${table.status} in (${sqlList(PREFERENCE_STATUSES)})`)
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // 27. AI Usage — every paid model call, in one ledger (src/lib/ai/spend.ts)
 // ---------------------------------------------------------------------------
 
@@ -3108,3 +3258,7 @@ export type AiUsageRow = typeof aiUsageTable.$inferSelect
 export type Blog = typeof blogsTable.$inferSelect
 export type NewBlog = typeof blogsTable.$inferInsert
 export type BlogRevision = typeof blogRevisionsTable.$inferSelect
+export type WritingProfile = typeof writingProfilesTable.$inferSelect
+export type LearningSignal = typeof learningSignalsTable.$inferSelect
+export type NewLearningSignal = typeof learningSignalsTable.$inferInsert
+export type WritingPreference = typeof writingPreferencesTable.$inferSelect

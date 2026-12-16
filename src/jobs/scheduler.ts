@@ -6,6 +6,7 @@ import { scheduledChannel } from '@/lib/schedule-payload'
 import { dueSlot, WEEKDAY_NAMES } from '@/lib/schedule-time'
 import { and, desc, eq } from 'drizzle-orm'
 import { runKnowledgeJobs } from './knowledge'
+import { runLearningPass } from '~/lib/learning/pass'
 import { runPublishing } from './publishing'
 import { runVideoFinishing } from './videos'
 import { runMailExtraction } from './mail-extraction'
@@ -188,7 +189,17 @@ export function startScheduler() {
     },
     { missedExecutionTolerance: 60_000 }
   )
+  // Every 10 minutes: what the authors' edits, rewrite requests and verdicts
+  // taught (src/lib/learning/pass.ts). Reading feedback is free; a model is
+  // called only for identities with enough new feedback waiting.
+  cron.schedule(
+    '*/10 * * * *',
+    () => {
+      void runLearningPass()
+    },
+    { missedExecutionTolerance: 60_000 }
+  )
   console.info(
-    'Scheduler started: checking schedules every 5 minutes, and the inbox, publishing and knowledge base every minute.'
+    'Scheduler started: checking schedules every 5 minutes, learning every 10, and the inbox, publishing and knowledge base every minute.'
   )
 }

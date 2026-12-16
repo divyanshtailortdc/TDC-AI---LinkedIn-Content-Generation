@@ -119,6 +119,13 @@ export const DOCS_NAV: DocNavSection[] = [
         icon: 'palette',
         slug: 'account-setup/brand-theme',
         description: 'Colours, logo and image style for your post images.'
+      },
+      {
+        title: 'Learned Preferences',
+        icon: 'graduation',
+        slug: 'account-setup/learned-preferences',
+        description:
+          'What your edits and decisions teach the writer, and how posts are kept varied.'
       }
     ]
   },

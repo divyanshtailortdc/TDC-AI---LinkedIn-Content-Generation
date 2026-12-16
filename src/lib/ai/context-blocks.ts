@@ -38,6 +38,8 @@ import {
 } from '@/lib/formats'
 import { parseHashtagPolicy, type HashtagRange } from './hashtags'
 import { recurringMotifs, type Motif } from './recurring-motifs'
+import { renderLearnedBlock } from '@/lib/learning/render'
+import type { LearningContext, LearningSurface } from '@/lib/learning/types'
 
 export { parseHashtagPolicy }
 
@@ -142,6 +144,11 @@ export interface HistoryDraft {
   /** The closing ask, so the next post can ask something different. */
   cta?: string | null
   status: string
+  /**
+   * The idea it was written from: an idea's posts for other platforms are
+   * one piece, not habits to vary from (~/lib/diversity/brief).
+   */
+  ideaId?: string | null
 }
 
 /**
@@ -167,9 +174,16 @@ export interface ReviewHistory {
     coreArgument: string
     status: string
     runId: string | null
+    /** The lens or format it used, so runs can rotate them. */
+    perspectiveAngle?: string | null
   }>
   /** What the reviewer wrote when rejecting a post or an idea. */
   rejectionReasons: string[]
+  /**
+   * The identity's latest blogs and articles, newest first: a new one must
+   * not repeat their angle or open the way they did.
+   */
+  blogs?: Array<{ id: string; title: string; keyword: string; opening: string }>
 }
 
 export const EMPTY_HISTORY: ReviewHistory = {
@@ -234,6 +248,13 @@ export interface GenerationContext {
    * them, means nothing was learned there: prompts read as they did before.
    */
   platformInsights?: PlatformInsights
+  /**
+   * What the author's own feedback taught (src/lib/learning): preferences
+   * every prompt follows, and recent feedback in their words. Absent (tests,
+   * a database without the learning tables) or turned off, prompts carry the
+   * raw reviewer feedback they always did (renderReviewerFeedbackBlock).
+   */
+  learning?: LearningContext
   /**
    * The identity's skills this generation uses (src/lib/skill-library): its
    * "always on" ones, or those picked for the work. Each prompt keeps those
@@ -951,7 +972,12 @@ export function renderIdeationHistoryBlock(
       .slice(0, 10)
       .map(i => i.title)
   )
-  const reasons = unique(ctx.history.rejectionReasons).slice(0, 6)
+  // With learning on, reasons are distilled: a general one is a preference
+  // below, one about a single piece is dropped, and one not distilled yet
+  // is shown softly ("said once").
+  const reasons = learningOn(ctx) ? [] : unique(ctx.history.rejectionReasons).slice(0, 6)
+  const lenses = overusedLenses(earlier)
+  const learned = renderLearnedBlock(ctx.learning, 'ideas', ctx.platform?.id ?? null)
 
   const sections: string[] = []
   if (covered.length > 0) {
@@ -974,7 +1000,62 @@ export function renderIdeationHistoryBlock(
       `RECURRING LATELY — this account's recent ideas and posts keep coming back to these (how many of them mention each). Stay on its subject and goals, but give every new idea a different moment, setting, example and joke, and no two ideas in this batch the same one. Use one of these only where an idea cannot exist without it:\n${bullets(motifs.map(m => `${m.phrase} (${m.count})`))}`
     )
   }
+  if (lenses.length > 0) {
+    sections.push(
+      `LENSES AND FORMATS USED MOST LATELY — recent runs leaned on these (how many of the last ${LENS_WINDOW} ideas used each). Use them less this run, and favour lenses or formats the list above offers that recent ideas have not used:\n${bullets(lenses.map(l => `${l.angle.replace(/_/g, ' ')} (${l.count})`))}\nVary the side of the business each idea looks from as well: the customer's result, money (cost, price, return), risk and trust, time and speed, the people doing the work, how the work is done, the market and competitors.`
+    )
+  }
+  if (learned) sections.push(learned)
   return sections.join('\n\n')
+}
+
+/** Lenses counted over this many of the latest earlier ideas. */
+const LENS_WINDOW = 20
+
+/**
+ * Lenses (or casual formats) the latest ideas used at least three times and
+ * for at least a fifth of them: what runs keep leaning on. Ideas made before
+ * lenses were recorded say nothing.
+ */
+export function overusedLenses(
+  ideas: ReviewHistory['ideas']
+): Array<{ angle: string; count: number }> {
+  const recent = ideas
+    .map(i => i.perspectiveAngle?.trim())
+    .filter((a): a is string => !!a)
+    .slice(0, LENS_WINDOW)
+  if (recent.length < 6) return []
+  const counts = new Map<string, number>()
+  for (const a of recent) counts.set(a, (counts.get(a) ?? 0) + 1)
+  return [...counts.entries()]
+    .filter(([, n]) => n >= 3 && n / recent.length >= 0.2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([angle, count]) => ({ angle, count }))
+}
+
+/** Learning is loaded and on: prompts read what it taught, not the raw feedback. */
+export const learningOn = (ctx: Pick<GenerationContext, 'learning'>) =>
+  !!ctx.learning?.enabled
+
+/**
+ * The section a drafting prompt carries about the author's feedback: what
+ * learning taught for this surface and platform when it is on, else the raw
+ * corrections under the heading the prompt always had. `platform` is a
+ * platform id, 'blog', or null for what holds on every platform.
+ */
+export function renderFeedbackSection(
+  ctx: GenerationContext,
+  surface: LearningSurface,
+  platform: string | null,
+  heading: string
+): string {
+  if (learningOn(ctx)) {
+    const learned = renderLearnedBlock(ctx.learning, surface, platform)
+    return learned ? `\n${learned}\n` : ''
+  }
+  const feedback = renderReviewerFeedbackBlock(ctx)
+  return feedback ? `\n${heading}\n${feedback}\n` : ''
 }
 
 /**

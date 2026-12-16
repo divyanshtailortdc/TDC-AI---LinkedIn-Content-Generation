@@ -29,6 +29,8 @@ import {
   type MediaFacts
 } from './prompt'
 import { mediaPostProblems, verifiedAnalysis } from './quality'
+import { forFormat } from '../../channel-context'
+import { checkRepeat, earlierPostsOf, type RepeatCheck } from '../../variety'
 import {
   findHashtagsInUse,
   researchVideoTopic,
@@ -321,8 +323,28 @@ export async function writeMediaPosts(input: {
     unverified,
     transcript: rawTranscript
   }
-  const deterministicProblems = posts.map(post =>
-    post.hook || post.body ? mediaPostProblems(post, check) : []
+  // A post that retells an earlier one in other words: posts from media skip
+  // the idea checks, and an account's posts about one product kept telling
+  // the same moment (~/lib/diversity/post-repeats). One embedding call.
+  const repeatsOf = (drafts: Array<MediaPostDraft | null>) =>
+    Promise.all(
+      drafts.map(post =>
+        post && (post.hook || post.body)
+          ? checkRepeat(
+              post,
+              earlierPostsOf(forFormat(input.ctx, post.formatId)),
+              input.abortSignal
+            )
+          : null
+      )
+    )
+  const repeatMessages = (repeat: RepeatCheck | null) =>
+    repeat?.finding ? [repeat.finding.message] : []
+  const repeats = await repeatsOf(posts)
+  const deterministicProblems = posts.map((post, i) =>
+    post.hook || post.body
+      ? [...mediaPostProblems(post, check), ...repeatMessages(repeats[i] ?? null)]
+      : []
   )
 
   // Separate semantic quality evaluation stage for video posts (skips short-video
@@ -373,21 +395,26 @@ export async function writeMediaPosts(input: {
       })
       usage = addUsage(usage, fixed.usage)
       const rewrittenItems = fixed.output.posts
-      posts = posts.map((post, i) => {
+      const rewrites = posts.map(post => {
         const item = itemFor(rewrittenItems, post.platform)
-        if (!item || !failing.includes(post)) return post
+        if (!item || !failing.includes(post)) return null
         const rewritten = toDraft(post.platform, post.formatId, item, {
           kind,
           voiceMaxHashtags
         })
         // Keep the alt text from the first pass when the rewrite dropped it.
-        const next = {
-          ...rewritten,
-          altText: rewritten.altText || post.altText
-        }
+        return { ...rewritten, altText: rewritten.altText || post.altText }
+      })
+      const rewriteRepeats = await repeatsOf(rewrites)
+      posts = posts.map((post, i) => {
+        const item = itemFor(rewrittenItems, post.platform)
+        const next = rewrites[i]
+        if (!item || !next) return post
         const keepNext =
-          scoreOf(next, mediaPostProblems(next, check)) <
-          scoreOf(post, combinedProblems[i]!)
+          scoreOf(next, [
+            ...mediaPostProblems(next, check),
+            ...repeatMessages(rewriteRepeats[i] ?? null)
+          ]) < scoreOf(post, combinedProblems[i]!)
         if (keepNext) {
           // Keep updated item metadata (angle / keyBenefits) for structured output.
           const idx = items.findIndex(

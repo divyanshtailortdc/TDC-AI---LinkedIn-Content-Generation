@@ -62,6 +62,7 @@ export const DOC_ICONS = {
   wrench: Wrench,
   help: CircleHelp,
   sparkles: Sparkles,
+  graduation: GraduationCap,
   skills: GraduationCap
 } satisfies Record<string, LucideIcon>
 

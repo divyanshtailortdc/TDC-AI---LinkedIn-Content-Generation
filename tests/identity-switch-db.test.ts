@@ -426,7 +426,8 @@ describe('switching an identity to another company', { skip: !url }, () => {
       drafts: [],
       otherDrafts: [],
       ideas: [],
-      rejectionReasons: []
+      rejectionReasons: [],
+      blogs: []
     })
 
     await db.insert(schema.ideasTable).values({ accountId, hook: 'Store launch checklist' })

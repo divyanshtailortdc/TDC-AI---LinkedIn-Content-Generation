@@ -10,9 +10,11 @@ import {
   type MediaPostDraft,
   type MediaPostPart
 } from '~/lib/media-upload/drafts'
+import { forFormat } from '../../channel-context'
 import type { GenerationContext } from '../../context'
 import { runSkill, SkillError } from '../../run-skill'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../../usage'
+import { checkRepeat, earlierPostsOf } from '../../variety'
 import { toDraft } from './guard'
 import {
   buildInstructions,
@@ -37,9 +39,10 @@ import {
  * rest of the post is kept as it stands, the user's edits included.
  *
  * The new text goes through the same guard and checks as a first draft
- * (./guard, ./quality). A part that brings in a problem the post did not
- * have (or is the old text again) is written once more, and the better of
- * the two is kept.
+ * (./guard, ./quality), the meaning check against the format's recent posts
+ * among them. A part that brings in a problem the post did not have (or is
+ * the old text again) is written once more, and the better of the two is
+ * kept.
  */
 
 /** The user waits on this, with the post open. */
@@ -187,7 +190,8 @@ export function buildRewritePrompt(
       draft.platform,
       draft.formatId,
       kind,
-      styleOf(input.analysis)
+      styleOf(input.analysis),
+      { variety: part !== 'body' && !instruction, except: draft.hook }
     ),
     '',
     ...(skills ? [skills, ''] : []),
@@ -306,10 +310,21 @@ export async function rewriteMediaPost(
     ctx,
     kind,
     analysis: input.analysis,
-    notes: input.notes
+    notes: input.notes,
+    ownHook: current.hook
   }
   const clean = (item: MediaPostItem) =>
     toDraft(current.platform, current.formatId, item, { kind, voiceMaxHashtags })
+  // The format's recent posts, this one left out when it is saved, for the
+  // meaning check: a rewrite must not make the case an earlier post made.
+  // For a part, a repeat the post already had lies in the text the user
+  // kept, as for the other problems (rewriteProblems).
+  const earlier = earlierPostsOf(forFormat(ctx, current.formatId), {
+    own: current.hook
+  })
+  const alreadyRepeats =
+    part !== 'post' &&
+    Boolean((await checkRepeat(current, earlier, input.abortSignal)).finding)
 
   const attempt = async (retry?: {
     draft: MediaPostDraft
@@ -340,8 +355,16 @@ export async function rewriteMediaPost(
       rewritten = clean({ ...out.output.post, platform: current.platform })
     }
     const next = withRewrittenPart(current, rewritten, part)
-    const problems = rewriteProblems(next, current, part, check)
-    return { next, problems, usage }
+    const repeat = alreadyRepeats
+      ? null
+      : await checkRepeat(next, earlier, input.abortSignal, {
+          opening: part !== 'body'
+        })
+    const problems = [
+      ...rewriteProblems(next, current, part, check),
+      ...(repeat?.finding ? [repeat.finding.message] : [])
+    ]
+    return { next, problems, closeness: repeat?.similarity ?? null, usage }
   }
 
   const first = await attempt()
@@ -351,9 +374,15 @@ export async function rewriteMediaPost(
     try {
       const second = await attempt({ draft: first.next, problems: first.problems })
       usage = addUsage(usage, second.usage)
+      const a = scoreOf(second.next, part, second.problems)
+      const b = scoreOf(first.next, part, first.problems)
+      // Even, the one further from the recent posts.
       if (
-        scoreOf(second.next, part, second.problems) <
-        scoreOf(first.next, part, first.problems)
+        a < b ||
+        (a === b &&
+          second.closeness !== null &&
+          first.closeness !== null &&
+          second.closeness < first.closeness)
       ) {
         best = second
       }
