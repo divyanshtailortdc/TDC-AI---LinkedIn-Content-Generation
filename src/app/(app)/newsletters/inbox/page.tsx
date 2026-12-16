@@ -15,7 +15,7 @@ import { parseInboxFilter } from './inbox-status'
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
-  title: 'Inbox · TDC Content Engine'
+  title: 'Inbox'
 }
 
 export default async function InboxPage({

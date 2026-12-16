@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { AssistantDrawer } from '@/components/assistant/assistant-drawer'
 import { MobileNavProvider } from '@/components/mobile-nav'
 import { GettingStartedTour } from '@/components/onboarding/getting-started-tour'
@@ -23,6 +24,11 @@ import { cookies } from 'next/headers'
 import { Fragment } from 'react'
 
 export const dynamic = 'force-dynamic'
+
+/** Each page names itself ("Ideas"); the tab reads "Ideas · TDC Content Engine". */
+export const metadata: Metadata = {
+  title: { template: '%s · TDC Content Engine', default: 'TDC Content Engine' }
+}
 /**
  * Every page's server actions, and the runs and drafts they start with
  * `after()`, get Vercel's most (FUNCTION_MAX_DURATION_S in

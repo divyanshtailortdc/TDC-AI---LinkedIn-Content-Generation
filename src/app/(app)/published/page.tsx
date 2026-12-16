@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { db } from '@/db'
 import { getIdentity } from '@/lib/identity'
@@ -8,6 +9,8 @@ import { latestPublications } from '@/lib/publishing/engine'
 import { isOnPlatform } from '@/lib/publishing/status'
 import { PublishedClient } from './published-client'
 import { loadPublishedContent } from './published-data'
+
+export const metadata: Metadata = { title: 'Published Content' }
 
 export const dynamic = 'force-dynamic'
 

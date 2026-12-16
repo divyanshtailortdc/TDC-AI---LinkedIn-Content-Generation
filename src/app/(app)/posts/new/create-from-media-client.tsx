@@ -14,7 +14,6 @@ import type { PlatformId } from '@/lib/platforms'
 import type { PublicationSummary } from '@/lib/publishing/engine'
 import {
   AlertTriangle,
-  ArrowLeft,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -899,18 +898,7 @@ export function CreateFromMediaClient({
     <div className="flex min-h-full flex-col">
       <PageHeader
         title="Create from media"
-        preTitle={
-          <Link
-            href="/posts"
-            aria-label="Back to posts"
-            className={cn(
-              'text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 w-8 items-center justify-center rounded-lg',
-              FOCUS_RING
-            )}
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-        }
+        breadcrumbs={[{ label: 'Social Media Posts', href: '/posts' }]}
         description="Upload a photo or video. AI writes a post for each platform from what it shows; edit them, then publish, schedule or save them."
         actions={
           <Link
@@ -1150,6 +1138,7 @@ export function CreateFromMediaClient({
                   target={{ contentTypes: ['post'], platforms: selected }}
                   value={skillIds}
                   onChange={setSkillIds}
+                  goalIds={goalId ? [goalId] : []}
                   disabled={analyzing}
                 />
               </section>

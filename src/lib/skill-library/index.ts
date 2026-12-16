@@ -5,6 +5,7 @@ import {
   SKILL_BUDGET,
   SKILL_CONTENT_TYPES,
   SKILL_LIMITS,
+  type GoalSkills,
   type SkillChoice,
   type SkillContentType,
   type SkillRecord,
@@ -156,6 +157,34 @@ export function addGoalSkills(
         : toActiveSkill(s)
     ]
   })
+}
+
+/**
+ * The goals an idea's posts are written for, as loadIdeaContext reads them:
+ * all it serves, else its one goal from before ideas had several.
+ */
+export function ideaGoalIds(idea: { goalId?: string | null; goalIds?: unknown }): string[] {
+  const many = cleanSkillChoice(idea.goalIds) ?? []
+  return many.length > 0 ? many : idea.goalId ? [idea.goalId] : []
+}
+
+/**
+ * The skills the goals a piece is written for add to it (addGoalSkills),
+ * each with the titles of the goals that add it. They are used whatever is
+ * picked, so a picker shows them ticked and locked.
+ */
+export function goalSkillTitles(
+  goals: GoalSkills[],
+  goalIds: string[] | null | undefined
+): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const id of new Set(goalIds ?? [])) {
+    const goal = goals.find(g => g.id === id)
+    for (const skillId of goal?.skillIds ?? []) {
+      out.set(skillId, [...(out.get(skillId) ?? []), goal!.title])
+    }
+  }
+  return out
 }
 
 /**

@@ -722,6 +722,7 @@ export function ScheduleClient({
       {openPost && (
         <PostDialog
           post={openPost}
+          postHref={`/posts/${openPost.id}?${new URLSearchParams({ back: hrefFor(month) })}`}
           today={today}
           busy={busyId === openPost.id}
           failure={failure?.id === openPost.id ? failure.message : null}

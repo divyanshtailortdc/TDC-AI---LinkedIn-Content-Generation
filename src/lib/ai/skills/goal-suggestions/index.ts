@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { renderSkillsBlock, type SkillTarget } from '@/lib/skill-library'
+import { renderSkillsBody, type SkillTarget } from '@/lib/skill-library'
 import { styleMixFor, type GenerationContext } from '../../context'
 import { platformOf } from '../../context-blocks'
 import { runSkill } from '../../run-skill'
@@ -32,6 +32,21 @@ export function goalSkillTarget(ctx: GenerationContext): SkillTarget {
     contentTypes: ['ideas'],
     platforms: platforms.length > 0 ? platforms : [platformOf(ctx).id]
   }
+}
+
+/**
+ * How a goal suggestion is told about the skills. They are written for ideas
+ * and posts: a rule for their shape (an idea title that must start "Field
+ * note:", a sign-off) made every suggested goal follow it too (seen
+ * 2026-12-16), so only what bears on goals is asked for.
+ */
+export const GOAL_SKILLS_HEADING =
+  "SKILLS — the author's own rules, written for their ideas and posts. Follow what they say about subjects, readers, offers, wording and what may be claimed. A rule for how an idea or a post is shaped (how its title starts, how it opens or ends, its length or layout) is about that content, not about goals: never apply it to a goal's title or fields. They add to the other rules and never override them."
+
+/** The skills for goal suggestions under their heading, or '' when none applies. */
+export function renderGoalSkills(ctx: GenerationContext): string {
+  const body = renderSkillsBody(ctx.skills, goalSkillTarget(ctx))
+  return body ? `${GOAL_SKILLS_HEADING}\n${body}` : ''
 }
 
 /**
@@ -73,7 +88,7 @@ export async function suggestGoals(
       objectives,
       style,
       learned: profileShowsPosts(ctx),
-      skills: renderSkillsBlock(ctx.skills, goalSkillTarget(ctx))
+      skills: renderGoalSkills(ctx)
     }),
     schema: GoalSuggestionsModelSchema,
     timeoutMs: MODEL_TIMEOUT_MS,

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { db } from '@/db'
 import { preferencesTable } from '@/db/schema'
@@ -10,6 +11,8 @@ import {
 } from '@/lib/learning/store'
 import { eq } from 'drizzle-orm'
 import { LearningClient, type PreferenceView } from './learning-client'
+
+export const metadata: Metadata = { title: 'Learned Preferences' }
 
 export const dynamic = 'force-dynamic'
 

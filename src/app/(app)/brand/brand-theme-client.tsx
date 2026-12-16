@@ -2,6 +2,7 @@
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PageHeader } from '@/components/page-header'
+import { IDENTITY_PATH } from '@/lib/identity-path'
 import { showToast } from '@/components/toast-notification'
 import {
   BRAND_SWATCHES,
@@ -773,6 +774,7 @@ export function BrandThemeClient({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
+        breadcrumbs={[{ label: 'Account Setup', href: IDENTITY_PATH }]}
         title="Brand Theme"
         description={`The logo, colours, typography and background on every image generated for ${identityName}.`}
         actions={

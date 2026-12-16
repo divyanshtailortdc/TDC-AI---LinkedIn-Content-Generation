@@ -1,9 +1,12 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { localDay, parseMonthParam } from '@/lib/calendar'
 import { getIdentity } from '@/lib/identity'
 import { isPlatformId } from '@/lib/platforms'
 import { ScheduleClient } from './schedule-client'
 import { loadSchedulePage } from './schedule-data'
+
+export const metadata: Metadata = { title: 'Schedule' }
 
 export const dynamic = 'force-dynamic'
 

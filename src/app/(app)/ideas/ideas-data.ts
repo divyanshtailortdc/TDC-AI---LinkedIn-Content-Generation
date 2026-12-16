@@ -3,6 +3,7 @@ import 'server-only'
 import { db } from '@/db'
 import { goalsTable, ideasTable, postDraftsTable, runsTable } from '@/db/schema'
 import { ideaGoalTitles } from '@/lib/ai/context-blocks'
+import { ideaGoalIds } from '@/lib/skill-library'
 import { formatsOfPlatform, PLATFORM_IDS, type PlatformId } from '@/lib/formats'
 import { inKnownFormat } from '@/lib/known-formats'
 import { loadPage, PAGE_SIZE } from '@/lib/pagination'
@@ -171,6 +172,8 @@ export async function loadIdeasPage(
       ...idea,
       // Every goal the idea serves, its main goal first.
       goalTitles: ideaGoalTitles({ goalId, goalIds, goalSnapshot }, goals),
+      // The goals whose skills its posts are written with (Create posts).
+      skillGoalIds: ideaGoalIds({ goalId, goalIds }),
       postFormats: postFormats.get(idea.id) ?? []
     })),
     pageInfo,

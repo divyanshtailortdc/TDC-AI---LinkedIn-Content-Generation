@@ -27,7 +27,6 @@ import { useUnsavedChangesGuard } from '@/lib/hooks/use-unsaved-changes-guard'
 import type { Editor } from '@tiptap/react'
 import {
   AlertTriangle,
-  ArrowLeft,
   ExternalLink,
   Eye,
   Globe,
@@ -41,7 +40,6 @@ import {
   Trash2,
   Undo2
 } from 'lucide-react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -614,15 +612,7 @@ export function BlogEditor({
     <div className="flex h-[calc(100vh-4rem)] flex-col">
       <PageHeader
         wrapActions
-        preTitle={
-          <Link
-            href="/blogs"
-            aria-label="Back to Blogs & Articles"
-            className="text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-        }
+        breadcrumbs={[{ label: 'Blogs & Articles', href: '/blogs' }]}
         title={
           <h1 className="text-foreground min-w-0 text-xl font-bold tracking-tight sm:text-2xl">
             <TruncatedText text={draft.title || saved.brief.topic} />
@@ -1040,6 +1030,7 @@ export function BlogEditor({
           sourceSites={saved.brief.sourceSites ?? []}
           skillsUsed={saved.skillsUsed}
           skillIds={saved.skillIds}
+          goalId={saved.goalId}
           onCancel={() => setDialog(null)}
           onConfirm={regenerate}
         />

@@ -403,6 +403,7 @@ function PickerDialog({
               }}
               value={skillIds}
               onChange={setSkillIds}
+              goalIds={chosen}
               disabled={isStarting}
             />
           )}

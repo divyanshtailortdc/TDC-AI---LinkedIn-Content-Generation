@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { OtherIdentityNotice } from '@/components/other-identity-notice'
 import { db } from '@/db'
@@ -8,6 +9,8 @@ import { requireUser } from '@/lib/session'
 import { notFound } from 'next/navigation'
 import { loadBlogEditor } from '../blogs-data'
 import { BlogView } from './blog-view'
+
+export const metadata: Metadata = { title: 'Blog' }
 
 export const dynamic = 'force-dynamic'
 

@@ -7,7 +7,9 @@ import { IDENTITY_PATH } from '@/lib/identity-path'
 import {
   defaultPickedIds,
   fitsTarget,
+  goalSkillTitles,
   SKILL_LIMITS,
+  type GoalSkills,
   type SkillRecord,
   type SkillTarget,
   type SkillUse
@@ -24,10 +26,12 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 type LibraryState = {
   status: 'idle' | 'loading' | 'ready'
   skills: SkillRecord[]
+  /** The skills each goal adds to what is written for it. */
+  goals: GoalSkills[]
   /** Which read the skills came from (0: none yet). */
   readBy?: number
 }
-let library: LibraryState = { status: 'idle', skills: [] }
+let library: LibraryState = { status: 'idle', skills: [], goals: [] }
 const listeners = new Set<() => void>()
 const setLibrary = (next: LibraryState) => {
   library = next
@@ -37,7 +41,7 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
-const SERVER_STATE: LibraryState = { status: 'idle', skills: [] }
+const SERVER_STATE: LibraryState = { status: 'idle', skills: [], goals: [] }
 
 let request = 0
 function loadLibrary() {
@@ -48,17 +52,22 @@ function loadLibrary() {
   loadSkillLibrary()
     .then(res => {
       if (mine === request)
-        setLibrary({ status: 'ready', skills: res.success ? res.skills : [], readBy: mine })
+        setLibrary({
+          status: 'ready',
+          skills: res.success ? res.skills : [],
+          goals: res.success ? res.goals : [],
+          readBy: mine
+        })
     })
     .catch(() => {
-      if (mine === request) setLibrary({ status: 'ready', skills: [], readBy: mine })
+      if (mine === request) setLibrary({ status: 'ready', skills: [], goals: [], readBy: mine })
     })
 }
 
 /** Forgets the shared library, so the next picker reads it again. */
 export function invalidateSkillLibrary() {
   request++
-  setLibrary({ status: 'idle', skills: [] })
+  setLibrary({ status: 'idle', skills: [], goals: [] })
 }
 
 export function useSkillLibrary(): LibraryState {
@@ -81,6 +90,10 @@ export function useSkillLibrary(): LibraryState {
  * and every change after is a list of ids, the piece's SkillChoice. Null is
  * left only while the library loads, or when no skill fits: the server then
  * uses the piece's default.
+ *
+ * The skills the piece's goals add (`goalIds`) are used whatever is ticked
+ * (addGoalSkills), so they show ticked and locked, marked "From goal". They
+ * are never sent: picking another goal must not leave them picked.
  */
 export function SkillPicker({
   target,
@@ -88,6 +101,7 @@ export function SkillPicker({
   onChange,
   usedBefore,
   initial,
+  goalIds,
   disabled,
   className,
   defaultOpen = false,
@@ -101,6 +115,8 @@ export function SkillPicker({
   usedBefore?: SkillUse[] | null
   /** The work's own choice so far, ticked instead of the defaults. */
   initial?: string[] | null
+  /** The goals the piece is written for: the skills they add are locked on. */
+  goalIds?: string[] | null
   disabled?: boolean
   className?: string
   defaultOpen?: boolean
@@ -111,7 +127,7 @@ export function SkillPicker({
    */
   extraOnly?: boolean
 }) {
-  const { status, skills } = useSkillLibrary()
+  const { status, skills, goals } = useSkillLibrary()
   const [open, setOpen] = useState(defaultOpen)
   const [uploading, setUploading] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -119,10 +135,19 @@ export function SkillPicker({
 
   const offered = skills.filter(s => s.active && fitsTarget(s, target))
   const defaults = defaultPickedIds(skills, { target, usedBefore, initial })
-  const locked = new Set(
-    extraOnly ? offered.filter(s => s.mode === 'always').map(s => s.id) : []
-  )
-  const picked = new Set(extraOnly ? [...(value ?? []), ...locked] : (value ?? defaults))
+  // Added by the piece's goals whatever is ticked: shown on, not sent.
+  const goalAdds = extraOnly ? new Map<string, string[]>() : goalSkillTitles(goals, goalIds)
+  const fromGoal = new Map(offered.flatMap(s => {
+    const titles = goalAdds.get(s.id)
+    return titles ? [[s.id, titles] as const] : []
+  }))
+  const locked = new Set([
+    ...(extraOnly ? offered.filter(s => s.mode === 'always').map(s => s.id) : []),
+    ...fromGoal.keys()
+  ])
+  // What the piece itself picks, and what shows ticked: that and the locked.
+  const chosen = new Set(extraOnly ? (value ?? []) : (value ?? defaults))
+  const picked = new Set([...chosen, ...locked])
   const pickedSkills = offered.filter(s => picked.has(s.id))
 
   // The ticks only decide the skills shown. "Always on" skills for other
@@ -150,7 +175,8 @@ export function SkillPicker({
   }, [extraOnly, ready, value, defaultsKey, unseenKey, onChange])
 
   const toggle = (id: string) => {
-    const next = new Set(picked)
+    if (locked.has(id)) return
+    const next = new Set(chosen)
     if (next.has(id)) next.delete(id)
     else next.add(id)
     send(offered.filter(s => next.has(s.id)).map(s => s.id))
@@ -171,10 +197,10 @@ export function SkillPicker({
         contentTypes: target.contentTypes
       })
       if (!res.success) throw new Error(res.error)
-      setLibrary({ status: 'ready', skills: [...library.skills, res.skill] })
+      setLibrary({ ...library, status: 'ready', skills: [...library.skills, res.skill] })
       // Used for this piece: added to what is ticked now.
       const fits = fitsTarget(res.skill, target)
-      if (fits) send([...offered.filter(s => picked.has(s.id)).map(s => s.id), res.skill.id])
+      if (fits) send([...offered.filter(s => chosen.has(s.id)).map(s => s.id), res.skill.id])
       showToast({
         type: 'success',
         title: `Skill “${res.skill.name}” added`,
@@ -243,9 +269,14 @@ export function SkillPicker({
                       (disabled || locked.has(skill.id)) && 'cursor-not-allowed opacity-60'
                     )}
                     title={
-                      locked.has(skill.id)
-                        ? 'Always on: used anyway. Change it on the Skills page.'
-                        : skill.description || undefined
+                      fromGoal.has(skill.id)
+                        ? `Added by the goal ${fromGoal
+                            .get(skill.id)!
+                            .map(t => `“${t}”`)
+                            .join(', ')}: used anyway. Change it on the goal.`
+                        : locked.has(skill.id)
+                          ? 'Always on: used anyway. Change it on the Skills page.'
+                          : skill.description || undefined
                     }
                   >
                     <input
@@ -265,10 +296,16 @@ export function SkillPicker({
                         </span>
                       )}
                     </span>
-                    {skill.mode === 'always' && (
+                    {fromGoal.has(skill.id) ? (
                       <span className="text-muted border-border shrink-0 rounded-full border px-1.5 text-[10px]">
-                        Always on
+                        From goal
                       </span>
+                    ) : (
+                      skill.mode === 'always' && (
+                        <span className="text-muted border-border shrink-0 rounded-full border px-1.5 text-[10px]">
+                          Always on
+                        </span>
+                      )
                     )}
                   </label>
                 </li>

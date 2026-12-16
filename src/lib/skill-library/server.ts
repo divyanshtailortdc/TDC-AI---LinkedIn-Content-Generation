@@ -1,16 +1,19 @@
 import 'server-only'
 
 import { db } from '@/db'
-import { skillsTable, type Skill } from '@/db/schema'
+import { accountsTable, goalsTable, skillsTable, type Skill } from '@/db/schema'
 import { PLATFORM_IDS } from '@/lib/platforms'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import {
+  addGoalSkills,
   chosenSkills,
   cleanContentTypes,
   cleanPlatforms,
+  cleanSkillChoice,
   SKILL_LIMITS,
   SKILL_MODES,
   type ActiveSkill,
+  type GoalSkills,
   type SkillChoice,
   type SkillContentType,
   type SkillMode,
@@ -59,15 +62,57 @@ export async function listSkills(accountId: string): Promise<SkillRecord[]> {
 }
 
 /**
- * The skills one generation uses (chosenSkills). Never throws: a piece is
- * still written, as before skills, when they cannot be read.
+ * The identity's goals that add skills, as loadGenerationContext counts its
+ * goals: a paused goal from before the identity was switched to another
+ * company is the old company's, and adds nothing.
+ */
+export async function listGoalSkills(accountId: string): Promise<GoalSkills[]> {
+  const [account, rows] = await Promise.all([
+    db.query.accountsTable.findFirst({
+      columns: { contextSince: true },
+      where: eq(accountsTable.id, accountId)
+    }),
+    db
+      .select({
+        id: goalsTable.id,
+        title: goalsTable.title,
+        skillIds: goalsTable.skillIds,
+        isActive: goalsTable.isActive,
+        createdAt: goalsTable.createdAt
+      })
+      .from(goalsTable)
+      .where(
+        and(
+          eq(goalsTable.accountId, accountId),
+          sql`jsonb_array_length(${goalsTable.skillIds}) > 0`
+        )
+      )
+  ])
+  const since = account?.contextSince
+  return rows
+    .filter(g => !since || g.isActive || g.createdAt >= since)
+    .map(g => ({ id: g.id, title: g.title, skillIds: cleanSkillChoice(g.skillIds) ?? [] }))
+}
+
+/**
+ * The skills one generation uses (chosenSkills), with those its goals add
+ * (addGoalSkills): the same skills loadGenerationContext gives the prompt,
+ * for saving as "Written with". Never throws: a piece is still written, as
+ * before skills, when they cannot be read.
  */
 export async function loadChosenSkills(
   accountId: string,
-  choice: SkillChoice | undefined
+  choice: SkillChoice | undefined,
+  /** The goals the piece is written for; none: no goal adds skills. */
+  goalIds: string[] = []
 ): Promise<ActiveSkill[]> {
   try {
-    return chosenSkills(await listSkills(accountId), choice)
+    const [library, goals] = await Promise.all([
+      listSkills(accountId),
+      goalIds.length > 0 ? listGoalSkills(accountId) : Promise.resolve([])
+    ])
+    const named = goalIds.flatMap(id => goals.filter(g => g.id === id))
+    return addGoalSkills(library, chosenSkills(library, choice), named)
   } catch (error) {
     console.error(`Could not read the skills of identity ${accountId}:`, error)
     return []

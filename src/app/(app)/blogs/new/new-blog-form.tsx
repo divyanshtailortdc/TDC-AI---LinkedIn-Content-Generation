@@ -23,7 +23,6 @@ import {
 import { Select, TextArea, TextField } from '@/components/ui/field'
 import { cn } from '@/lib/cn'
 import {
-  ArrowLeft,
   ChevronDown,
   FileText,
   Film,
@@ -37,7 +36,6 @@ import {
   Users,
   type LucideIcon
 } from 'lucide-react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useId, useState, useTransition, type ReactNode } from 'react'
 import type { NewBlogOptions } from '../blogs-data'
@@ -197,15 +195,7 @@ export function NewBlogForm({
   return (
     <div className="flex h-[calc(100vh-4rem)] flex-col">
       <PageHeader
-        preTitle={
-          <Link
-            href="/blogs"
-            aria-label="Back to Blogs & Articles"
-            className="text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-        }
+        breadcrumbs={[{ label: 'Blogs & Articles', href: '/blogs' }]}
         title="New blog or article"
         description="Researched, SEO-ready and written in your voice"
       />
@@ -312,6 +302,7 @@ export function NewBlogForm({
             target={{ contentTypes: ['blog'], platforms: [] }}
             value={skillIds}
             onChange={setSkillIds}
+            goalIds={goalId ? [goalId] : []}
             disabled={pending}
             className="bg-surface rounded-2xl shadow-xs"
           />

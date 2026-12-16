@@ -105,6 +105,7 @@ function Fact({
  */
 export function PostDialog({
   post,
+  postHref,
   today,
   busy,
   failure,
@@ -114,6 +115,8 @@ export function PostDialog({
   onPosted
 }: {
   post: PlannedPost
+  /** The post's own page; its Back returns to the schedule as it is now. */
+  postHref: string
   /** The viewer's today; null before mount. */
   today: string | null
   busy: boolean
@@ -326,7 +329,7 @@ export function PostDialog({
 
         <div className="border-border flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
           <Link
-            href={`/posts/${post.id}`}
+            href={postHref}
             className={cn(
               'text-muted hover:text-foreground inline-flex h-8 items-center gap-1 rounded-lg px-1 text-[13px] font-medium',
               FOCUS_RING

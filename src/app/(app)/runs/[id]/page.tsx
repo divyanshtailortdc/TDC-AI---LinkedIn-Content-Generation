@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { db } from '@/db'
 import { loadChannels } from '@/lib/channels'
 import { recoverInterruptedRuns } from '@/lib/ai/run-lifecycle'
@@ -7,6 +8,8 @@ import { requireUser } from '@/lib/session'
 import { notFound } from 'next/navigation'
 import { getRunDetails } from '~/jobs/queue'
 import { RunDetailClient } from './run-detail-client'
+
+export const metadata: Metadata = { title: 'Run' }
 
 export const dynamic = 'force-dynamic'
 

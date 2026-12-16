@@ -4,7 +4,7 @@ import { useSuggestedSections } from '@/components/ai-setup/draft-store'
 import { AppHeaderBar } from '@/components/app-header-bar'
 import type { SetupSection } from '@/lib/ai/skills/profile-setup/schema'
 import { IDENTITY_PATH } from '@/lib/identity-path'
-import { ArrowRight, Loader2, Pencil } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Loader2, Pencil } from 'lucide-react'
 import Link from 'next/link'
 import {
   createContext,
@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode
 } from 'react'
 import { SETUP_STEPS } from './steps'
@@ -234,6 +235,10 @@ export function SetupStepper({
 // Frame
 // ---------------------------------------------------------------------------
 
+/** Back and Next in the header: just the arrow on phones. */
+const STEP_LINK =
+  'border-border text-foreground hover:bg-surface-hover inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3.5 text-[13px] font-medium whitespace-nowrap transition-colors aria-disabled:opacity-60 @max-md:w-8 @max-md:px-0'
+
 /**
  * The frame shared by every setup step, filling exactly the screen: a header
  * card (who, the steps, theme, Next and Save), then one main card holding the
@@ -245,6 +250,7 @@ export function SetupFrame({
   nav,
   aside,
   stepIndex,
+  prev,
   nextHref,
   hasSavedData = false,
   title,
@@ -259,6 +265,8 @@ export function SetupFrame({
   /** The Profile step's AI assistant, shown on the right. Other steps have none. */
   aside?: ReactNode
   stepIndex: number
+  /** The step before, for the header's Back button; none on the first step. */
+  prev?: { href: string; label: string }
   /** Where the header's Next button goes; none on the last step. */
   nextHref?: string
   /**
@@ -346,6 +354,31 @@ export function SetupFrame({
   // Next is for moving on from a saved or untouched step. While a saved step
   // is being edited the header offers Cancel and Save instead.
   const showNext = Boolean(nextHref) && !(viewable && editing)
+  // Leaving the step by Back or Next asks first when there are unsaved changes.
+  const confirmLeave = (e: MouseEvent) => {
+    if (
+      saving ||
+      (hasUnsaved &&
+        !window.confirm('You have unsaved changes. Leave without saving?'))
+    ) {
+      e.preventDefault()
+    }
+  }
+  // Back to the step before; like Next, not while a saved step is edited.
+  const backLink =
+    prev && !(viewable && editing) ? (
+      <Link
+        href={prev.href}
+        aria-label={`Back to ${prev.label}`}
+        title={`Back to ${prev.label}`}
+        aria-disabled={saving}
+        onClick={confirmLeave}
+        className={STEP_LINK}
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        <span className="hidden @md:inline">Back</span>
+      </Link>
+    ) : null
 
   return (
     <StepSaveContext.Provider value={ctx}>
@@ -369,24 +402,15 @@ export function SetupFrame({
                       Cancel
                     </button>
                   )}
+                  {backLink}
                   {showNext && nextHref && (
                     // Just the arrow on phones, where the name needs the room.
                     <Link
                       href={nextHref}
                       aria-label="Next"
                       aria-disabled={saving}
-                      onClick={e => {
-                        if (
-                          saving ||
-                          (hasUnsaved &&
-                            !window.confirm(
-                              'You have unsaved changes. Leave without saving?'
-                            ))
-                        ) {
-                          e.preventDefault()
-                        }
-                      }}
-                      className="border-border text-foreground hover:bg-surface-hover inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3.5 text-[13px] font-medium whitespace-nowrap transition-colors aria-disabled:opacity-60 @max-md:w-8 @max-md:px-0"
+                      onClick={confirmLeave}
+                      className={STEP_LINK}
                     >
                       <span className="hidden @md:inline">Next</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -425,7 +449,9 @@ export function SetupFrame({
                     </button>
                   ) : null}
                 </>
-              ) : undefined
+              ) : (
+                backLink
+              )
             }
           >
             {/* A fixed width once the steps share the row, so the steps sit

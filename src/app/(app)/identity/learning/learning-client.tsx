@@ -3,6 +3,7 @@
 import { Button } from '@/components/button'
 import { ConfirmPopover } from '@/components/confirm-popover'
 import { PageHeader } from '@/components/page-header'
+import { IDENTITY_PATH } from '@/lib/identity-path'
 import { showToast } from '@/components/toast-notification'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LABEL_CLASS, Select, TextArea } from '@/components/ui/field'
@@ -119,6 +120,7 @@ export function LearningClient({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
+        breadcrumbs={[{ label: 'Account Setup', href: IDENTITY_PATH }]}
         title="Learned Preferences"
         description={`What ${identityName}'s edits, rewrite requests and decisions have taught the writer`}
         wrapActions

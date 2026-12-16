@@ -55,6 +55,8 @@ type ClientIdeaData = IdeaCardData & {
   accountId: string
   /** The skills picked when the idea was made (SkillChoice). */
   skillIds?: unknown
+  /** The goals whose skills its posts are written with, whatever is picked. */
+  skillGoalIds?: string[]
   runId?: string | null
   runCreatedAt?: Date | string | null
   /** The identity's name when the run started. */
@@ -801,6 +803,11 @@ export function IdeasClient({
     })
     return picked.length > 0 ? [...new Set(picked)] : null
   })()
+  const dialogGoalIds = [
+    ...new Set(
+      dialogTargetIds.flatMap(id => ideas.find(idea => idea.id === id)?.skillGoalIds ?? [])
+    )
+  ]
   const confirmCreate = (
     formats: FormatId[],
     imageFormats: FormatId[],
@@ -1256,6 +1263,7 @@ export function IdeasClient({
               : `Create ${dialogPosts}`
           }
           initialSkillIds={dialogSkillIds}
+          goalIds={dialogGoalIds}
           description={
             createDialog.kind === 'approve'
               ? `The ${selectedProposed.length} selected idea${selectedProposed.length === 1 ? ' still to review is' : 's still to review are'} approved first. Choose where the posts go and what type of post to write. Ideas you did not select are left alone.`
