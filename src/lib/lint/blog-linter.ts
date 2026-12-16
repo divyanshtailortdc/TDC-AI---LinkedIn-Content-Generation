@@ -2,15 +2,20 @@ import {
   blogWordCount,
   docOutline,
   docParagraphs,
-  type BlogDoc
+  inlineText,
+  type BlogDoc,
+  type BlogParagraph
 } from '@/lib/blogs/doc'
 import {
   checkCitations,
   docSentences,
   proseParagraphs,
   figureText as figureTextOf,
-  statesFigure
+  sentenceRanges,
+  statesFigure,
+  wholeSentence
 } from '@/lib/blogs/citations'
+import { sameOpening, usesPhrase } from '@/lib/diversity/phrases'
 import type { BlogSource, FaqItem, SearchIntent } from '@/lib/blogs/types'
 import { extractNumbers, mentionsFigure } from '~/lib/ai/skills/ideation/guard'
 import {
@@ -66,6 +71,10 @@ export interface BlogLintOptions {
    * against the source its sentence links; absent skips the check.
    */
   citations?: { sources: BlogSource[]; authorText: string } | null
+  /** Wording the author's learned preferences rule out (~/lib/learning). */
+  avoidPhrases?: string[] | null
+  /** How the identity's earlier pieces opened: a new one starts differently. */
+  earlierOpenings?: string[] | null
 }
 
 /** Past this share of paragraphs about the company, a piece reads as a pitch. */
@@ -362,7 +371,70 @@ export function runBlogLinter(opts: BlogLintOptions): LintFinding[] {
     )
   }
 
+  // 9. Wording the author has taken out of earlier pieces, and the start an
+  // earlier piece already used. Warnings: the author may choose either.
+  const taught = [
+    ...new Set((opts.avoidPhrases ?? []).filter(phrase => usesPhrase(prose, phrase)))
+  ]
+  if (taught.length > 0) {
+    fail(
+      'learned_phrase',
+      'warning',
+      `${quoted(taught)}: the author has taken this wording out of earlier pieces. Say it another way.`
+    )
+  }
+  const opening = findRepeatedOpening(opts.content, opts.earlierOpenings ?? [])
+  if (opening) {
+    fail(
+      'repeated_opening',
+      'warning',
+      `It opens the way an earlier piece did ("${clip(opening.earlier, 120)}"). Open this one differently.`
+    )
+  }
+
   return findings
+}
+
+const clip = (text: string, max: number) => {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+
+/**
+ * The sentences using wording the author's learned preferences rule out,
+ * with the phrases each uses, for the fix pass.
+ */
+export function findLearnedWording(
+  sentences: readonly string[],
+  phrases: readonly string[]
+): Array<{ sentence: string; phrases: string[] }> {
+  if (phrases.length === 0) return []
+  return sentences.flatMap(sentence => {
+    const found = [...new Set(phrases.filter(phrase => usesPhrase(sentence, phrase)))]
+    return found.length > 0 ? [{ sentence, phrases: found }] : []
+  })
+}
+
+/**
+ * The piece's first sentence when the piece starts with the same words as an
+ * earlier one did (~/lib/diversity/phrases), with that opening; null
+ * otherwise. The opening is the first top-level paragraph, as the review
+ * history keeps it.
+ */
+export function findRepeatedOpening(
+  doc: BlogDoc,
+  earlierOpenings: readonly string[]
+): { sentence: string; earlier: string } | null {
+  if (earlierOpenings.length === 0) return null
+  const first = doc.content.find(
+    (block): block is BlogParagraph => block.type === 'paragraph'
+  )
+  const text = inlineText(first?.content).trim()
+  const earlier = earlierOpenings.find(opening => sameOpening(text, opening))
+  if (!earlier) return null
+  const [range] = sentenceRanges(text)
+  const sentence = range && wholeSentence(doc, text.slice(range[0], range[1]))
+  return sentence ? { sentence, earlier } : null
 }
 
 /** The findings that should stop a generated blog going out as it is. */

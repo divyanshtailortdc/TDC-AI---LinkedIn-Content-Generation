@@ -17,6 +17,13 @@ import {
 import { findPatterns, type PatternEdit } from '../src/lib/learning/patterns'
 import { phrasesToAvoid, renderLearnedBlock, rulesFor } from '../src/lib/learning/render'
 import type { LearnedRule, LearningContext } from '../src/lib/learning/types'
+import type { BlogDoc } from '../src/lib/blogs/doc'
+import {
+  blockingFindings,
+  findLearnedWording,
+  findRepeatedOpening,
+  runBlogLinter
+} from '../src/lib/lint/blog-linter'
 import { runLinter } from '../src/lib/lint/run-linter'
 import {
   draftGuidance,
@@ -640,5 +647,106 @@ describe('earlier posts a new one is held apart from', () => {
       learningVersion: 4,
       closestEarlier: 0.42
     })
+  })
+})
+
+describe('learned wording and earlier openings in blogs', () => {
+  const docOf = (...paragraphs: string[]): BlogDoc => ({
+    type: 'doc',
+    content: paragraphs.map(text => ({
+      type: 'paragraph' as const,
+      content: [{ type: 'text' as const, text }]
+    }))
+  })
+  const earlier = ['Most distributors still count stock by hand at month end, and it shows.']
+  const content = docOf(
+    'Most distributors still count stock twice. It costs them a week.',
+    'Live counts are a game-changer for buyers. Synergy follows.'
+  )
+
+  it('warns about wording the author took out, and a start an earlier piece used', () => {
+    const findings = runBlogLinter({
+      title: 'Stock counts',
+      content,
+      faq: [],
+      avoidPhrases: ['game changer', 'circle back'],
+      earlierOpenings: earlier
+    })
+    const phrase = findings.find(f => f.rule === 'learned_phrase')!
+    assert.strictEqual(phrase.severity, 'warning')
+    assert.match(phrase.message, /^"game changer": the author has taken this wording out of earlier pieces\./)
+    const opening = findings.find(f => f.rule === 'repeated_opening')!
+    assert.strictEqual(opening.severity, 'warning')
+    assert.match(opening.message, /^It opens the way an earlier piece did \("Most distributors still count stock by hand/)
+    // The author may keep either: neither stops the piece.
+    assert.ok(!blockingFindings(findings).some(f => f.rule === 'learned_phrase' || f.rule === 'repeated_opening'))
+  })
+
+  it('says nothing without preferences or earlier pieces, or when the start differs', () => {
+    const quiet = runBlogLinter({ title: 'Stock counts', content, faq: [] })
+    assert.ok(!quiet.some(f => f.rule === 'learned_phrase' || f.rule === 'repeated_opening'))
+    assert.strictEqual(findRepeatedOpening(docOf('Stock counts drift every month.'), earlier), null)
+    assert.strictEqual(findRepeatedOpening(content, []), null)
+  })
+
+  it('finds the sentences to rewrite, and the first sentence when the start repeats', () => {
+    assert.deepStrictEqual(
+      findLearnedWording(
+        ['Live counts are a game-changer for buyers.', 'Synergy follows.', 'Nothing here.'],
+        ['game changer', 'synergy']
+      ),
+      [
+        { sentence: 'Live counts are a game-changer for buyers.', phrases: ['game changer'] },
+        { sentence: 'Synergy follows.', phrases: ['synergy'] }
+      ]
+    )
+    assert.deepStrictEqual(findRepeatedOpening(content, earlier), {
+      sentence: 'Most distributors still count stock twice.',
+      earlier: earlier[0]
+    })
+  })
+
+  it('hands both to the fix pass, FAQ answers included, after the truth fixes', async () => {
+    const { fixesFor, qualityForFixes } = await import('../src/lib/ai/pipeline/blog-run')
+    const quality = qualityForFixes({
+      doc: content,
+      faq: [{ question: 'Is it worth it?', answer: 'Yes. It is a game changer for small teams.' }],
+      sources: [],
+      authorText: '',
+      authorPosts: '',
+      primaryKeyword: 'stock counts',
+      keywords: [],
+      avoidPhrases: ['game changer'],
+      earlierOpenings: earlier
+    })
+    assert.deepStrictEqual(quality.learned?.map(f => f.sentence), [
+      'Live counts are a game-changer for buyers.',
+      'It is a game changer for small teams.'
+    ])
+    assert.strictEqual(quality.opening?.sentence, 'Most distributors still count stock twice.')
+
+    const fixes = fixesFor({
+      judged: null,
+      problems: [],
+      invented: [{ sentence: 'Counts drift 40% a year.', figures: ['40%'] }],
+      copied: [],
+      quality: {
+        attributions: [],
+        quotes: [],
+        weak: [],
+        generic: [],
+        stuffed: [],
+        learned: quality.learned,
+        opening: quality.opening
+      }
+    })
+    assert.deepStrictEqual(fixes.map(f => f.sentence), [
+      'Counts drift 40% a year.',
+      'Live counts are a game-changer for buyers.',
+      'It is a game changer for small teams.',
+      'Most distributors still count stock twice.'
+    ])
+    assert.match(fixes[1]!.problem, /^"game changer" is wording the author has taken out of earlier pieces\./)
+    assert.match(fixes[3]!.problem, /^An earlier piece on this site opened with the same words/)
   })
 })

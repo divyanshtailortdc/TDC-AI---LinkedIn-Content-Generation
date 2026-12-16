@@ -148,7 +148,9 @@ export interface RepeatCheck {
 export async function checkRepeat(
   draft: { hook: string; body: string },
   earlier: Array<{ hook: string; body: string }>,
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  /** False when the opening stays as it is (a body written again alone). */
+  options: { opening?: boolean } = {}
 ): Promise<RepeatCheck> {
   const closest = await closestEarlierPost(draft, earlier, abortSignal)
   if (!closest) return { finding: null, similarity: null }
@@ -160,7 +162,7 @@ export async function checkRepeat(
     finding: {
       rule: 'repeats_earlier_post',
       severity: 'error',
-      message: `This post makes nearly the same case as a recent one ("${hook.length > 120 ? `${hook.slice(0, 119)}…` : hook}"), in other words. Keep this idea's point, but make it through a different example, situation or reader, and open differently.`,
+      message: `This post makes nearly the same case as a recent one ("${hook.length > 120 ? `${hook.slice(0, 119)}…` : hook}"), in other words. Keep this idea's point, but make it through a different example, situation or reader${options.opening === false ? '' : ', and open differently'}.`,
       passed: false
     }
   }

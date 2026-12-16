@@ -3,6 +3,7 @@ import 'server-only'
 import { db } from '@/db'
 import { postDraftsTable } from '@/db/schema'
 import { formatOf } from '@/lib/formats'
+import { harvestSignals } from '@/lib/learning/harvest'
 import type { PlatformId } from '@/lib/platforms'
 import { lockPost, saveRevision, type ReplacedBy } from '@/lib/post-revisions'
 import { isPublishingConfigured } from '@/lib/publishing/config'
@@ -178,6 +179,12 @@ export async function regenerateSavedMediaPost(
     payload
   }
   const { charCount, lintFindings } = await recheckPostText(draft, text)
+
+  // The author's edits to the text being replaced are read for the learning
+  // first: the rewrite resets what they are measured against.
+  await harvestSignals(accountId).catch(err =>
+    console.warn('Could not read the edits before the rewrite:', err)
+  )
 
   await db.transaction(async tx => {
     const locked = await lockPost(tx, draftId)

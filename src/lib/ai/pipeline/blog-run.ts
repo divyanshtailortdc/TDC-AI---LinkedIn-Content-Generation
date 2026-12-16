@@ -90,7 +90,13 @@ import {
 } from '@/lib/blogs/types'
 import { videoAuthorText } from '@/lib/blogs/video'
 import { DEFAULT_BRAND_THEME } from '@/lib/brand/theme'
-import { blockingFindings, runBlogLinter } from '@/lib/lint/blog-linter'
+import { phrasesToAvoid } from '@/lib/learning/render'
+import {
+  blockingFindings,
+  findLearnedWording,
+  findRepeatedOpening,
+  runBlogLinter
+} from '@/lib/lint/blog-linter'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import {
   findExperienceClaims,
@@ -354,7 +360,10 @@ export function blogChecksFor(
       citations: {
         sources: blog.sources,
         authorText: [accountTextOf(ctx), ...authorTexts(brief)].join('\n')
-      }
+      },
+      // Empty in a context loaded for the checks alone (an edit's recheck):
+      // the author's own wording and opening are theirs to choose.
+      ...learnedChecksOf(ctx)
     }),
     ...runSeoChecks({
       title: blog.title,
@@ -391,6 +400,22 @@ export function blogChecksFor(
       definition: extras.definition ?? ''
     })
   ]
+}
+
+/**
+ * What the author's learned preferences (~/lib/learning) and the identity's
+ * earlier pieces ask of a new one's wording and opening.
+ */
+function learnedChecksOf(ctx: GenerationContext): {
+  avoidPhrases: string[]
+  earlierOpenings: string[]
+} {
+  return {
+    avoidPhrases: phrasesToAvoid(ctx.learning, 'blogs', 'blog'),
+    earlierOpenings: (ctx.history.blogs ?? [])
+      .map(blog => blog.opening)
+      .filter(Boolean)
+  }
 }
 
 /** The author's own posts as one text: phrases there are their voice. */
@@ -596,6 +621,10 @@ export type QualityFindings = {
   nonAnswers?: Array<{ question: string; sentence: string }>
   /** The last sentence, when it is a question to the reader. */
   closingQuestion?: string | null
+  /** Sentences using wording the author has taken out of earlier pieces. */
+  learned?: Array<{ sentence: string; phrases: string[] }>
+  /** The first sentence, when it starts the way an earlier piece did. */
+  opening?: { sentence: string; earlier: string } | null
 }
 
 const NO_QUALITY: QualityFindings = {
@@ -772,6 +801,18 @@ export function fixesFor(input: {
       problem: `${quoted(found.phrases)} is generic AI wording. Say the specific thing plainly, keeping the facts and links.`
     })
   }
+  for (const found of quality.learned ?? []) {
+    candidates.push({
+      sentence: found.sentence,
+      problem: `${quoted(found.phrases)} is wording the author has taken out of earlier pieces. Say it another way, keeping the facts and links.`
+    })
+  }
+  if (quality.opening) {
+    candidates.push({
+      sentence: quality.opening.sentence,
+      problem: `An earlier piece on this site opened with the same words ("${excerpt(quality.opening.earlier)}"). Start this sentence differently, keeping what it says, its facts and its links.`
+    })
+  }
   for (const sentence of quality.stuffed) {
     candidates.push({
       sentence,
@@ -799,6 +840,10 @@ export function qualityForFixes(input: {
   authorPosts: string
   primaryKeyword: string
   keywords: string[]
+  /** Wording the author's learned preferences rule out. */
+  avoidPhrases?: string[]
+  /** How the identity's earlier pieces opened. */
+  earlierOpenings?: string[]
 }): QualityFindings {
   const evidence = {
     doc: input.doc,
@@ -809,6 +854,11 @@ export function qualityForFixes(input: {
   const sentences = docSentences(input.doc)
     .filter(sentence => !sentence.inQuote && !sentence.inTable)
     .map(sentence => sentence.text)
+  const faqSentences = input.faq.flatMap(item =>
+    sentenceRanges(item.answer).map(([from, to]) =>
+      item.answer.slice(from, to).trim()
+    )
+  )
   return {
     attributions: findInventedAttributions(evidence),
     quotes: findUnverifiedQuotes(evidence),
@@ -828,19 +878,17 @@ export function qualityForFixes(input: {
       primaryKeyword: input.primaryKeyword,
       keywords: input.keywords
     }).sentences,
-    narration: findResearchNarration([
-      ...sentences,
-      ...input.faq.flatMap(item =>
-        sentenceRanges(item.answer).map(([from, to]) =>
-          item.answer.slice(from, to).trim()
-        )
-      )
-    ]),
+    narration: findResearchNarration([...sentences, ...faqSentences]),
     qualifiers: findStackedQualifiers(sentences),
     restated: findRepeatedFigures(input.doc),
     echoed: findEchoedSentences(input.doc),
     nonAnswers: findFaqNonAnswers(input.faq),
-    closingQuestion: closingQuestion(input.doc)
+    closingQuestion: closingQuestion(input.doc),
+    learned: findLearnedWording(
+      [...sentences, ...faqSentences],
+      input.avoidPhrases ?? []
+    ),
+    opening: findRepeatedOpening(input.doc, input.earlierOpenings ?? [])
   }
 }
 
@@ -1523,7 +1571,8 @@ export async function runBlogGeneration(
         authorText,
         authorPosts: authorPostsOf(ctx),
         primaryKeyword: clean.primaryKeyword,
-        keywords: clean.keywords
+        keywords: clean.keywords,
+        ...learnedChecksOf(ctx)
       })
     })
     if (fixes.length > 0 && remaining() >= MIN_FIX_MS) {
