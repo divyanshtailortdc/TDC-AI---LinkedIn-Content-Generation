@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { db } from '@/db'
 import { audiencesTable, preferencesTable } from '@/db/schema'
@@ -12,6 +13,8 @@ import {
 import { listSkills } from '@/lib/skill-library/server'
 import { eq } from 'drizzle-orm'
 import { SkillsClient, type TemplateView } from './skills-client'
+
+export const metadata: Metadata = { title: 'Skills · Account Setup' }
 
 export const dynamic = 'force-dynamic'
 

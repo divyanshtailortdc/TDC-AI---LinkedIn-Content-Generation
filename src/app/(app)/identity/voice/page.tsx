@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { StepFields } from '@/components/account-setup/setup-frame'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { db } from '@/db'
@@ -5,6 +6,8 @@ import { voiceConfigsTable } from '@/db/schema'
 import { requireIdentity } from '@/lib/identity'
 import { eq } from 'drizzle-orm'
 import { VoiceForm } from './voice-form'
+
+export const metadata: Metadata = { title: 'Voice · Account Setup' }
 
 export const dynamic = 'force-dynamic'
 

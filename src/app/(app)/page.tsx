@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { buttonClassName } from '@/components/button'
 import { PageHeader } from '@/components/page-header'
 import {
@@ -12,6 +13,12 @@ import { AlertCircle, ArrowRight, Check, UserRound } from 'lucide-react'
 import Link from 'next/link'
 import { Suspense } from 'react'
 import { initialsOf } from '@/lib/initials'
+
+// Written out: the (app) layout's title template does not apply to a page in
+// its own segment.
+export const metadata: Metadata = {
+  title: { absolute: 'Dashboard · TDC Content Engine' }
+}
 
 export const dynamic = 'force-dynamic'
 

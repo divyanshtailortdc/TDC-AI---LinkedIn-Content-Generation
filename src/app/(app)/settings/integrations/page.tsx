@@ -44,7 +44,7 @@ import { PostizSection } from './postiz-section'
 import { ProviderSection } from './provider-section'
 
 export const metadata: Metadata = {
-  title: 'Integrations · TDC Content Engine'
+  title: 'Integrations'
 }
 
 export const dynamic = 'force-dynamic'

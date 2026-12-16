@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { StepFields } from '@/components/account-setup/setup-frame'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { db } from '@/db'
@@ -10,6 +11,8 @@ import { resolvePreferences } from '@/lib/ai/context'
 import { requireIdentity } from '@/lib/identity'
 import { and, count, eq } from 'drizzle-orm'
 import { PreferencesForm } from './preferences-form'
+
+export const metadata: Metadata = { title: 'Preferences · Account Setup' }
 
 export default async function PreferencesPage() {
   const account = await requireIdentity()

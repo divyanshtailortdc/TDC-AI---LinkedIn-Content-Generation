@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { db } from '@/db'
 import { newslettersTable } from '@/db/schema'
@@ -8,6 +9,8 @@ import { and, desc, eq, ne } from 'drizzle-orm'
 import { ensureInboundAddress } from '~/lib/mail/addresses'
 import { inboxConfig } from '~/lib/mail/settings'
 import { NewslettersClient } from './newsletters-client'
+
+export const metadata: Metadata = { title: 'Discover newsletters' }
 
 export const dynamic = 'force-dynamic'
 

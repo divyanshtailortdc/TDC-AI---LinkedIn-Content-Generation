@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { loadChannels } from '@/lib/channels'
 import { getIdentity } from '@/lib/identity'
@@ -11,6 +12,8 @@ import { canStoreUploads } from '~/lib/media/image-store'
 import { captionColors } from '~/lib/video/edit/plan'
 import type { PlatformChoice } from '../create-from-media-client'
 import { ShortVideoClient } from './short-video-client'
+
+export const metadata: Metadata = { title: 'Short video' }
 
 export const dynamic = 'force-dynamic'
 // Making the posts starts their videos after the response, in this function.

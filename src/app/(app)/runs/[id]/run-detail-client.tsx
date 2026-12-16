@@ -10,7 +10,6 @@ import type { FormatId } from '@/lib/formats'
 import Link from 'next/link'
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
@@ -747,19 +746,10 @@ export function RunDetailClient({
             </StatusChip>
           </div>
         }
-        preTitle={
-          <Link
-            href="/runs"
-            aria-label="Back to all runs"
-            className={cn(
-              'text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-[13px] font-medium transition-colors',
-              FOCUS_RING
-            )}
-          >
-            <ArrowLeft aria-hidden className="h-4 w-4" />
-            <span className="hidden sm:inline">All runs</span>
-          </Link>
-        }
+        breadcrumbs={[
+          { label: 'Ideas', href: '/ideas' },
+          { label: 'Run Details', href: '/runs' }
+        ]}
         description={
           <span className="tabular-nums">
             {meta.map((part, i) => (

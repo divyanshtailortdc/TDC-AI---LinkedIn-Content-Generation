@@ -1,7 +1,10 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { getIdentity } from '@/lib/identity'
 import { loadNewBlogOptions } from '../blogs-data'
 import { NewBlogForm } from './new-blog-form'
+
+export const metadata: Metadata = { title: 'New blog or article' }
 
 export const dynamic = 'force-dynamic'
 

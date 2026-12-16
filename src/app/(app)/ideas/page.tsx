@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { IdeasClient } from './ideas-client'
 import { loadIdeasPage } from './ideas-data'
 import { loadChannels } from '@/lib/channels'
@@ -7,6 +8,8 @@ import { parsePage } from '@/lib/pagination'
 import { loadRunPicker } from '@/lib/run-picker'
 import { NoIdentity } from '@/components/no-identity'
 import { parseStatusFilter } from './status-filter'
+
+export const metadata: Metadata = { title: 'Ideas' }
 
 export const dynamic = 'force-dynamic'
 

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { SETUP_STEPS } from '@/components/account-setup/steps'
 import { db } from '@/db'
@@ -21,6 +22,8 @@ import { ArrowRight, ArrowRightLeft, Check, Play, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { CreateIdentity } from './create-identity'
 import { EditIdentityForm } from './edit-identity-form'
+
+export const metadata: Metadata = { title: 'Account Setup' }
 
 /** The steps whose saved data makes the account ready to generate. */
 const CONFIGURED_STEPS = SETUP_STEPS.filter(step =>

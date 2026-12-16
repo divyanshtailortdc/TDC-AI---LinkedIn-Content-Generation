@@ -92,6 +92,7 @@ export function IdentitiesClient({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
+        breadcrumbs={[{ label: 'Dashboard', href: '/' }]}
         title="Identities"
         badge={identities.length > 0 ? String(identities.length) : undefined}
         description="Every person and brand you write for. Switch, edit or delete them here."

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { parsePage } from '@/lib/pagination'
 import { loadRunPicker } from '@/lib/run-picker'
 import { getRunSpendSummary } from '@/lib/run-spend'
@@ -6,6 +7,8 @@ import { loadRunsPage } from './runs-data'
 import { parseRunFilter } from './run-display'
 import { getIdentity } from '@/lib/identity'
 import { NoIdentity } from '@/components/no-identity'
+
+export const metadata: Metadata = { title: 'Run Details' }
 
 export const dynamic = 'force-dynamic'
 

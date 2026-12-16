@@ -39,6 +39,7 @@ export function SetupShell({
   const pathname = usePathname()
   const index = getStepIndex(pathname)
   const next = SETUP_STEPS[index + 1]
+  const prev = index > 0 ? SETUP_STEPS[index - 1] : undefined
 
   const initials = initialsOf(account.name)
 
@@ -47,6 +48,11 @@ export function SetupShell({
   const frame = (
     <SetupFrame
       stepIndex={index}
+      prev={
+        prev
+          ? { href: `${IDENTITY_PATH}${prev.path}`, label: prev.label }
+          : undefined
+      }
       nextHref={next ? `${IDENTITY_PATH}${next.path}` : undefined}
       hasSavedData={hasSavedData}
       identity={

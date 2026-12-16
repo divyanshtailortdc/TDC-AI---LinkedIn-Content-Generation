@@ -18,7 +18,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PostTypePicker } from '@/components/post-type-picker'
 import { PublishChecks } from '@/components/publish-checks'
 import type { SlideView } from '@/lib/carousel/types'
-import { PageHeader } from '@/components/page-header'
+import { PageHeader, type Crumb } from '@/components/page-header'
 import { PlatformMark } from '@/components/platform-mark'
 import { PostPreview } from '@/components/post-preview'
 import { usePlatformPublishing } from '@/components/publishing-header-button'
@@ -88,7 +88,6 @@ import { canPublishFormat } from '@/lib/publishing/platform'
 import { isOnPlatform } from '@/lib/publishing/status'
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -218,7 +217,8 @@ const TOOL_BUTTON = buttonClassName({
 /**
  * One post on its own page (/posts/[id]): its preview, text editing, image,
  * and the review and publishing steps, in that order of reading. The list of
- * every post is /posts; `backHref` returns to it with its filters as left.
+ * every post is /posts; `back` returns to it with its filters as left (or
+ * to the Schedule, when it was opened there).
  */
 /** The same video to show: by its row while it has one, else by its link and note. */
 function sameVideo(a: PreviewVideo | null, b: PreviewVideo | null): boolean {
@@ -230,7 +230,7 @@ function sameVideo(a: PreviewVideo | null, b: PreviewVideo | null): boolean {
 export function PostDetailClient({
   initialPost,
   initialVersions,
-  backHref,
+  back,
   listQuery,
   nextReviewId = null,
   brand,
@@ -239,8 +239,8 @@ export function PostDetailClient({
   initialPost: PostDetail
   /** Every version of the post's idea (this one included), for Versions. */
   initialVersions: PostDetail[]
-  /** The posts list, with the filters it was opened from. */
-  backHref: string
+  /** Where Back goes: the posts list with its filters, or the Schedule. */
+  back: Crumb
   /** Those filters as a query string, carried to another version's page. */
   listQuery: string
   /** The next post awaiting review, offered once this one is decided. */
@@ -1557,7 +1557,7 @@ export function PostDetailClient({
           ? `It was deleted from ${activePlatform.name} too.`
           : undefined
       })
-      router.push(backHref)
+      router.push(back.href)
     } catch (err: any) {
       // The dialog stays open, so the platform choice can be changed.
       showToast({
@@ -2157,17 +2157,7 @@ export function PostDetailClient({
         // The publish controls share the bar, on a row of their own when
         // they do not fit beside the title.
         wrapActions
-        preTitle={
-          <Link
-            href={backHref}
-            title="Back to all posts"
-            aria-label="All posts"
-            className={`border-border text-muted hover:bg-surface-hover hover:text-foreground flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${FOCUS_RING}`}
-          >
-            <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">All posts</span>
-          </Link>
-        }
+        breadcrumbs={[back]}
         // The platform's logo beside the title and its byline, which line
         // up under each other (PageHeader's description would sit under
         // the back link instead).

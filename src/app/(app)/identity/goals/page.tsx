@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { db } from '@/db'
 import { goalsTable, ideasTable, postDraftsTable } from '@/db/schema'
@@ -7,6 +8,8 @@ import { requireIdentity } from '@/lib/identity'
 import { loadRunPicker } from '@/lib/run-picker'
 import { desc, eq, sql } from 'drizzle-orm'
 import { GoalsClient } from './goals-client'
+
+export const metadata: Metadata = { title: 'Goals · Account Setup' }
 
 export const dynamic = 'force-dynamic'
 

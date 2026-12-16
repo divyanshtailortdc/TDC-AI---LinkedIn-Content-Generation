@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { db } from '@/db'
 import { intelMentionsTable, knowledgeDocumentsTable } from '@/db/schema'
@@ -14,6 +15,8 @@ import { KnowledgeViews, parseKnowledgeView } from './knowledge-views'
 import { loadNewsletterStories, parseNewsletterQuery } from './newsletter-data'
 import { NewsletterKnowledge } from './newsletter-knowledge'
 import { WebsiteKnowledge } from './website-knowledge'
+
+export const metadata: Metadata = { title: 'Knowledge · Account Setup' }
 
 export default async function KnowledgePage({
   searchParams

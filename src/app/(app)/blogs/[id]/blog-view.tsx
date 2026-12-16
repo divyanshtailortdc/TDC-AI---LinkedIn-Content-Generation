@@ -2,26 +2,11 @@
 
 import { PageHeader } from '@/components/page-header'
 import { blogViewKey, isBlogCancelled } from '@/lib/blogs/types'
-import { ArrowLeft } from 'lucide-react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback } from 'react'
 import type { BlogEditorBlog, BlogLabels } from '../blogs-data'
 import { BlogEditor } from './blog-editor'
 import { BlogProgress } from './blog-progress'
-
-/** The back link every blog page shows before its title. */
-export function BackToBlogs() {
-  return (
-    <Link
-      href="/blogs"
-      aria-label="Back to Blogs & Articles"
-      className="text-muted hover:text-foreground inline-flex h-8 w-8 items-center justify-center rounded-lg"
-    >
-      <ArrowLeft className="h-4 w-4" />
-    </Link>
-  )
-}
 
 /**
  * A blog's page: its progress while it is first written (or why that
@@ -53,7 +38,7 @@ export function BlogView({
     return (
       <div className="flex h-[calc(100vh-4rem)] flex-col">
         <PageHeader
-          preTitle={<BackToBlogs />}
+          breadcrumbs={[{ label: 'Blogs & Articles', href: '/blogs' }]}
           title={initial.brief.topic}
           description={description}
         />

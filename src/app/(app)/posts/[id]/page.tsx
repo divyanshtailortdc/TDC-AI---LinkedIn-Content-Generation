@@ -7,7 +7,7 @@ import { requireUser } from '@/lib/session'
 import { and, eq } from 'drizzle-orm'
 import { loadChannels } from '@/lib/channels'
 import { getIdentity } from '@/lib/identity'
-import { PLATFORM_IDS } from '@/lib/platforms'
+import { isPlatformId, PLATFORM_IDS } from '@/lib/platforms'
 import { notFound } from 'next/navigation'
 import { z } from 'zod'
 import { loadBrandTheme } from '~/lib/ai/context'
@@ -15,8 +15,36 @@ import { brandColors, displayWebsite } from '~/lib/brand/theme'
 import { LIST_PARAMS } from '../list-params'
 import { PostDetailClient } from '../post-detail-client'
 import { loadNextToReview, loadPostWithVersions } from '../posts-data'
+import type { Metadata } from 'next'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata: Metadata = { title: 'Post' }
+
+/**
+ * Back for a post opened from the Schedule (?back=/schedule?month=…): the
+ * schedule as it was left. Rebuilt from its month and platform only, so the
+ * param can never send anyone off the app.
+ */
+function scheduleBack(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  if (value === 'schedule') return '/schedule'
+  const base = 'https://app.invalid'
+  let url: URL
+  try {
+    url = new URL(value, base)
+  } catch {
+    return null
+  }
+  if (url.origin !== base || url.pathname !== '/schedule') return null
+  const params = new URLSearchParams()
+  const month = url.searchParams.get('month')
+  if (month && /^\d{4}-\d{2}$/.test(month)) params.set('month', month)
+  const platform = url.searchParams.get('platform')
+  if (isPlatformId(platform)) params.set('platform', platform)
+  const query = params.toString()
+  return `/schedule${query ? `?${query}` : ''}`
+}
 
 export default async function PostPage({
   params,
@@ -41,7 +69,15 @@ export default async function PostPage({
     const value = search[key]
     if (typeof value === 'string' && value) query.set(key, value)
   }
+  // Opened from the Schedule rather than the list: Back returns there.
+  const backToSchedule = scheduleBack(search.back)
   const listQuery = query.toString()
+  // Carried to the post's other versions and Next to review, so they keep it.
+  const detailQuery = backToSchedule
+    ? [listQuery, new URLSearchParams({ back: backToSchedule }).toString()]
+        .filter(Boolean)
+        .join('&')
+    : listQuery
   // The list's platform and run, if it was narrowed to them: Next to review
   // stays within them.
   const listPlatform = PLATFORM_IDS.find(p => p === query.get('platform')) ?? null
@@ -82,8 +118,15 @@ export default async function PostPage({
       key={found.post.id}
       initialPost={found.post}
       initialVersions={found.versions}
-      backHref={`/posts${listQuery ? `?${listQuery}` : ''}`}
-      listQuery={listQuery}
+      back={
+        backToSchedule
+          ? { label: 'Schedule', href: backToSchedule }
+          : {
+              label: 'Social Media Posts',
+              href: `/posts${listQuery ? `?${listQuery}` : ''}`
+            }
+      }
+      listQuery={detailQuery}
       nextReviewId={nextReviewId}
       enabledFormats={channels.enabledFormats}
       brand={{

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { loadChannels } from '@/lib/channels'
 import { getIdentity } from '@/lib/identity'
@@ -12,6 +13,8 @@ import {
   CreateFromMediaClient,
   type PlatformChoice
 } from './create-from-media-client'
+
+export const metadata: Metadata = { title: 'Create from media' }
 
 export const dynamic = 'force-dynamic'
 // Publish now publishes every platform's post in the action's request.

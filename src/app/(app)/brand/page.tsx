@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { db } from '@/db'
 import { brandThemesTable } from '@/db/schema'
@@ -5,6 +6,8 @@ import { resolveBrandTheme } from '@/lib/brand/theme'
 import { getIdentity } from '@/lib/identity'
 import { eq, sql } from 'drizzle-orm'
 import { BrandThemeClient } from './brand-theme-client'
+
+export const metadata: Metadata = { title: 'Brand Theme' }
 
 export const dynamic = 'force-dynamic'
 

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { SetupShell } from '@/components/account-setup/setup-shell'
 import { requireIdentity } from '@/lib/identity'
 import { parsePage } from '@/lib/pagination'
@@ -6,6 +7,8 @@ import { getRunSpendSummary } from '@/lib/run-spend'
 import { RunsClient } from '../../runs/runs-client'
 import { loadRunsPage } from '../../runs/runs-data'
 import { parseRunFilter } from '../../runs/run-display'
+
+export const metadata: Metadata = { title: 'Runs · Account Setup' }
 
 export const dynamic = 'force-dynamic'
 

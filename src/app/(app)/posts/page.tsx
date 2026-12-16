@@ -1,9 +1,12 @@
+import type { Metadata } from 'next'
 import { PostsClient } from './posts-client'
 import { countPosts, loadPostsPage } from './posts-data'
 import { getIdentity, toIdentitySummary } from '@/lib/identity'
 import { NoIdentity } from '@/components/no-identity'
 import { z } from 'zod'
 import { loadChannels } from '@/lib/channels'
+
+export const metadata: Metadata = { title: 'Social Media Posts' }
 
 export const dynamic = 'force-dynamic'
 

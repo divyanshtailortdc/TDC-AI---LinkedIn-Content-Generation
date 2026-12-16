@@ -15,7 +15,6 @@ import { cn } from '@/lib/cn'
 import type { PlatformId } from '@/lib/platforms'
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   Clapperboard,
   Film,
@@ -691,18 +690,10 @@ export function ShortVideoClient({
     <div className="flex min-h-full flex-col">
       <PageHeader
         title="Short video"
-        preTitle={
-          <Link
-            href="/posts/new"
-            aria-label="Back to Create from media"
-            className={cn(
-              'text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 w-8 items-center justify-center rounded-lg',
-              FOCUS_RING
-            )}
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-        }
+        breadcrumbs={[
+          { label: 'Social Media Posts', href: '/posts' },
+          { label: 'Create from media', href: '/posts/new' }
+        ]}
         description="Turn your clips and photos into a Reel or Short. AI picks the key moments, writes the words on screen and a caption for each platform; trim, reorder and preview it before it is made."
       />
 
