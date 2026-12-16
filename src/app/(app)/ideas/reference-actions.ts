@@ -18,6 +18,7 @@ import { enqueueDrafting } from '~/jobs/drafting-queue'
 import { claimDraftSelection } from '~/lib/ai/pipeline/draft-selection'
 import { settleRunAfterDrafting } from '~/lib/ai/pipeline/drafting-run'
 import { SkillError } from '~/lib/ai/run-skill'
+import { cleanSkillChoice } from '~/lib/skill-library'
 import { EmptyReferenceIdeaError } from '~/lib/ai/skills/reference-ideation/guard'
 import { withAiSpend } from '~/lib/ai/spend'
 import { createIdeaFromReference } from '~/lib/reference-post/create'
@@ -134,6 +135,8 @@ export async function createSimilarPostAction(input: {
   imageFormats: string[]
   /** Of those, the ones set to "Carousel"; the rest get a single image. */
   carouselFormats?: string[]
+  /** The skills ticked in Create posts; null for the default. */
+  skillIds?: string[] | null
 }): Promise<{ success: true; ideaId: string; title: string } | { success: false; error: string }> {
   const user = await requireUser()
   if (!SIMILAR_POST_ENABLED) return { success: false, error: NOT_AVAILABLE }
@@ -167,7 +170,8 @@ export async function createSimilarPostAction(input: {
           reference,
           formats,
           imageFormats,
-          carouselFormats
+          carouselFormats,
+          skillIds: cleanSkillChoice(input?.skillIds)
         })
     )
 

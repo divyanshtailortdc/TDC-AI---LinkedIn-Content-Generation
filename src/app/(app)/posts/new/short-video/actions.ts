@@ -15,6 +15,7 @@ import {
 import { MediaUploadError } from '~/lib/media-upload/service'
 import { closeMediaPostJob } from '~/lib/media-upload/jobs'
 import { parseMediaAnalysis } from '~/lib/media-upload/stored-analysis'
+import { cleanSkillChoice } from '~/lib/skill-library'
 import { EDIT_ASPECTS, type EditSource } from '~/lib/video/edit/plan'
 import {
   createShortVideoPosts,
@@ -76,7 +77,13 @@ const inputSchema = z.object({
     .min(1, 'Pick at least one platform.')
     .max(PLATFORM_IDS.length),
   // The planning these posts came from, closed once they are saved.
-  jobId: z.string().uuid().optional()
+  jobId: z.string().uuid().optional(),
+  /** The skills the posts were written with (SkillChoice), for "Written with". */
+  skillIds: z
+    .array(z.string().max(100))
+    .max(100)
+    .nullish()
+    .transform(v => cleanSkillChoice(v ?? null))
 })
 
 export type CreateShortVideoInput = z.input<typeof inputSchema>
@@ -146,7 +153,8 @@ export async function createShortVideo(
       analysis: parseMediaAnalysis(input.analysis),
       notes: input.notes,
       goalId: input.goalId,
-      posts: drafts
+      posts: drafts,
+      skillIds: input.skillIds
     })
   } catch (err) {
     if (err instanceof MediaUploadError)

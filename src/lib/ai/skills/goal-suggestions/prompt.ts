@@ -48,6 +48,8 @@ export function buildPrompt(input: {
   style?: StyleMix
   /** The profile says what the account already posts (profileShowsPosts). */
   learned?: boolean
+  /** The picked skills under their heading (renderSkillsBlock), or ''. */
+  skills?: string
 }): string {
   return `<profile>
 ${input.profile}
@@ -68,7 +70,9 @@ This account posts casually or for fun, for the people who follow them, not as a
 This account posts professionally on some platforms and casually or for fun on others. Suggest goals of both kinds: some about their expertise or business, some about the people who follow them for fun.
 `
       : ''
-}${input.objectives ? `
+}${input.skills ? `
+${input.skills}
+` : ''}${input.objectives ? `
 Objective types to choose from: ${input.objectives.join(', ')}
 ` : ''}
 Existing goals: ${input.existingGoals.length > 0 ? input.existingGoals.join('; ') : 'none'}

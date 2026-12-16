@@ -61,6 +61,7 @@ import { requireUser } from '@/lib/session'
 import { and, eq } from 'drizzle-orm'
 import { after } from 'next/server'
 import { loadBrandTheme, loadGenerationContext } from '~/lib/ai/context'
+import { cleanSkillChoice } from '~/lib/skill-library'
 import {
   abortActiveBlogGeneration,
   blogChecksFor,
@@ -164,7 +165,7 @@ export async function createBlog(
     if (!isAICapable) return { success: false, error: NOT_AI }
     const uploaded = form ? await readFormPictures(form) : null
     const accountId = await requireIdentityId()
-    const { requestId, kind, ideaId, goalId, brief } = parsed.value
+    const { requestId, kind, ideaId, goalId, brief, skillIds } = parsed.value
 
     if (ideaId) {
       const [idea] = await db
@@ -211,7 +212,8 @@ export async function createBlog(
       kind,
       brief,
       featuredImage: own?.featuredImage ?? null,
-      images: own?.images ?? []
+      images: own?.images ?? [],
+      skillIds
     })
     // A resent form made its blog the first time: these copies are not needed.
     if (own && created.outcome !== 'created') after(() => deleteStoredImages(own.stored))
@@ -325,6 +327,11 @@ export async function regenerateBlog(
     newImage?: unknown
     referenceLinks?: unknown
     sourceSites?: unknown
+    /**
+     * The skills ticked in Regenerate (SkillChoice), saved on the blog for
+     * this and later writings. Absent or null keeps the blog's own.
+     */
+    skillIds?: unknown
   }
 ): Promise<{ success: true } | Failure> {
   await requireUser()
@@ -356,7 +363,11 @@ export async function regenerateBlog(
         sourceSites: sites
       })
     }
-    const claim = await claimBlogGeneration(db, { accountId, blogId })
+    const claim = await claimBlogGeneration(db, {
+      accountId,
+      blogId,
+      ...(Array.isArray(raw?.skillIds) && { skillIds: cleanSkillChoice(raw.skillIds) })
+    })
     if (!claim) {
       const blog = await findIdentityBlog(db, accountId, blogId)
       return { success: false, error: blog ? GENERATING : NOT_FOUND }

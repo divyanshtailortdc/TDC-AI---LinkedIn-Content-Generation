@@ -229,6 +229,8 @@ export function RunDetailClient({
   const imageFormatsRef = useRef<FormatId[] | undefined>(undefined)
   // Of those, the ones set to "Carousel"; the rest get a single image.
   const carouselFormatsRef = useRef<FormatId[] | undefined>(undefined)
+  // The skills ticked in Create posts, kept for Try again too.
+  const skillIdsRef = useRef<string[] | null | undefined>(undefined)
   const [run, setRun] = useState(initialRun)
   const [steps, setSteps] = useState(initialSteps)
   const [findings, setFindings] = useState(initialFindings)
@@ -520,7 +522,8 @@ export function RunDetailClient({
         ideaIds: approvedIds,
         formats,
         imageFormats: formats ? imageFormatsRef.current : undefined,
-        carouselFormats: formats ? carouselFormatsRef.current : undefined
+        carouselFormats: formats ? carouselFormatsRef.current : undefined,
+        skillIds: formats ? skillIdsRef.current : undefined
       })
       if (!res.success) {
         await fail(res.error || 'Drafting failed. Please try again.')
@@ -1193,11 +1196,15 @@ export function RunDetailClient({
             .flatMap((i) => i.formatFit ?? [])}
           enabledFormats={enabledFormats}
           confirmLabel="Create posts"
+          // The skills picked for this run start ticked.
+          initialSkillIds={Array.isArray(run.skillIds) ? run.skillIds : null}
           onCancel={() => setCreateDialogOpen(false)}
-          onConfirm={(formats, imageFormats, carouselFormats) => {
+          onConfirm={(formats, imageFormats, carouselFormats, skillIds) => {
             setCreateDialogOpen(false)
             imageFormatsRef.current = imageFormats
             carouselFormatsRef.current = carouselFormats
+            // Null (no skill could be offered) leaves each idea's own.
+            skillIdsRef.current = skillIds ?? undefined
             void handleDraftSelected(selection, formats)
           }}
         />

@@ -97,6 +97,13 @@ import {
 } from '../lib/blogs/destinations'
 import type { LintFinding } from '../lib/lint/run-linter'
 import type { CallUsage } from '../lib/ai/usage'
+import {
+  WRITING_CONTENT_TYPES,
+  type SkillContentType,
+  type SkillMode,
+  type SkillSource,
+  type SkillUse
+} from '../lib/skill-library/types'
 import type { SignalKind, SourceRating } from '../lib/research/source-credibility'
 import {
   CRAWL_STATUSES,
@@ -676,6 +683,9 @@ export const goalsTable = pgTable('goals', {
   // The platforms this goal's posts go on (src/lib/formats); empty is every
   // platform the identity posts on, now or later. See goalServes.
   platforms: jsonb('platforms').$type<string[]>().default([]).notNull(),
+  // Skills (src/lib/skill-library) picked for this goal: every idea, post and
+  // blog written for it uses them, on top of the work's own. Empty: none.
+  skillIds: jsonb('skill_ids').$type<string[]>().default([]).notNull(),
   isActive: boolean('is_active').default(true).notNull(),
   ...commonFieldDefs.dates
 },
@@ -757,13 +767,54 @@ export const preferencesTable = pgTable('preferences', {
     .$type<Record<string, { audience?: string; tone?: string; style?: string }>>()
     .default({})
     .notNull(),
-  // Unused since 2026-12-04, when identity skills were removed: nothing
-  // reads or writes them. They stay so no migration drops what identities
-  // saved there; drop both with a migration once that data can go.
+  // Unused since 2026-12-04: identity skills live in the skills table now
+  // (migration 0077 copied what was saved here). They stay so no migration
+  // drops data; drop both with a migration once that data can go.
   identitySkills: jsonb('identity_skills').$type<unknown[]>().default([]).notNull(),
   disabledSkills: jsonb('disabled_skills').$type<string[]>().default([]).notNull(),
   ...commonFieldDefs.dates
 })
+
+// ---------------------------------------------------------------------------
+// 8b. Skills (1:N with Account) — an identity's own rules for the AI
+// ---------------------------------------------------------------------------
+
+/**
+ * A skill: rules the AI follows when it writes some kinds of content for
+ * this identity (src/lib/skill-library). Written on the Skills page,
+ * uploaded as a SKILL.md, or added from a template. "Always on" skills are
+ * used whenever they fit; the others only when picked for a piece.
+ */
+export const skillsTable = pgTable(
+  'skills',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 80 }).notNull(),
+    // One line for the pickers: what it does.
+    description: varchar('description', { length: 200 }).default('').notNull(),
+    instructions: text('instructions').notNull(),
+    contentTypes: jsonb('content_types')
+      .$type<SkillContentType[]>()
+      .default(WRITING_CONTENT_TYPES)
+      .notNull(),
+    // Empty: every platform, and blogs.
+    platforms: jsonb('platforms').$type<PlatformId[]>().default([]).notNull(),
+    mode: varchar('mode', { length: 20 }).$type<SkillMode>().default('always').notNull(),
+    active: boolean('active').default(true).notNull(),
+    // Its place in the library: earlier skills win when a piece has room
+    // for only some (SKILL_BUDGET).
+    position: integer('position').default(0).notNull(),
+    source: varchar('source', { length: 20 }).$type<SkillSource>().default('manual').notNull(),
+    templateSlug: varchar('template_slug', { length: 60 }),
+    ...commonFieldDefs.dates
+  },
+  table => [index('skills_account_position_idx').on(table.accountId, table.position)]
+)
+
+export type Skill = typeof skillsTable.$inferSelect
 
 // ---------------------------------------------------------------------------
 // 9. Runs (1:N with Account) — pipeline execution lifecycle
@@ -794,6 +845,9 @@ export const runsTable = pgTable(
     // The one platform this run's ideas are for (src/lib/formats); null for
     // every platform the identity posts on.
     channel: varchar('channel', { length: 20 }),
+    // The skills picked for this run (src/lib/skill-library, SkillChoice);
+    // null for the identity's "always on" ones. Its ideas keep the choice.
+    skillIds: jsonb('skill_ids').$type<string[] | null>(),
     status: varchar('status', { length: 30 }).default('queued').notNull(),
     currentStep: integer('current_step').default(0).notNull(),
     totalSteps: integer('total_steps').default(3).notNull(),
@@ -1001,6 +1055,9 @@ export const ideasTable = pgTable('ideas', {
   // src/lib/reference-post): its link and what could be read of it. Drafting
   // writes a post like it. Null for ideas from a run.
   reference: jsonb('reference').$type<ReferencePost>(),
+  // The skills its posts are written with (SkillChoice): picked in Create
+  // posts, else its run's; null for the identity's "always on" ones.
+  skillIds: jsonb('skill_ids').$type<string[] | null>(),
   ...commonFieldDefs.dates
 },
   table => [
@@ -1103,6 +1160,9 @@ export const postDraftsTable = pgTable('post_drafts', {
   // with them against posts written without. Null for older posts and for
   // posts not written by drafting.
   guidance: jsonb('guidance').$type<DraftGuidance | null>(),
+  // The skills its current text was written with ("Written with"); null
+  // for text written before skills existed.
+  skillsUsed: jsonb('skills_used').$type<SkillUse[] | null>(),
   ...commonFieldDefs.dates
 },
   table => [
@@ -1167,6 +1227,8 @@ export const postRevisionsTable = pgTable(
     hashtags: jsonb('hashtags').$type<string[]>().default([]),
     payload: jsonb('payload').$type<Record<string, unknown> | null>(),
     charCount: integer('char_count').default(0).notNull(),
+    // The skills this version was written with, as the post had them.
+    skillsUsed: jsonb('skills_used').$type<SkillUse[] | null>(),
     createdAt: commonFieldDefs.dates.createdAt
   },
   table => [
@@ -2817,6 +2879,10 @@ export const blogsTable = pgTable(
     generatedAt: commonFieldDefs.date('generated_at'),
     // What was asked for: topic, keywords, length, style, reader, sources.
     brief: jsonb('brief').$type<BlogBrief>().notNull(),
+    // The skills picked for it (SkillChoice), used by every writing of it,
+    // and those its current text was written with.
+    skillIds: jsonb('skill_ids').$type<string[] | null>(),
+    skillsUsed: jsonb('skills_used').$type<SkillUse[] | null>(),
     // The page's H1.
     title: text('title').default('').notNull(),
     slug: text('slug').default('').notNull(),

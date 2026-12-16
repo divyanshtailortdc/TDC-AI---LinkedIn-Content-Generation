@@ -41,7 +41,9 @@ Follow these steps in order. Every step uses the app's own pipeline: never write
    - Approved: go on to the next post.
    - Declined with a reason (Change it): call revisePost with the reason as the instruction, then approvePost again.
    - Declined without a reason: leave the post as it is and go on.
-7. **Next.** When every post is decided, ask whether to publish or schedule the approved ones (the publish-posts skill), unless the user already said; then load that skill.`
+7. **Next.** When every post is decided, ask whether to publish or schedule the approved ones (the publish-posts skill), unless the user already said; then load that skill.
+
+**Skills.** The identity's skills are its own rules for the AI (how carousels end, a sign-off, what a blog links to). Its "always on" skills apply by themselves: leave skillIds out. Only when the user asks for particular skills ("use my carousel ending skill", "with the Hinglish rules") call listSkills, find the ones they mean, and pass their skillIds to startIdeaRun, writePosts and revisePost; they are used with the always-on ones. If none matches, say so and link [Skills](/identity/skills).`
 
 const PUBLISH_POSTS = `# Publish posts
 

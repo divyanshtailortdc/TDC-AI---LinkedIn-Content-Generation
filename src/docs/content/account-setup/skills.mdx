@@ -1,0 +1,109 @@
+# Skills
+
+Skills are your own rules for the AI: how every carousel ends, a sign-off for Instagram captions, what a blog always links to, the claims your field may not make. Each skill says what it applies to, and the AI follows it whenever it writes that kind of content for this identity.
+
+A skill never adds an AI request. It only adds its own words to the ideas, suggested goals, posts, slides, scripts, images and blogs it applies to, and an identity with no skills is written for exactly as before.
+
+<Eyebrow href="/identity/skills">Skills</Eyebrow>
+
+## Where skills are used
+
+| Content              | Used when the AI writes                                     |
+| -------------------- | ----------------------------------------------------------- |
+| **Ideas & goals**    | The ideas a run proposes, and goals from **Suggest Goals**  |
+| **Post text**        | A post, its caption, or a post made from your photo or video |
+| **Carousel slides**  | The slides of a carousel, and the caption above them        |
+| **Video scripts**    | A Reel, Short or TikTok script                              |
+| **Images**           | A post's image and a carousel's pictures                    |
+| **Blogs & articles** | A blog or article                                           |
+
+Skills keep to the rules that keep posts true to your evidence, your **Things to avoid** in [Preferences](/docs/account-setup/preferences) and each platform's limits. A skill never overrides them.
+
+## Add a skill
+
+1. Go to **Identity → Skills** and click **Add a skill**.
+2. Give it a **Name**, for example "How our carousels end", and, if you like, a one-line **Description**. The description is what you see when you pick skills for a post.
+3. Write the **Instructions**, one rule per line, up to 30,000 characters.
+4. Pick the **Platforms** it is for. With none picked, it is used on every platform and for blogs; with some picked, only on those, and never for blogs.
+5. Pick what it is **Used when writing**: **Ideas & goals**, **Post text**, **Carousel slides**, **Video scripts**, **Images** or **Blogs & articles**. Images are left off at first: a rule written for text rarely belongs in a picture.
+6. Choose when it is used:
+   - **Always on**: used whenever it fits what is being written. You can still untick it for one post.
+   - **When picked**: used only when you tick it for a piece, or for a goal.
+7. Click **Add skill**.
+
+Each change is saved at once. Use the switch to turn a skill off without deleting it, the pencil to edit it, and the bin to delete it. A skill that is off is never used and never offered. An identity can have 30 skills.
+
+<Tags type="tip" label="Write rules, not descriptions">
+
+"The last slide always says where to book a free consultation" is followed. "We are a friendly brand" is better said in [Voice](/docs/account-setup/voice). Rules for every post belong in **Things to avoid** in [Preferences](/docs/account-setup/preferences) or in Voice; a skill is for rules that apply only to some platforms or kinds of content, or only sometimes.
+
+</Tags>
+
+## Upload a skill
+
+Click **Upload skill** and choose a `.md` or `.txt` file, up to 64 KB. A `SKILL.md` written for Claude works as it is:
+
+```md
+---
+name: How our carousels end
+description: The last slide always books a consultation.
+content: [carousel, post]
+platforms: [linkedin, instagram]
+---
+
+- The last slide says where to book a free consultation.
+- Never show prices on slides.
+```
+
+- **name** and **description** become the skill's name and description. Without a name, the file's first heading names it, else the file name.
+- **content** (optional) is what it is used for: `ideas`, `post`, `carousel`, `video`, `image` or `blog`. Left out, it is used for everything written.
+- **platforms** (optional) limits it to those platforms. Left out, it is used on every platform.
+- Everything after the front matter is the instructions, up to 30,000 characters.
+
+A plain text file works too: its text becomes the instructions. **Download** on a skill saves it in the same format, so you can share it or upload it to another identity.
+
+Uploaded from the Skills page, a skill is **Always on**. Uploaded from a picker while you write (see below), it is **When picked** and ticked for that piece, so it changes nothing else until you choose.
+
+## Templates
+
+**Templates** are ready-made skills for fields that have rules few people write down: health and medical claims, financial promotions, legal services, real estate and fair housing, food and hospitality, age-restricted products, education and training, recruitment, nonprofits, content for children and families, and writing for technical readers.
+
+A template marked **Suggested** matches this identity's industry (from your [Profile](/docs/account-setup/profile), or its headline when no industry is saved) or the people it writes for. Nothing is used until you click **Add**: the template then becomes one of your skills, **Always on**, which you can edit, switch off or delete. A template with rules for images adds them as a second skill, for images only.
+
+## Order
+
+One piece carries at most 6 skills and 40,000 characters of them. When more fit a piece than that, the ones higher in the list go first, and a skill that does not fit is left out of that piece. Use the arrows beside a skill to move it up or down.
+
+## Pick skills for a piece
+
+Wherever the AI writes, a **Skills** row shows which skills will be used. Click it to see the skills that fit what is being written, with the **Always on** ones ticked. Tick or untick any of them for this piece only; your skills on the Skills page stay as they are. What is ticked is exactly what is used. **Always on** skills for other kinds of content (say, image rules while you pick skills for ideas) are not shown there and stay on.
+
+The picker is on:
+
+- **New Goal** and editing a goal: the skills every idea, post and blog for that goal follows, on top of the ones picked for the run or post. See [Goals](/docs/account-setup/goals).
+- **Suggest Goals** on the Goals page: the skills the suggested goals follow, from your **Ideas & goals** skills.
+- **Generate ideas**: the skills for the run's ideas. The ideas keep them for their posts.
+- **Create posts** from ideas: the skills for the posts, their slides, scripts and images. On a run's page it starts with the skills picked for that run; what you tick replaces them for those ideas.
+- **Regenerate** on a post, and on a post made from your photo or video. It starts with the **Always on** skills and any others the post was written with.
+- **Create from media** and **Short video**.
+- **New blog**, and **Regenerate** on a blog.
+
+**Upload skill** in the picker adds a skill from a file and ticks it for this piece. **Manage skills** opens the Skills page.
+
+## See which skills were used
+
+A post or blog written with skills shows **Written with** and their names, under its text. Each earlier version keeps the skills it was written with, so restoring one brings its list back too.
+
+## Robin
+
+[Robin](/docs/publishing/robin) uses your **Always on** skills when it writes. Ask it for a particular skill by name ("use my carousel ending skill") and it uses that one too, together with your **Always on** skills, for the ideas or posts it writes.
+
+## Related
+
+<NextSteps
+  links={[
+    { title: 'Voice', href: '/docs/account-setup/voice' },
+    { title: 'Preferences', href: '/docs/account-setup/preferences' },
+    { title: 'Editing posts', href: '/docs/publishing/posts/editing' }
+  ]}
+/>

@@ -14,6 +14,7 @@ import {
   type GoalPayload
 } from '@/lib/services/goals'
 import type { GoalSuggestion } from '@/lib/ai/skills/goal-suggestions'
+import { cleanSkillChoice } from '@/lib/skill-library'
 import { revalidatePath } from 'next/cache'
 
 export type { GoalPayload }
@@ -76,14 +77,19 @@ export async function updateGoal(
   })
 }
 
+/** Goal suggestions following the ticked skills (null: the always-on ones). */
 export async function suggestGoalsAction(
-  accountId: string
+  accountId: string,
+  skillIds?: string[] | null
 ): Promise<
   | { success: true; suggestions: GoalSuggestion[] }
   | { success: false; error: string }
 > {
   const user = await requireUser()
-  return suggestGoalsForActor({ userId: user.id, accountId }, { spendSource: 'identity' })
+  return suggestGoalsForActor(
+    { userId: user.id, accountId },
+    { spendSource: 'identity', skills: cleanSkillChoice(skillIds) }
+  )
 }
 
 export async function resumeGoal(rawGoalId: string, rawAccountId: string) {

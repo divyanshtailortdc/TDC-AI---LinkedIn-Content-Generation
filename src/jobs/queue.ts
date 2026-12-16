@@ -28,6 +28,11 @@ export interface EnqueueRunOptions {
    * every platform the identity posts on. Scheduled runs plan for all of them.
    */
   channel?: PlatformId | null
+  /**
+   * The skills picked for the run (src/lib/skill-library, SkillChoice); its
+   * ideas keep them. Null or absent for the identity's "always on" ones.
+   */
+  skillIds?: string[] | null
 }
 
 /**
@@ -73,6 +78,7 @@ export async function enqueueRun(opts: EnqueueRunOptions) {
     model: defaultModel,
     trigger: opts.trigger || 'manual',
     channel: opts.channel ?? null,
+    skillIds: opts.skillIds ?? null,
     status: 'queued',
     currentStep: 0,
     totalSteps: 3,

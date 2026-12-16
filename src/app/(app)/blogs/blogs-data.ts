@@ -43,6 +43,7 @@ import { isUuid } from '@/lib/ids'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { isWebSearchConfigured } from '@/lib/research/web-search'
 import { and, asc, count, desc, eq } from 'drizzle-orm'
+import { cleanSkillChoice, cleanSkillUses, type SkillUse } from '@/lib/skill-library'
 
 /** One row of the Blogs & Articles list. */
 export type BlogListItem = {
@@ -156,6 +157,9 @@ export type BlogEditorBlog = {
   images: Record<string, BlogImageView>
   /** Questions people search about the topic, found with the research. */
   searchQuestions: SearchQuestion[]
+  /** The skills picked for it (null: the "always on" ones) and those its text was written with. */
+  skillIds: string[] | null
+  skillsUsed: SkillUse[] | null
 }
 
 /**
@@ -226,7 +230,9 @@ export function toEditorBlog(
           : []
       })
     ),
-    searchQuestions: blog.searchQuestions ?? []
+    searchQuestions: blog.searchQuestions ?? [],
+    skillIds: cleanSkillChoice(blog.skillIds),
+    skillsUsed: cleanSkillUses(blog.skillsUsed)
   }
 }
 

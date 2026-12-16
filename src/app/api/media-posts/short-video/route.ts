@@ -8,6 +8,7 @@ import {
   UPLOAD_NOTES_MAX_CHARS
 } from '~/lib/media-upload/rules'
 import { MediaUploadError } from '~/lib/media-upload/service'
+import { cleanSkillChoice } from '~/lib/skill-library'
 
 /**
  * Short video, step two: starts the AI looking at every uploaded clip and
@@ -51,7 +52,13 @@ const bodySchema = z.object({
     .string()
     .uuid('That goal was not found. Pick another one.')
     .nullish()
-    .transform(v => v ?? null)
+    .transform(v => v ?? null),
+  /** The skills picked (SkillChoice): ids, or null for the "always on" ones. */
+  skillIds: z
+    .array(z.string().max(100))
+    .max(100)
+    .nullish()
+    .transform(v => cleanSkillChoice(v ?? null))
 })
 
 const fail = (status: number, error: string) =>

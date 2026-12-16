@@ -37,6 +37,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
   Undo2
 } from 'lucide-react'
@@ -300,6 +301,7 @@ export function BlogEditor({
     saveFirst: boolean
     referenceLinks: string[]
     sourceSites: string[]
+    skillIds: string[] | null
   }) => {
     if (dirty && choice.saveFirst && !(await save())) return false
     const linksChanged = !sameEntries(
@@ -311,7 +313,8 @@ export function BlogEditor({
       researchAgain: choice.researchAgain,
       newImage: choice.newImage,
       referenceLinks: choice.referenceLinks,
-      sourceSites: choice.sourceSites
+      sourceSites: choice.sourceSites,
+      ...(choice.skillIds && { skillIds: choice.skillIds })
     })
     if (!result.success) {
       showToast({
@@ -643,6 +646,16 @@ export function BlogEditor({
                   ? 'Unsaved changes'
                   : 'All changes saved'}
             </span>
+            {/* Inline: the description is a paragraph (SkillsUsedNote is one too). */}
+            {saved.skillsUsed && saved.skillsUsed.length > 0 && (
+              <span
+                className="hidden min-w-0 items-center gap-1 truncate sm:inline-flex"
+                title={saved.skillsUsed.map(s => s.name).join(', ')}
+              >
+                <Sparkles aria-hidden className="text-accent h-3 w-3 shrink-0" />
+                Written with {saved.skillsUsed.map(s => s.name).join(', ')}
+              </span>
+            )}
           </span>
         }
         actions={
@@ -1025,6 +1038,8 @@ export function BlogEditor({
           hasImage={imageReady || Object.keys(saved.images).length > 0}
           referenceLinks={saved.brief.referenceLinks ?? []}
           sourceSites={saved.brief.sourceSites ?? []}
+          skillsUsed={saved.skillsUsed}
+          skillIds={saved.skillIds}
           onCancel={() => setDialog(null)}
           onConfirm={regenerate}
         />

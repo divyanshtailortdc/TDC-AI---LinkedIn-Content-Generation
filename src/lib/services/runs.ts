@@ -15,6 +15,7 @@ import {
 } from '@/lib/ai/run-lifecycle'
 import { isPlatformId } from '@/lib/formats'
 import { isUuid } from '@/lib/ids'
+import { cleanSkillChoice } from '@/lib/skill-library'
 import { findOwnedRun, ownedByUser } from '@/lib/ownership'
 import { PAGE_SIZE } from '@/lib/pagination'
 import { and, asc, desc, eq, getTableColumns, inArray } from 'drizzle-orm'
@@ -36,7 +37,9 @@ export async function startRunForIdentity(
   actor: Pick<ActorContext, 'accountId'>,
   goalIds: string[],
   channel?: string | null,
-  schedule?: BackgroundScheduler
+  schedule?: BackgroundScheduler,
+  /** The skills picked for the run (SkillChoice); null for the default. */
+  skillIds?: unknown
 ) {
   if (!Array.isArray(goalIds) || !goalIds.every(isUuid)) {
     throw new Error('Goal not found.')
@@ -49,7 +52,8 @@ export async function startRunForIdentity(
     accountId: actor.accountId,
     goalIds,
     trigger: 'manual',
-    channel: channel ?? null
+    channel: channel ?? null,
+    skillIds: cleanSkillChoice(skillIds)
   })
 
   if (!run) {
@@ -88,7 +92,7 @@ export async function reanalyzeRunForUser(
   }
   const source = await db.query.runsTable.findFirst({
     where: eq(runsTable.id, owned.id),
-    columns: { goalIds: true, goalId: true, channel: true }
+    columns: { goalIds: true, goalId: true, channel: true, skillIds: true }
   })
   if (!source) throw new Error('Run not found')
 
@@ -96,7 +100,9 @@ export async function reanalyzeRunForUser(
     accountId: owned.accountId,
     goalIds: goalIdsOfRun(source),
     trigger: 'manual',
-    channel: isPlatformId(source.channel) ? source.channel : null
+    channel: isPlatformId(source.channel) ? source.channel : null,
+    // Analysed again with the skills it had.
+    skillIds: cleanSkillChoice(source.skillIds)
   })
   if (!run) {
     throw new Error('Failed to create run record')

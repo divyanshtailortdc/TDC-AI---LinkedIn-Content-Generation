@@ -8,6 +8,7 @@ import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm'
 import { after } from 'next/server'
 import { z } from 'zod'
 import { SkillError } from '~/lib/ai/run-skill'
+import { cleanSkillChoice, type SkillChoice } from '~/lib/skill-library'
 import { uploadValueOf, viewableImageUrl } from '~/lib/media/image-store'
 import {
   cleanPlan,
@@ -65,6 +66,8 @@ interface PostJobInput {
   notes: string
   /** The goal picked (./goal); null for none, absent on jobs from before. */
   goalId?: string | null
+  /** The skills picked (SkillChoice); null or absent for the "always on" ones. */
+  skillIds?: SkillChoice
 }
 
 /** What Short video asked of a job, as stored. */
@@ -79,6 +82,8 @@ interface ShortVideoJobInput {
   notes: string
   /** The goal picked (./goal); null for none, absent on jobs from before. */
   goalId?: string | null
+  /** The skills picked (SkillChoice); null or absent for the "always on" ones. */
+  skillIds?: SkillChoice
 }
 
 /** The posts (and a short video's edit) as the user last left them. */
@@ -101,6 +106,8 @@ interface JobViewBase {
   notes: string
   /** The goal the posts are written for; null for none. */
   goalId: string | null
+  /** The skills picked for the writing; null for the "always on" ones. */
+  skillIds: SkillChoice
   /** The posts to show: the result, with the user's edits over it. */
   drafts: Partial<Record<PlatformId, MediaPostDraft>> | null
   /** The platforms ticked when the user last edited, else those asked for. */
@@ -271,6 +278,7 @@ function baseViewOf(job: MediaPostJob): JobViewBase {
     platforms: PlatformId[]
     notes: string
     goalId?: string | null
+    skillIds?: unknown
   }
   const edits = job.edits as unknown as JobEdits | null
   return {
@@ -280,6 +288,7 @@ function baseViewOf(job: MediaPostJob): JobViewBase {
     platforms: input.platforms,
     notes: input.notes,
     goalId: input.goalId ?? null,
+    skillIds: cleanSkillChoice(input.skillIds),
     drafts: draftsOf(job),
     selected: edits?.applied ? edits.platforms : input.platforms,
     error: job.error
@@ -472,6 +481,7 @@ export async function startMediaPostJob(
     platforms: PlatformId[]
     notes: string
     goalId: string | null
+    skillIds?: SkillChoice
   }
 ): Promise<MediaPostJobView> {
   await assertOwnGoal(accountId, request.goalId)
@@ -491,7 +501,8 @@ export async function startMediaPostJob(
     byteSize: upload.byteSize,
     platforms: request.platforms,
     notes: request.notes,
-    goalId: request.goalId
+    goalId: request.goalId,
+    skillIds: request.skillIds ?? null
   }
   const job = await openJob(accountId, 'post', input)
   inBackground(() =>
@@ -504,7 +515,8 @@ export async function startMediaPostJob(
             uploadId: input.uploadId,
             platforms: input.platforms,
             notes: input.notes,
-            goalId: request.goalId
+            goalId: request.goalId,
+            skillIds: input.skillIds ?? null
           },
           signal
         ),
@@ -525,6 +537,7 @@ export async function startShortVideoJob(
     platforms: PlatformId[]
     notes: string
     goalId: string | null
+    skillIds?: SkillChoice
   }
 ): Promise<ShortVideoJobView> {
   await assertOwnGoal(accountId, request.goalId)
@@ -554,7 +567,8 @@ export async function startShortVideoJob(
     files,
     platforms: request.platforms,
     notes: request.notes,
-    goalId: request.goalId
+    goalId: request.goalId,
+    skillIds: request.skillIds ?? null
   }
   const job = await openJob(accountId, 'short_video', input)
   inBackground(() =>
@@ -567,7 +581,8 @@ export async function startShortVideoJob(
             files: files.map(f => ({ uploadId: f.uploadId, fileName: f.fileName })),
             platforms: input.platforms,
             notes: input.notes,
-            goalId: request.goalId
+            goalId: request.goalId,
+            skillIds: input.skillIds ?? null
           },
           signal
         ),

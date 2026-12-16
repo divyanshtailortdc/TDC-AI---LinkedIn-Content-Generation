@@ -5,6 +5,7 @@ import type { PgDatabase } from 'drizzle-orm/pg-core'
 import type { PostgresJsQueryResultHKT } from 'drizzle-orm/postgres-js'
 import { addUsage, type CallUsage } from '~/lib/ai/usage'
 import type { LintFinding } from '~/lib/lint/run-linter'
+import type { SkillUse } from '~/lib/skill-library/types'
 import type { BlogDoc } from './doc'
 import { lockBlog, saveBlogRevision } from './revisions'
 import {
@@ -72,6 +73,8 @@ export type GeneratedBlog = {
   searchQuestions: SearchQuestion[]
   /** Pictures made by this generation, added to the blog's list. */
   newImages: BlogImage[]
+  /** The skills its text was written with ("Written with"). */
+  skillsUsed?: SkillUse[]
 }
 
 /** Not generating, or generating under a claim that went stale. */
@@ -112,6 +115,8 @@ export async function createClaimedBlog(
     featuredImage?: FeaturedImage | null
     /** The author's own pictures for the text, uploaded with the form. */
     images?: BlogImage[]
+    /** The skills picked in the form (SkillChoice); null for the default. */
+    skillIds?: string[] | null
   },
   now: Date = new Date()
 ): Promise<
@@ -131,6 +136,7 @@ export async function createClaimedBlog(
       title: values.title ?? '',
       ...(values.featuredImage && { featuredImage: values.featuredImage }),
       ...(values.images?.length && { images: values.images }),
+      skillIds: values.skillIds ?? null,
       generationStatus: 'generating',
       generationStartedAt: now,
       createdAt: now,
@@ -157,13 +163,22 @@ export async function createClaimedBlog(
  */
 export async function claimBlogGeneration(
   database: BlogDb,
-  ref: { accountId: string; blogId: string },
+  ref: {
+    accountId: string
+    blogId: string
+    /**
+     * The skills picked for this generation (SkillChoice), saved on the blog
+     * with the claim; absent keeps the blog's own.
+     */
+    skillIds?: string[] | null
+  },
   now: Date = new Date()
 ): Promise<BlogClaim | null> {
   if (!isUuid(ref.blogId)) return null
   const [row] = await database
     .update(blogsTable)
     .set({
+      ...(ref.skillIds !== undefined && { skillIds: ref.skillIds }),
       generationStatus: 'generating',
       generationStartedAt: now,
       generationStage: null,
@@ -250,6 +265,7 @@ export async function saveGeneratedBlog(
         ...(result.newImages.length > 0 && {
           images: [...(row.images ?? []), ...result.newImages]
         }),
+        ...(result.skillsUsed && { skillsUsed: result.skillsUsed }),
         generationStatus: 'ready',
         generationStage: null,
         generationError: null,

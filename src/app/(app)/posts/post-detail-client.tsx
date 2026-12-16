@@ -1,5 +1,6 @@
 'use client'
 
+import { SkillsUsedNote } from '@/components/skills/skill-picker'
 import { buttonClassName } from '@/components/button'
 import { FIELD_CLASS, TextArea, TextField } from '@/components/ui/field'
 import { StatusChip } from '@/components/ui/status-chip'
@@ -2478,6 +2479,9 @@ export function PostDetailClient({
                         />
                       </div>
                     )}
+                  {!isEditing && (
+                    <SkillsUsedNote skills={activePost.skillsUsed} className="px-1" />
+                  )}
                   {!isEditing && (
                     <PublishChecks
                       platformName={activePlatform.name}

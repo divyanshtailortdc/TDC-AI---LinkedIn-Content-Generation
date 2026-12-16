@@ -1,8 +1,10 @@
 'use client'
 
+import { SkillPicker } from '@/components/skills/skill-picker'
 import { TextArea } from '@/components/ui/field'
 import { sameEntries } from '@/lib/blogs/author-sources'
 import { BLOG_LIMITS } from '@/lib/blogs/types'
+import type { SkillUse } from '@/lib/skill-library'
 import { useId, useState } from 'react'
 import { SourceListInput } from '../source-list-input'
 import { BlogDialog } from './blog-dialog'
@@ -18,6 +20,7 @@ export function RegenerateDialog({
   hasImage,
   referenceLinks: initialLinks,
   sourceSites: initialSites,
+  skillsUsed,
   onCancel,
   onConfirm
 }: {
@@ -29,6 +32,10 @@ export function RegenerateDialog({
   /** The brief's reference links and websites, to change for this version. */
   referenceLinks: string[]
   sourceSites: string[]
+  /** The skills the current text was written with: ticked at first. */
+  skillsUsed: SkillUse[] | null
+  /** The skills picked for the blog, when some were: ticked at first instead. */
+  skillIds?: string[] | null
   onCancel: () => void
   /** Resolves true once the new version has started. */
   onConfirm: (choice: {
@@ -38,6 +45,8 @@ export function RegenerateDialog({
     saveFirst: boolean
     referenceLinks: string[]
     sourceSites: string[]
+    /** Null when the skills were left as they were. */
+    skillIds: string[] | null
   }) => Promise<boolean>
 }) {
   const [instruction, setInstruction] = useState('')
@@ -47,6 +56,7 @@ export function RegenerateDialog({
   const [pending, setPending] = useState(false)
   const [links, setLinks] = useState(initialLinks)
   const [sites, setSites] = useState(initialSites)
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
   const instructionId = useId()
   const linksId = useId()
   const sitesId = useId()
@@ -68,7 +78,8 @@ export function RegenerateDialog({
           newImage,
           saveFirst,
           referenceLinks: links,
-          sourceSites: sites
+          sourceSites: sites,
+          skillIds
         })
         setPending(false)
         if (started) onCancel()
@@ -93,6 +104,14 @@ export function RegenerateDialog({
             placeholder="e.g. Add a table under every H2 heading, and end with a checklist."
           />
         </div>
+        <SkillPicker
+          target={{ contentTypes: ['blog'], platforms: [] }}
+          value={skillIds}
+          onChange={setSkillIds}
+          usedBefore={skillsUsed}
+          initial={skillIds}
+          disabled={pending}
+        />
         <div className="space-y-1.5">
           <label htmlFor={linksId} className="text-foreground text-sm font-medium">
             Reference links

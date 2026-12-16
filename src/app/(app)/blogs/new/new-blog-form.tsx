@@ -2,6 +2,7 @@
 
 import { Button } from '@/components/button'
 import { PageHeader } from '@/components/page-header'
+import { SkillPicker } from '@/components/skills/skill-picker'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { newRequestId } from '@/lib/blogs/input'
 import { styleFaqDefault } from '@/lib/blogs/styles'
@@ -120,6 +121,8 @@ export function NewBlogForm({
     brief.sourceSites ?? []
   )
   const [pictures, setPictures] = useState<FormPicturesValue>(NO_PICTURES)
+  // Null until a skill is ticked or unticked: the "always on" ones.
+  const [skillIds, setSkillIds] = useState<string[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -152,6 +155,7 @@ export function NewBlogForm({
         kind,
         ideaId: prefill?.ideaId ?? null,
         goalId: goalId || null,
+        skillIds,
         brief: {
           topic,
           primaryKeyword,
@@ -303,6 +307,14 @@ export function NewBlogForm({
               )}
             </div>
           </Section>
+
+          <SkillPicker
+            target={{ contentTypes: ['blog'], platforms: [] }}
+            value={skillIds}
+            onChange={setSkillIds}
+            disabled={pending}
+            className="bg-surface rounded-2xl shadow-xs"
+          />
 
           <button
             type="button"

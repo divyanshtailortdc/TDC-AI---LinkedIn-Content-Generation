@@ -19,7 +19,11 @@ import {
   styleFor,
   type GenerationContext
 } from '../../context-blocks'
-import { isCasualStyle, PLATFORMS as FORMAT_PLATFORMS } from '@/lib/formats'
+import {
+  DEFAULT_FORMAT,
+  isCasualStyle,
+  PLATFORMS as FORMAT_PLATFORMS
+} from '@/lib/formats'
 import { renderInsightsForDrafting } from '@/lib/profile-insights/render'
 import {
   CASUAL_TRUTH_RULES,
@@ -27,10 +31,16 @@ import {
   casualStyleRules
 } from '../shared/casual-rules'
 import { renderIdeaEvidence } from '../shared/evidence'
+import {
+  partName,
+  regeneratePartTask,
+  type RegeneratePart
+} from '../shared/regenerate-part'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
+import { postContentTypes, renderSkillsBlock } from '@/lib/skill-library'
 import type { DraftGenerationResult } from './schema'
 import { renderPostVariety } from '../../variety'
 
@@ -194,6 +204,12 @@ export function buildPrompt(
   // Only with three or more earlier posts here, so a new account's prompt
   // stays as it was.
   const brief = variety ? renderPostVariety(ctx, idea) : ''
+  // In the prompt, not the cached instructions: a carousel's skills differ
+  // from its run's other posts, whose instructions it shares.
+  const skills = renderSkillsBlock(ctx.skills, {
+    contentTypes: postContentTypes(mediaFormat),
+    platforms: [platformOf(ctx).id]
+  })
 
   return `Write the post for this approved idea.
 ${recent}${habits}${brief ? `\n${brief}\n` : ''}
@@ -207,7 +223,7 @@ Reader takeaway: ${idea.audienceTakeaway || ''}
 
 EVIDENCE YOU MAY USE (nothing outside this):
 ${renderIdeaEvidence(idea.supportingEvidence)}
-${reference ? `\n${reference}\n` : ''}
+${reference ? `\n${reference}\n` : ''}${skills ? `\n${skills}\n` : ''}
 Produce:
 1. hook — at most ${constraints.hook_max_chars} characters, a complete thought that survives the fold
 2. body — the rest of the post after the hook; do not repeat the hook. Plain text; hook and body together about ${constraints.target_chars} characters${
@@ -236,14 +252,21 @@ export function buildRegeneratePrompt(
   current: { hook: string; body: string; cta?: string | null },
   instruction: string | null,
   mediaFormat?: MediaFormat | null,
-  mediaFixed = false
+  mediaFixed = false,
+  /** Only this part is written again; the rest stays as it is. */
+  part: RegeneratePart = 'post'
 ): string {
+  const task = regeneratePartTask(DEFAULT_FORMAT, part, current)
   return `${buildPrompt(ctx, idea, mediaFormat, mediaFixed, !instruction)}
 
-The reviewer asked for a new version of this post.${
-    instruction
-      ? ' Keep what works and change what they ask for.'
-      : ' Write a genuinely different take: a different opening and a different example, with the same argument and evidence.'
+${
+    task
+      ? `The reviewer asked for a new ${partName(DEFAULT_FORMAT, part)} for this post.`
+      : `The reviewer asked for a new version of this post.${
+          instruction
+            ? ' Keep what works and change what they ask for.'
+            : ' Write a genuinely different take: a different opening and a different example, with the same argument and evidence.'
+        }`
   }
 
 CURRENT VERSION
@@ -251,11 +274,17 @@ Hook: ${current.hook}
 Body:
 ${current.body}
 CTA: ${current.cta || ''}${
+    task
+      ? `
+
+${task}`
+      : ''
+  }${
     instruction
       ? `
 
 WHAT THE REVIEWER WANTS CHANGED — follow it, within the truth rules:
-${instruction}`
+${instruction}${task ? `\nIt is about the ${partName(DEFAULT_FORMAT, part)}: change nothing else.` : ''}`
       : ''
   }`
 }

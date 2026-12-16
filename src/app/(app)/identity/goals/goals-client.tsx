@@ -32,6 +32,9 @@ import {
 } from '@/lib/goal-objectives'
 import { goalSuggestionValues, type GoalValues } from '@/lib/settings-merge'
 import { PlatformMark } from '@/components/platform-mark'
+import { SkillPicker, useSkillLibrary } from '@/components/skills/skill-picker'
+import { SKILL_CONTENT_TYPES } from '@/lib/skill-library'
+import { DEFAULT_PLATFORM_ID } from '@/lib/platforms'
 import {
   cleanGoalPlatforms,
   DEFAULT_STYLES,
@@ -87,6 +90,8 @@ type RawGoal = {
   linkStrategy: string
   /** The platforms its posts go on; empty is every platform. */
   platforms?: string[]
+  /** Skills every piece for it uses, on top of the always-on ones. */
+  skillIds?: string[]
   isActive: boolean
   createdAt: Date | string
 }
@@ -149,6 +154,9 @@ export function GoalsClient({
   const [title, setTitle] = useState('')
   // The platforms the goal's posts go on; empty is every platform.
   const [goalPlatforms, setGoalPlatforms] = useState<PlatformId[]>([])
+  // Skills picked for the goal, on top of the always-on ones.
+  const [goalSkillIds, setGoalSkillIds] = useState<string[]>([])
+  const skillLibrary = useSkillLibrary()
   // The objectives offered follow the styles of the goal's platforms; the
   // first is the default.
   const objectiveChoices = objectivesFor(
@@ -191,6 +199,10 @@ export function GoalsClient({
   const isEditing = editingGoalId !== null
   const [suggestions, setSuggestions] = useState<GoalSuggestion[] | null>(null)
   const [isSuggesting, setIsSuggesting] = useState(false)
+  // The Suggested Goals panel: open to pick skills before suggesting.
+  const [suggestOpen, setSuggestOpen] = useState(false)
+  // The skills the suggestions follow; null until the picker has read them.
+  const [suggestSkillIds, setSuggestSkillIds] = useState<string[] | null>(null)
   // Suggested goals ticked to save together, by title
   const [pickedSuggestions, setPickedSuggestions] = useState<string[]>([])
   const [savingSuggestions, setSavingSuggestions] = useState(false)
@@ -269,6 +281,7 @@ export function GoalsClient({
   const resetForm = () => {
     setTitle('')
     setGoalPlatforms([])
+    setGoalSkillIds([])
     setObjectiveType(defaultObjective)
     setKeyMessage('')
     setCtas([ctaRow()])
@@ -280,7 +293,7 @@ export function GoalsClient({
     setIsSuggesting(true)
     setError(null)
     try {
-      const result = await suggestGoalsAction(accountId)
+      const result = await suggestGoalsAction(accountId, suggestSkillIds)
       if (result.success) {
         setSuggestions(result.suggestions)
         setPickedSuggestions([])
@@ -332,6 +345,7 @@ export function GoalsClient({
       // The rest stay offered; the panel closes once none are left
       const left = suggestions.filter(s => !pickedSuggestions.includes(s.title))
       setSuggestions(left.length > 0 ? left : null)
+      if (left.length === 0) setSuggestOpen(false)
       setPickedSuggestions([])
     } catch (err: any) {
       setError(err.message || 'Failed to save goals')
@@ -356,6 +370,7 @@ export function GoalsClient({
     )
     setError(null)
     setSuggestions(null)
+    setSuggestOpen(false)
     setShowNewGoal(true)
     scrollToForm()
   }
@@ -382,7 +397,8 @@ export function GoalsClient({
       // Blank rows are dropped on the server.
       ctas: ctas.map(({ action, url }) => ({ action, url })),
       linkStrategy,
-      platforms: goalPlatforms
+      platforms: goalPlatforms,
+      skillIds: goalSkillIds
     }
 
     try {
@@ -492,6 +508,7 @@ export function GoalsClient({
       ? 'body'
       : 'first_comment') as GoalPayload['linkStrategy'],
     platforms: cleanGoalPlatforms(g.platforms),
+    skillIds: Array.isArray(g.skillIds) ? g.skillIds : [],
     isActive: g.isActive
   }))
 
@@ -523,6 +540,7 @@ export function GoalsClient({
     setCtas(ctaRows(goal.ctas))
     setLinkStrategy(goal.linkStrategy)
     setGoalPlatforms(goal.platforms)
+    setGoalSkillIds(goal.skillIds)
     setEditingGoalId(goal.id)
     setShowNewGoal(true)
     scrollToForm()
@@ -656,7 +674,7 @@ export function GoalsClient({
           {!isEditing && (
             <button
               type="button"
-              onClick={handleSuggest}
+              onClick={() => setSuggestOpen(true)}
               disabled={isSuggesting}
               data-tour="suggest-goals"
               aria-label={isSuggesting ? 'Suggesting goals' : 'Suggest Goals'}
@@ -722,8 +740,8 @@ export function GoalsClient({
         note="Saving creates a new goal. Your existing goals are not changed."
       />
 
-      {/* Suggested goals — picking one only fills the form */}
-      {suggestions && !isEditing && (
+      {/* Suggested goals: skills first, then the goals; picking one only fills the form */}
+      {suggestOpen && !isEditing && (
         <div className="border-border bg-surface space-y-4 rounded-xl border p-6">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -732,13 +750,15 @@ export function GoalsClient({
                 Suggested Goals
               </h2>
               <p className="text-muted mt-1 text-xs">
-                Based on your saved profile. Tick the ones you want and save
-                them together, or edit one first.
+                {suggestions
+                  ? 'Based on your saved profile and the skills below. Tick the ones you want and save them together, or edit one first.'
+                  : 'Built on your saved profile. Pick the skills they should follow, then click Suggest.'}
               </p>
             </div>
             <button
               type="button"
               onClick={() => {
+                setSuggestOpen(false)
                 setSuggestions(null)
                 setPickedSuggestions([])
               }}
@@ -748,6 +768,41 @@ export function GoalsClient({
               <X className="h-4 w-4" />
             </button>
           </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+            <SkillPicker
+              className="min-w-0 flex-1"
+              target={{
+                contentTypes: ['ideas'],
+                platforms: platforms.length > 0 ? platforms : [DEFAULT_PLATFORM_ID]
+              }}
+              value={suggestSkillIds}
+              onChange={setSuggestSkillIds}
+              disabled={isSuggesting}
+              defaultOpen={!suggestions}
+            />
+            <button
+              type="button"
+              onClick={() => void handleSuggest()}
+              // The tour's goals step is done once suggesting starts.
+              data-tour="suggest-goals-run"
+              disabled={isSuggesting || savingSuggestions}
+              className={cn(
+                'flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                suggestions
+                  ? 'border-border bg-surface text-foreground hover:bg-surface-hover border'
+                  : 'bg-accent hover:bg-accent-hover text-background shadow-sm'
+              )}
+            >
+              {isSuggesting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className={cn('h-3.5 w-3.5', suggestions && 'text-accent')} />
+              )}
+              {isSuggesting ? 'Suggesting…' : suggestions ? 'Suggest again' : 'Suggest'}
+            </button>
+          </div>
+          {suggestions && (
+          <>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {suggestions.map(s => {
               const picked = pickedSuggestions.includes(s.title)
@@ -853,6 +908,8 @@ export function GoalsClient({
                   : 'Save selected goals'}
             </button>
           </div>
+          </>
+          )}
         </div>
       )}
 
@@ -1050,6 +1107,33 @@ export function GoalsClient({
                   </Select>
                 </div>
               )}
+            </div>
+
+            {/* Not a FormField: a label around the picker would steal its clicks. */}
+            <div className="min-w-0">
+              <span className="text-foreground block text-sm font-medium">
+                Skills <span className="text-muted font-normal">(Optional)</span>
+              </span>
+              <span className="text-muted mt-0.5 block text-xs">
+                Every idea, post and blog for this goal follows the skills
+                ticked here. Always on skills are used anyway.
+              </span>
+              <SkillPicker
+                className="mt-2"
+                extraOnly
+                target={{
+                  contentTypes: [...SKILL_CONTENT_TYPES],
+                  platforms:
+                    goalPlatforms.length > 0
+                      ? goalPlatforms
+                      : platforms.length > 0
+                        ? platforms
+                        : [DEFAULT_PLATFORM_ID]
+                }}
+                value={goalSkillIds}
+                onChange={setGoalSkillIds}
+                disabled={isSubmitting}
+              />
             </div>
           </div>
 
@@ -1300,6 +1384,23 @@ export function GoalsClient({
                                 No CTA added
                               </span>
                             )}
+                            {(() => {
+                              const names = g.skillIds.flatMap(id => {
+                                const skill = skillLibrary.skills.find(
+                                  s => s.id === id && s.active
+                                )
+                                return skill ? [skill.name] : []
+                              })
+                              return names.length > 0 ? (
+                                <span
+                                  className="border-border text-muted inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs"
+                                  title={`Skills: ${names.join(', ')}`}
+                                >
+                                  <Sparkles className="text-accent h-3.5 w-3.5 shrink-0" />
+                                  <span className="truncate">{names.join(', ')}</span>
+                                </span>
+                              ) : null
+                            })()}
                           </div>
                           <p className="text-muted text-[11px] tabular-nums">
                             {usageLabel(usage[g.id])}
