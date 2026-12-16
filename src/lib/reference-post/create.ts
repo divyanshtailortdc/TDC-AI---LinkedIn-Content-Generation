@@ -1,3 +1,4 @@
+import type { SkillChoice } from '@/lib/skill-library'
 import 'server-only'
 
 import { db } from '@/db'
@@ -25,12 +26,15 @@ export async function createIdeaFromReference(input: {
   imageFormats: FormatId[]
   /** Of those, the ones set to "Carousel"; the rest get a single image. */
   carouselFormats: FormatId[]
+  /** The skills ticked in Create posts (SkillChoice), kept on the idea. */
+  skillIds?: SkillChoice
 }): Promise<{ ideaId: string; title: string }> {
   const { accountId, reference, formats, imageFormats, carouselFormats } = input
+  const skillIds = input.skillIds ?? null
   const platforms = platformsOf(formats)
   // Every active goal, newest first: the model picks the one it serves.
   const [ctx, image] = await Promise.all([
-    loadGenerationContext(accountId),
+    loadGenerationContext(accountId, { skills: skillIds }),
     downloadReferenceImage(reference.imageUrl)
   ])
   // Slides only where Create posts asked for them.
@@ -77,6 +81,7 @@ export async function createIdeaFromReference(input: {
         imageFormats,
         carouselFormats
       },
+      skillIds,
       status: 'approved',
       targetFormats: formats,
       formatFit: formats,

@@ -34,10 +34,16 @@ import {
 } from '../../context-blocks'
 import { CASUAL_TRUTH_RULES, casualStyleRules } from '../shared/casual-rules'
 import { renderIdeaEvidence } from '../shared/evidence'
+import {
+  partName,
+  regeneratePartTask,
+  type RegeneratePart
+} from '../shared/regenerate-part'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
+import { postContentTypes, renderSkillsBlock } from '@/lib/skill-library'
 import type { VariantDraft } from './schema'
 import { GOAL_HEADING } from '../post-drafting/prompt'
 
@@ -341,6 +347,15 @@ export function buildFormatPrompt(
     spec.structure === 'script'
       ? renderInsightsForVideo(ctx.platformInsights, spec.platform)
       : renderInsightsForDrafting(ctx.platformInsights?.[spec.platform], spec.platform)
+  // This format's skills: a video's script takes video skills, a post that
+  // is or may become a carousel takes carousel skills too.
+  const skills = renderSkillsBlock(ctx.skills, {
+    contentTypes: postContentTypes(
+      media?.mayChooseCarousel ? 'carousel' : media?.format,
+      { script: spec.structure === 'script' }
+    ),
+    platforms: [spec.platform]
+  })
 
   const lines = [
     `Write the ${spec.label} for this idea.`,
@@ -373,6 +388,7 @@ export function buildFormatPrompt(
     `- ${emojiRule(ctx, spec)}`,
     `- Links: ${linkRule(ctx, spec)}`,
     ...(visual ? [`- Media: ${visual}`] : []),
+    ...(skills ? ['', skills] : []),
     ...(siblingOpenings.length > 0
       ? [
           '',
@@ -438,25 +454,38 @@ export function buildRegeneratePrompt(
   instruction: string | null,
   siblingOpenings: string[] = [],
   approvedSiblings: ApprovedSibling[] = [],
-  media?: MediaPlan
+  media?: MediaPlan,
+  /** Only this part is written again; the rest stays as it is. */
+  part: RegeneratePart = 'post'
 ): string {
   const spec = FORMATS[formatId]
   const shown = renderVersion(formatId, current)
+  const task = regeneratePartTask(formatId, part, current)
   return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media)}
 
-The reviewer asked for a new version of this ${spec.label}.${
-    instruction
-      ? ' Keep what works and change what they ask for.'
-      : ' Write a genuinely different take: a different opening and a different example, with the same argument and evidence.'
+${
+    task
+      ? `The reviewer asked for a new ${partName(formatId, part)} for this ${spec.label}.`
+      : `The reviewer asked for a new version of this ${spec.label}.${
+          instruction
+            ? ' Keep what works and change what they ask for.'
+            : ' Write a genuinely different take: a different opening and a different example, with the same argument and evidence.'
+        }`
   }
 
 CURRENT VERSION
 ${shown}${
+    task
+      ? `
+
+${task}`
+      : ''
+  }${
     instruction
       ? `
 
 WHAT THE REVIEWER WANTS CHANGED — follow it, within the truth rules:
-${instruction}`
+${instruction}${task ? `\nIt is about the ${partName(formatId, part)}: change nothing else.` : ''}`
       : ''
   }`
 }

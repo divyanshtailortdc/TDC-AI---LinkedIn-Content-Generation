@@ -441,6 +441,11 @@ export interface DeriveMediaBriefInput {
    */
   platformLook?: { platform: string; description: string }
   /**
+   * The identity's skills for images (src/lib/skill-library), without a
+   * heading; absent when none applies.
+   */
+  imageSkills?: string
+  /**
    * How the picture is rendered: the reviewer's choice for this image, else
    * the brand theme's. Photorealistic when unset.
    */

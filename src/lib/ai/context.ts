@@ -21,6 +21,14 @@ import { getPlatform } from '@/lib/platforms'
 import { DEFAULT_FORMAT } from '@/lib/formats'
 import { insightsInUse, type InsightRow } from '@/lib/profile-insights/in-use'
 import { isOldNews } from '~/lib/intel/settings'
+import {
+  addGoalSkills,
+  chosenSkills,
+  cleanSkillChoice,
+  type SkillChoice,
+  type SkillRecord
+} from '@/lib/skill-library'
+import { listSkills } from '@/lib/skill-library/server'
 import { loadReviewHistory } from './review-history'
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import {
@@ -96,6 +104,11 @@ export async function loadGenerationContext(
     lintOnly?: boolean
     /** The platform the posts are for (a post's own); the default when absent. */
     platform?: string | null
+    /**
+     * The skills picked for this work (SkillChoice); null or absent for the
+     * identity's "always on" ones. lintOnly contexts carry none.
+     */
+    skills?: SkillChoice
   }
 ): Promise<GenerationContext> {
   const platform = getPlatform(options?.platform)
@@ -112,7 +125,8 @@ export async function loadGenerationContext(
     preferences,
     history,
     brand,
-    insightRows
+    insightRows,
+    skillLibrary
   ] = await Promise.all([
     db.query.accountsTable.findFirst({ where: eq(accountsTable.id, accountId) }),
     db.query.voiceConfigsTable.findFirst({
@@ -155,7 +169,8 @@ export async function loadGenerationContext(
     }),
     full ? loadReviewHistory(db, accountId) : EMPTY_HISTORY,
     full ? loadBrandTheme(accountId) : resolveBrandTheme(undefined),
-    full ? loadPlatformInsightRows(accountId) : []
+    full ? loadPlatformInsightRows(accountId) : [],
+    full ? loadSkillLibrary(accountId) : []
   ])
 
   if (!account) {
@@ -196,6 +211,14 @@ export async function loadGenerationContext(
         .filter(g => g.isActive)
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
 
+  // The work's skills, plus those picked on the goals it is written for. Only
+  // goals it names: without goalIds it is for no goal in particular.
+  const skills = addGoalSkills(
+    skillLibrary,
+    chosenSkills(skillLibrary, options?.skills),
+    options?.goalIds ? selectedGoals : []
+  )
+
   return {
     account,
     voice: voice ?? null,
@@ -217,7 +240,18 @@ export async function loadGenerationContext(
     brand,
     platform,
     // What its profiles showed, while they are still this identity's.
-    platformInsights: insightsInUse(insightRows, account)
+    platformInsights: insightsInUse(insightRows, account),
+    skills
+  }
+}
+
+/** The identity's skills; none when they cannot be read, so writing goes on. */
+async function loadSkillLibrary(accountId: string): Promise<SkillRecord[]> {
+  try {
+    return await listSkills(accountId)
+  } catch (error) {
+    console.error(`Could not read the skills of identity ${accountId}:`, error)
+    return []
   }
 }
 
@@ -226,13 +260,23 @@ export async function loadGenerationContext(
  * `lintOnly` as for loadGenerationContext.
  */
 export async function loadIdeaContext(
-  idea: Pick<Idea, 'id' | 'accountId' | 'goalId' | 'goalIds' | 'goalSnapshot'>,
-  options?: { lintOnly?: boolean; platform?: string | null }
+  idea: Pick<Idea, 'id' | 'accountId' | 'goalId' | 'goalIds' | 'goalSnapshot'> & {
+    skillIds?: Idea['skillIds']
+  },
+  options?: {
+    lintOnly?: boolean
+    platform?: string | null
+    /** Overrides the idea's own skills (Regenerate's picker). */
+    skills?: SkillChoice
+  }
 ): Promise<GenerationContext> {
   const ctx = await loadGenerationContext(idea.accountId, {
     goalIds: idea.goalIds?.length ? idea.goalIds : idea.goalId ? [idea.goalId] : [],
     lintOnly: options?.lintOnly,
-    platform: options?.platform
+    platform: options?.platform,
+    // The skills picked for its posts, else its run's (copied onto it).
+    skills:
+      options?.skills !== undefined ? options.skills : cleanSkillChoice(idea.skillIds)
   })
   return withIdeaGoal(ctx, idea)
 }

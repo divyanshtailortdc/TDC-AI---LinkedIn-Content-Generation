@@ -56,7 +56,7 @@ import {
   viewableImageUrl
 } from '~/lib/media/image-store'
 import type { LookExample } from '~/lib/media/learned-look'
-import type { PlatformId } from '~/lib/platforms'
+import { getPlatform, type PlatformId } from '~/lib/platforms'
 import type { RecentLook } from '~/lib/visual-examples/recent'
 import {
   loadLookExamples,
@@ -176,7 +176,11 @@ export async function buildCarouselRows(input: {
         platform,
         brand: input.brand,
         caption: input.caption,
-        context: buildMediaBriefContext(input.ctx, input.idea),
+        // The carousel's own platform, so its image skills are that platform's.
+        context: buildMediaBriefContext(
+          { ...input.ctx, platform: getPlatform(platform) },
+          input.idea
+        ),
         accountName: input.ctx.account.name,
         direction: input.instruction,
         // Written again, the post's own carousel is not counted as another post's.

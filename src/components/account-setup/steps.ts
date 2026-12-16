@@ -4,6 +4,7 @@ import {
   Mic,
   Play,
   SlidersHorizontal,
+  Sparkles,
   Target,
   User,
   type LucideIcon
@@ -68,6 +69,16 @@ export const SETUP_STEPS: SetupStep[] = [
     icon: SlidersHorizontal,
     title: 'Preferences',
     description: 'What gets written, how it sounds, and what to avoid.'
+  },
+  {
+    key: 'skills',
+    label: 'Skills',
+    path: '/skills',
+    icon: Sparkles,
+    title: 'Skills',
+    description:
+      'Your own rules for the AI: pick them when you write or regenerate, or keep them always on.',
+    optional: true
   },
   {
     key: 'runs',

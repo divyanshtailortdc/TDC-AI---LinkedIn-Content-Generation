@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Sparkles,
   Target,
   Trash2,
   type LucideIcon
@@ -103,6 +104,11 @@ const VERBS: Record<
     icon: Target,
     running: 'Checking your goals',
     done: 'Checked your goals'
+  },
+  listSkills: {
+    icon: Sparkles,
+    running: 'Checking your skills',
+    done: 'Checked your skills'
   },
   listIdeas: {
     icon: Lightbulb,

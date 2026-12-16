@@ -18,6 +18,7 @@ import {
   buildInstructions,
   postStyleBlock,
   renderAnalysis,
+  renderMediaPostSkills,
   renderPlatformBlock,
   styleOf
 } from './prompt'
@@ -170,6 +171,7 @@ export function buildRewritePrompt(
 ): string {
   const { kind, draft, part } = input
   const instruction = input.instruction?.trim()
+  const skills = renderMediaPostSkills(ctx, [draft.platform])
   return [
     `The author uploaded this ${kind} and a post was written from it for the platform below.`,
     '',
@@ -188,6 +190,7 @@ export function buildRewritePrompt(
       styleOf(input.analysis)
     ),
     '',
+    ...(skills ? [skills, ''] : []),
     'THE POST AS IT STANDS',
     renderPost(draft),
     '',

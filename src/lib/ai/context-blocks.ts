@@ -23,6 +23,7 @@ import { parseAccountType } from '@/lib/identity-profile'
 import { goalActionsOf, goalCtasOf, type GoalCta } from '@/lib/goal-ctas'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
+import type { ActiveSkill } from '@/lib/skill-library'
 import {
   goalServes,
   isCasualStyle,
@@ -233,6 +234,13 @@ export interface GenerationContext {
    * them, means nothing was learned there: prompts read as they did before.
    */
   platformInsights?: PlatformInsights
+  /**
+   * The identity's skills this generation uses (src/lib/skill-library): its
+   * "always on" ones, or those picked for the work. Each prompt keeps those
+   * for its content and platform (renderSkillsBlock); absent or empty,
+   * prompts read as they did before skills existed.
+   */
+  skills?: ActiveSkill[]
 }
 
 /**
@@ -647,6 +655,7 @@ export function withIdeaGoal(
           accountId: idea.accountId,
           // The copy does not keep them; drafting does not read them.
           platforms: [],
+          skillIds: [],
           isActive: false,
           createdAt: new Date(0),
           updatedAt: new Date(0)

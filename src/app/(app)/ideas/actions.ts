@@ -65,6 +65,7 @@ export async function draftSelectedIdeas(options: {
   formats?: string[]
   imageFormats?: string[]
   carouselFormats?: string[]
+  skillIds?: string[] | null
 }) {
   const user = await requireUser()
   try {

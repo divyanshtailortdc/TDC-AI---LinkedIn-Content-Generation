@@ -18,6 +18,7 @@ import {
   type FaqItem,
   type SearchIntent
 } from './types'
+import { cleanSkillChoice } from '@/lib/skill-library'
 
 /**
  * What the browser may send for blogs, validated and normalized. A server
@@ -194,7 +195,10 @@ const CreateBlogSchema = z.object({
   kind: z.enum(BLOG_KINDS, { message: 'Choose a blog post or an article.' }),
   ideaId: optionalId,
   goalId: optionalId,
-  brief: BlogBriefSchema
+  brief: BlogBriefSchema,
+  // The skills ticked in the form (SkillChoice); absent or null: the
+  // identity's "always on" ones.
+  skillIds: z.unknown().optional().transform(value => cleanSkillChoice(value))
 })
 
 export type CreateBlogInput = {
@@ -203,6 +207,7 @@ export type CreateBlogInput = {
   ideaId: string | null
   goalId: string | null
   brief: BlogBrief
+  skillIds: string[] | null
 }
 
 export function parseCreateInput(
