@@ -42,7 +42,9 @@ export const GoalPayloadSchema = z.object({
     .default([]),
   linkStrategy: z.enum(['body', 'first_comment']),
   // The platforms its posts go on; empty is every platform. Absent keeps them.
-  platforms: z.array(z.string().max(20)).max(20).optional()
+  platforms: z.array(z.string().max(20)).max(20).optional(),
+  // The skills picked for it, on top of the always-on ones. Absent keeps them.
+  skillIds: z.array(z.string().max(64)).max(50).optional()
 })
 
 export const PreferencesPayloadSchema = z.object({

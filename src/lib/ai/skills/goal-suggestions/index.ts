@@ -1,6 +1,8 @@
 import 'server-only'
 
+import { renderSkillsBlock, type SkillTarget } from '@/lib/skill-library'
 import { styleMixFor, type GenerationContext } from '../../context'
+import { platformOf } from '../../context-blocks'
 import { runSkill } from '../../run-skill'
 import { collectAllowedUrls, keepValidSuggestions } from './guard'
 import { buildPrompt, goalProfile, INSTRUCTIONS, profileShowsPosts } from './prompt'
@@ -21,9 +23,22 @@ export class GoalSuggestionError extends Error {
 }
 
 /**
+ * The identity's skills a goal suggestion follows: those for ideas, which
+ * goals steer, on the platforms the identity posts on.
+ */
+export function goalSkillTarget(ctx: GenerationContext): SkillTarget {
+  const platforms = ctx.prefs.channels?.platforms ?? []
+  return {
+    contentTypes: ['ideas'],
+    platforms: platforms.length > 0 ? platforms : [platformOf(ctx).id]
+  }
+}
+
+/**
  * Skill: the account's saved profile (offerings, audience) in, a few
  * goals out. Nothing is written: the user picks one, it fills the New Goal
- * form, and only Save creates it.
+ * form, and only Save creates it. The skills picked for it (ctx.skills,
+ * loaded by the caller) are followed where they bear on goals.
  */
 export async function suggestGoals(
   ctx: GenerationContext
@@ -57,7 +72,8 @@ export async function suggestGoals(
       allowedUrls: [...allowedUrls.values()],
       objectives,
       style,
-      learned: profileShowsPosts(ctx)
+      learned: profileShowsPosts(ctx),
+      skills: renderSkillsBlock(ctx.skills, goalSkillTarget(ctx))
     }),
     schema: GoalSuggestionsModelSchema,
     timeoutMs: MODEL_TIMEOUT_MS,

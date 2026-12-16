@@ -62,7 +62,8 @@ export const DOC_ICONS = {
   wrench: Wrench,
   help: CircleHelp,
   sparkles: Sparkles,
-  graduation: GraduationCap
+  graduation: GraduationCap,
+  skills: GraduationCap
 } satisfies Record<string, LucideIcon>
 
 export type DocIconName = keyof typeof DOC_ICONS

@@ -27,6 +27,8 @@ import type { ReadableStream as NodeWebStream } from 'node:stream/web'
 import { env } from '@/env'
 import { writeMediaPosts, type MediaAnalysis } from '~/lib/ai/skills/media-post'
 import { withAiSpend } from '~/lib/ai/spend'
+import { skillsUsedFor, type SkillChoice } from '~/lib/skill-library'
+import { loadChosenSkills } from '~/lib/skill-library/server'
 import { EMPTY_USAGE } from '~/lib/ai/usage'
 import {
   canStoreUploads,
@@ -441,6 +443,8 @@ export async function analyzeUpload(
     notes: string
     /** The goal the posts serve; null for none (see ./goal). */
     goalId: string | null
+    /** The skills picked (SkillChoice); null for the "always on" ones. */
+    skillIds?: SkillChoice
   },
   abortSignal?: AbortSignal
 ): Promise<AnalyzeResult> {
@@ -455,7 +459,7 @@ export async function analyzeUpload(
   }
 
   // The author's details load while the media is read.
-  const context = loadMediaContext(accountId, input.goalId)
+  const context = loadMediaContext(accountId, input.goalId, input.skillIds ?? null)
   context.catch(() => {})
 
   let facts: UploadFacts
@@ -646,6 +650,11 @@ export async function createPostsFromUpload(
     posts: MediaPostDraft[]
     approved: boolean
     /**
+     * The skills the posts were written with (SkillChoice, as the writing
+     * was asked for): saved on each post as "Written with".
+     */
+    skillIds?: SkillChoice
+    /**
      * The size and length the look at it found (analyzeUpload), as the
      * browser sends them back: shown with the post, never used to publish
      * it, so they are not read again (that would deploy ffmpeg with the page).
@@ -670,6 +679,7 @@ export async function createPostsFromUpload(
       ? { width, height, durationSeconds: size(input.media.durationSeconds) }
       : null
 
+  const skills = await loadChosenSkills(accountId, input.skillIds ?? null)
   const created: CreatedMediaPost[] = []
   const now = new Date()
   for (const post of input.posts) {
@@ -722,6 +732,10 @@ export async function createPostsFromUpload(
           // A Short is a video by its format; every other post says so.
           mediaFormat:
             upload.kind === 'image' ? 'image' : isScript ? null : 'video',
+          skillsUsed: skillsUsedFor(skills, {
+            contentTypes: ['post'],
+            platforms: [post.platform]
+          }),
           status: input.approved ? 'approved' : 'draft',
           approvedAt: input.approved ? now : null
         })

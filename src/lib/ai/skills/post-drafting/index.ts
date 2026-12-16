@@ -6,6 +6,7 @@ import type { GenerationContext } from '../../context'
 import { runSkill, SkillError } from '../../run-skill'
 import type { CallUsage } from '../../usage'
 import { splitForCache } from '../../cache-breakpoints'
+import type { RegeneratePart } from '../shared/regenerate-part'
 import { isCompleteDraft, withoutRepeatedHook } from './guard'
 import {
   buildInstructions,
@@ -29,6 +30,8 @@ export interface RegenerateRequest {
   }
   /** The reviewer's words; null for "just another take". */
   instruction: string | null
+  /** Only this part is kept from what is written; absent for the whole post. */
+  part?: RegeneratePart
 }
 
 /**
@@ -89,7 +92,8 @@ export async function writeDraft(
             regenerate.current,
             regenerate.instruction,
             input.mediaFormat,
-            input.mediaFixed
+            input.mediaFixed,
+            regenerate.part
           )
         : buildPrompt(input.ctx, input.idea, input.mediaFormat, input.mediaFixed),
     schema: DraftGenerationSchema,

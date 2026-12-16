@@ -53,6 +53,8 @@ import { useDraftingPoll } from './use-drafting-poll'
 
 type ClientIdeaData = IdeaCardData & {
   accountId: string
+  /** The skills picked when the idea was made (SkillChoice). */
+  skillIds?: unknown
   runId?: string | null
   runCreatedAt?: Date | string | null
   /** The identity's name when the run started. */
@@ -144,6 +146,7 @@ export function IdeasClient({
     formats: FormatId[]
     imageFormats: FormatId[]
     carouselFormats: FormatId[]
+    skillIds: string[] | null
   } | null>(null)
   // Opened from the Posts page: the address drops ?similar=1, so a reload
   // or Back does not open it again.
@@ -161,6 +164,8 @@ export function IdeasClient({
   const imageFormatsRef = useRef<FormatId[] | undefined>(undefined)
   // Of those, the ones set to "Carousel"; the rest get a single image.
   const carouselFormatsRef = useRef<FormatId[] | undefined>(undefined)
+  // The skills ticked in Create posts, kept for Try again too.
+  const skillIdsRef = useRef<string[] | null | undefined>(undefined)
   const [ideas, setIdeas] = useState<ClientIdeaData[]>(initialIdeas)
   // The server sends a new page after every action here (each revalidates
   // /ideas) and on each page or filter change. It replaces the local copy,
@@ -520,7 +525,8 @@ export function IdeasClient({
         ideaIds: targetIds,
         formats,
         imageFormats: formats ? imageFormatsRef.current : undefined,
-        carouselFormats: formats ? carouselFormatsRef.current : undefined
+        carouselFormats: formats ? carouselFormatsRef.current : undefined,
+        skillIds: formats ? skillIdsRef.current : undefined
       })
       if (res.success) {
         tickMany(targetIds, false)
@@ -675,7 +681,8 @@ export function IdeasClient({
         reference: job.reference,
         formats: job.formats,
         imageFormats: job.imageFormats,
-        carouselFormats: job.carouselFormats
+        carouselFormats: job.carouselFormats,
+        skillIds: job.skillIds
       })
       if (res.success) {
         markDataChanged()
@@ -785,18 +792,36 @@ export function IdeasClient({
         ? selection
         : selectedToDraft
   const dialogPosts = `${dialogTargetIds.length} post${dialogTargetIds.length === 1 ? '' : 's'}`
+  // The skills picked for those ideas (as their run was started), ticked at
+  // first so drafting keeps them; none picked: the picker's own defaults.
+  const dialogSkillIds = (() => {
+    const picked = dialogTargetIds.flatMap(id => {
+      const skillIds = ideas.find(idea => idea.id === id)?.skillIds
+      return Array.isArray(skillIds) ? skillIds : []
+    })
+    return picked.length > 0 ? [...new Set(picked)] : null
+  })()
   const confirmCreate = (
     formats: FormatId[],
     imageFormats: FormatId[],
-    carouselFormats: FormatId[]
+    carouselFormats: FormatId[],
+    skillIds: string[] | null
   ) => {
     const open = createDialog
     setCreateDialog(null)
     imageFormatsRef.current = imageFormats
     carouselFormatsRef.current = carouselFormats
+    // Null (no skill could be offered) leaves each idea's own.
+    skillIdsRef.current = skillIds ?? undefined
     // Not awaited: drafting shows its own progress.
     if (open?.kind === 'similar')
-      void startSimilar({ reference: open.reference, formats, imageFormats, carouselFormats })
+      void startSimilar({
+        reference: open.reference,
+        formats,
+        imageFormats,
+        carouselFormats,
+        skillIds
+      })
     else if (open?.kind === 'single') void draftSingle(open.id, formats)
     else if (open?.kind === 'approve') void handleApproveSelectedAndDraft(formats)
     else void handleDraftSelected(formats)
@@ -1230,6 +1255,7 @@ export function IdeasClient({
               ? `Approve and create ${dialogPosts}`
               : `Create ${dialogPosts}`
           }
+          initialSkillIds={dialogSkillIds}
           description={
             createDialog.kind === 'approve'
               ? `The ${selectedProposed.length} selected idea${selectedProposed.length === 1 ? ' still to review is' : 's still to review are'} approved first. Choose where the posts go and what type of post to write. Ideas you did not select are left alone.`

@@ -26,6 +26,7 @@ import { FAILED_MEDIA_STATUS } from '@/lib/media/plan-record'
 import { LOAD_BATCH_SIZE, pageOf } from '@/lib/pagination'
 import { summarizePostUsage } from '@/lib/post-usage'
 import type { PlatformId } from '@/lib/platforms'
+import { cleanSkillUses } from '@/lib/skill-library'
 import { and, count, desc, eq, inArray, isNotNull, isNull, max, ne, sql, sum, type SQL } from 'drizzle-orm'
 import type { PostDetail } from './posts-client'
 
@@ -65,6 +66,7 @@ export async function loadPostsPage(
     formatId: postDraftsTable.formatId,
     payload: postDraftsTable.payload,
     mediaFormat: postDraftsTable.mediaFormat,
+    skillsUsed: postDraftsTable.skillsUsed,
     ideaId: postDraftsTable.ideaId,
     accountName: accountsTable.name,
     accountHeadline: accountsTable.headline,
@@ -343,6 +345,7 @@ export async function loadPostsPage(
       formatId: draft.formatId,
       payload: (draft.payload as Record<string, unknown> | null) ?? null,
       mediaFormat: draft.mediaFormat ?? null,
+      skillsUsed: cleanSkillUses(draft.skillsUsed),
       slideCount: slidesByDraft.get(draft.id) ?? 0,
       ideaId: draft.ideaId,
       ideaFormats: draft.ideaId ? (formatsByIdea.get(draft.ideaId) ?? []) : [],

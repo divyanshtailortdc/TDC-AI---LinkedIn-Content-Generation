@@ -21,6 +21,7 @@ import {
   hasGoalTitle
 } from '@/lib/goal-titles'
 import { idSchema } from '@/lib/ids'
+import { cleanSkillChoice, type SkillChoice } from '@/lib/skill-library'
 import {
   AccountIdSchema,
   GoalPayloadSchema,
@@ -40,6 +41,8 @@ export type GoalPayload = {
   ctas: Array<{ action: string; url?: string | null }>
   linkStrategy: 'body' | 'first_comment'
   platforms?: string[]
+  /** Skills every piece for this goal uses; absent keeps the saved ones. */
+  skillIds?: string[]
 }
 
 const GoalIdSchema = idSchema('Invalid goal identifier')
@@ -61,7 +64,9 @@ export function toGoalColumns(payload: GoalPayload) {
       : 'first_comment') as GoalPayload['linkStrategy'],
     ...(payload.platforms
       ? { platforms: cleanGoalPlatforms(payload.platforms) }
-      : {})
+      : {}),
+    // Ids from another identity are never used: a call picks from its own.
+    ...(payload.skillIds ? { skillIds: cleanSkillChoice(payload.skillIds) ?? [] } : {})
   }
 }
 
@@ -279,14 +284,20 @@ export async function deleteGoalsForActor(
 
 export async function suggestGoalsForActor(
   actor: ActorContext,
-  options?: { spendSource?: AiSpendSource }
+  options?: {
+    spendSource?: AiSpendSource
+    /** The skills ticked for these suggestions; null for the always-on ones. */
+    skills?: SkillChoice
+  }
 ): Promise<
   | { success: true; suggestions: GoalSuggestion[] }
   | { success: false; error: string }
 > {
   try {
     await requireOwnedAccount(actor.userId, actor.accountId)
-    const ctx = await loadGenerationContext(actor.accountId)
+    const ctx = await loadGenerationContext(actor.accountId, {
+      skills: options?.skills ?? null
+    })
     const suggestions = await withAiSpend(
       {
         source: options?.spendSource ?? 'identity',

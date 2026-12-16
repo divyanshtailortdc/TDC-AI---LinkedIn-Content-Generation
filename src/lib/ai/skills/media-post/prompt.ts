@@ -27,6 +27,7 @@ import { renderExemplars } from '../post-drafting/prompt'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { featureGroups } from './features'
+import { renderSkillsBlock, type SkillContentType } from '@/lib/skill-library'
 import type { MediaAnalysis, MediaImpact, PostStyle } from './schema'
 
 /** What the model is told about the file it is looking at. */
@@ -847,6 +848,23 @@ export function renderAnalysis(
     .join('\n')
 }
 
+/**
+ * The identity's skills for posts on these platforms, once per request
+ * however many platforms it writes for; a skill for only some of them says
+ * which. In the prompt, not the cached instructions: the skills picked
+ * differ from one writing to the next. Empty when none applies.
+ */
+export function renderMediaPostSkills(
+  ctx: GenerationContext,
+  platforms: PlatformId[],
+  contentTypes: SkillContentType[] = ['post']
+): string {
+  return renderSkillsBlock(ctx.skills, {
+    contentTypes,
+    platforms: Array.from(new Set(platforms))
+  })
+}
+
 /** The author's notes, or that there are none. */
 function renderNotes(notes: string): string {
   return notes.trim()
@@ -866,6 +884,12 @@ export function buildPrompt(
   const { media } = input
   const describe = describeMedia(media)
   const transcript = media.set ? '' : renderTranscript(media)
+  // A short video's moments are its script: video skills apply to them.
+  const skills = renderMediaPostSkills(
+    ctx,
+    input.targets.map(t => t.platform),
+    media.reel ? ['post', 'video'] : ['post']
+  )
 
   return [
     'MEDIA',
@@ -882,6 +906,7 @@ export function buildPrompt(
       .map(t => renderPlatformBlock(ctx, t.platform, t.formatId, media.kind))
       .join('\n\n'),
     '',
+    ...(skills ? [skills, ''] : []),
     transcript
       ? 'Fill "analysis" first, from the media and what is said in it: "spoken" from the transcript, ending with "message": what the media is for, why it matters to the audience\'s business, every feature it demonstrates (each with the frames it is in, empty frames for one only said, not shown, its benefit, its value to the business, its rank and its group) and what they add up to. Then the posts, written from that analysis rather than from the order of the media. In each post, write "angle" before the hook: its own take on the video\'s message, not the video\'s order.'
       : 'Fill "analysis" first, from the media alone (leave "spoken" empty: nothing said in it is known), ending with "message": what the media is for, why it matters to the audience\'s business, every feature it demonstrates (each with the frames it is in, its benefit, its value to the business, its rank and its group) and what they add up to. Then the posts, written from that analysis rather than from the order of the media. In each post, write "angle" before the hook.',
@@ -1013,6 +1038,10 @@ export function buildWritePrompt(
 ): string {
   const researched = (input.analysis.research ?? []).length > 0
   const style = styleOf(input.analysis)
+  const skills = renderMediaPostSkills(
+    ctx,
+    input.targets.map(t => t.platform)
+  )
   return [
     'THE VIDEO, AS UNDERSTOOD (you do not see it or hear it: write from this)',
     renderAnalysis(input.analysis, { includeTranscript: false }),
@@ -1033,6 +1062,7 @@ export function buildWritePrompt(
       )
       .join('\n\n'),
     '',
+    ...(skills ? [skills, ''] : []),
     'GENERATION WORKFLOW',
     'Follow this strategist workflow for each platform:',
     '1. Ground the post in the video\'s core message, objective, visual demonstrations/actions, and spoken meaning.',
@@ -1149,6 +1179,10 @@ export function buildFixPrompt(
   problems: string[][]
 ): string {
   const style = styleOf(input.analysis)
+  const skills = renderMediaPostSkills(
+    ctx,
+    drafts.map(d => d.platform)
+  )
   return [
     `These posts were written for the ${input.kind} described below, and each failed some checks. Rewrite each one so that every problem listed for it is fixed, keeping its point, its voice and the details that tie it to the ${input.kind}, and following every rule above. Return one post per platform, with "platform" set to the id given.`,
     '',
@@ -1186,6 +1220,7 @@ export function buildFixPrompt(
           })
         ].join('\n')
       )
-      .join('\n\n')
+      .join('\n\n'),
+    ...(skills ? ['', skills] : [])
   ].join('\n')
 }

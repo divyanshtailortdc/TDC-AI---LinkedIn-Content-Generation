@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { cleanSkillChoice } from '@/lib/skill-library'
 import { db } from '@/db'
 import {
   feedbackTable,
@@ -31,6 +32,7 @@ import {
 } from '@/lib/formats'
 import { isUuid } from '@/lib/ids'
 import { inKnownFormat } from '@/lib/known-formats'
+import { isMediaPostPart } from '@/lib/media-upload/drafts'
 import { REVIEWER_URL_SOURCE } from '@/lib/media/media-source'
 import { replaceActiveMedia } from '@/lib/media/replace-media'
 import { getPlatform, type PlatformId } from '@/lib/platforms'
@@ -332,9 +334,16 @@ export async function regeneratePostForActor(
   actor: ActorContext,
   draftId: string,
   instruction?: string | null,
-  spendSource: AiSpendSource = 'posts'
+  spendSource: AiSpendSource = 'posts',
+  /** The skills picked in Regenerate (SkillChoice); absent for the idea's own. */
+  skillIds?: unknown,
+  /** The hook, the body or the whole post (the default). */
+  part: unknown = 'post'
 ) {
   if (!isUuid(draftId)) throw new Error('Draft not found')
+  if (!isMediaPostPart(part)) {
+    throw new Error('Choose the hook, the body or the entire post.')
+  }
   const wanted = typeof instruction === 'string' ? instruction.trim() : ''
   if (wanted.length > MAX_INSTRUCTION_CHARS) {
     throw new Error(
@@ -343,7 +352,14 @@ export async function regeneratePostForActor(
   }
   await withAiSpend(
     { source: spendSource, userId: actor.userId, accountId: actor.accountId, draftId },
-    () => regenerateDraft(actor.accountId, draftId, wanted || null)
+    () =>
+      regenerateDraft(
+        actor.accountId,
+        draftId,
+        wanted || null,
+        skillIds === undefined ? undefined : cleanSkillChoice(skillIds),
+        part
+      )
   )
 }
 

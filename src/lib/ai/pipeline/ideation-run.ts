@@ -1,3 +1,4 @@
+import { cleanSkillChoice } from '@/lib/skill-library'
 import { db } from '@/db'
 import { loadMeaningHistory } from '../review-history'
 import {
@@ -332,8 +333,11 @@ async function researchAndIdeate(
   signal: AbortSignal
 ): Promise<ResearchIdeateResult> {
   const runId = run.id
+  // The skills picked for the run; its ideas keep them for their posts.
+  const skillChoice = cleanSkillChoice(run.skillIds)
   const baseCtx = await loadGenerationContext(run.accountId, {
-    goalIds: goalIdsOfRun(run)
+    goalIds: goalIdsOfRun(run),
+    skills: skillChoice
   })
   // The platforms this run plans for: its own, or every format the identity
   // drafts. Null for an identity on LinkedIn alone, whose runs are unchanged.
@@ -903,6 +907,7 @@ async function researchAndIdeate(
         risks: idea.risks || [],
         status: 'proposed',
         formatFit: idea.formatFit ?? [],
+        skillIds: skillChoice,
         targetFormats: initialTargetFormats({
           enabled: enabledFormats,
           fit: cleanFormats(idea.formatFit),
