@@ -82,8 +82,10 @@ export function IdeaVersions({
         className
       )}
     >
+      {/* "Platforms", not "Versions": those are the numbered versions of
+          one post's text (the version switcher). */}
       <span className="text-muted mr-1 text-xs font-semibold tracking-wider uppercase">
-        Versions
+        Platforms
       </span>
       {versions.map(version => {
         const active = version.id === post.id

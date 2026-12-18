@@ -141,6 +141,7 @@ import {
   type PreferenceStatus,
   type SignalOutcome
 } from '../lib/learning/types'
+import type { VersionMedia, VersionSource } from '../lib/post-version-meta'
 import { authUsersTable } from './auth-schema'
 
 export * from './auth-schema'
@@ -1163,6 +1164,11 @@ export const postDraftsTable = pgTable('post_drafts', {
   // The skills its current text was written with ("Written with"); null
   // for text written before skills existed.
   skillsUsed: jsonb('skills_used').$type<SkillUse[] | null>(),
+  // Which version of its text (post_revisions.number) the post holds: the
+  // one approved, scheduled and published. Not always the newest, once an
+  // earlier one is put back in use. Version 1 is saved there the first
+  // time the text changes (src/lib/post-revisions.ts).
+  versionNumber: integer('version_number').default(1).notNull(),
   ...commonFieldDefs.dates
 },
   table => [
@@ -1199,26 +1205,40 @@ export const postVariantsTable = pgTable('post_variants', {
 )
 
 // ---------------------------------------------------------------------------
-// 12b. Post Revisions (1:N with PostDraft) — earlier versions of a post's text
+// 12b. Post Revisions (1:N with PostDraft) — the versions of a post's text
 // ---------------------------------------------------------------------------
 
 /**
- * A version of a post's text that was replaced, kept so it can be restored:
- * saved just before an edit, a regenerate or a restore overwrites it. The
- * post row always holds the current version.
+ * One version of a post's text (Version 1, 2, 3…), never changed once saved.
+ * The post row holds a copy of the one in use (post_drafts.version_number).
+ *
+ * Rows from before versions could be switched (source null) were saved just
+ * before an edit, a regenerate or a restore replaced them: `replaced_by` and
+ * `instruction` describe what replaced them, i.e. how the next version was
+ * made. Newer rows describe themselves: `source`, `instruction`, `based_on`.
  */
 export const postRevisionsTable = pgTable(
   'post_revisions',
   {
     id: commonFieldDefs.id(),
     draftId: uuid('draft_id')
-      .notNull()    
+      .notNull()
       .references(() => postDraftsTable.id, { onDelete: 'cascade' }),
     // 1, 2, 3… per post, oldest first.
     number: integer('number').notNull(),
-    // What replaced it: 'user_edit' | 'regenerate' | 'restore'.
-    replacedBy: varchar('replaced_by', { length: 20 }).notNull(),
-    // What the reviewer asked for when regenerating, if anything.
+    // Older rows only: what replaced it ('user_edit' | 'regenerate…' |
+    // 'restore'). Null on rows saved since versions can be switched.
+    replacedBy: varchar('replaced_by', { length: 20 }),
+    // How this version was made; null on older rows (see above).
+    source: varchar('source', { length: 20 }).$type<VersionSource>(),
+    // The version it was made from (an edit of Version 2 is based on 2).
+    basedOn: integer('based_on'),
+    // The versions picked to write it from, when several were combined
+    // (Generate from versions); null otherwise.
+    fromVersions: integer('from_versions').array(),
+    // What the reviewer asked for when regenerating, if anything: on newer
+    // rows the request that wrote this version, on older rows the one that
+    // replaced it.
     instruction: text('instruction'),
     hook: text('hook').notNull(),
     body: text('body').notNull(),
@@ -1229,6 +1249,9 @@ export const postRevisionsTable = pgTable(
     charCount: integer('char_count').default(0).notNull(),
     // The skills this version was written with, as the post had them.
     skillsUsed: jsonb('skills_used').$type<SkillUse[] | null>(),
+    // The image, video or slides the post had when this version was made.
+    // Media is shared by all versions; this is a record, not a link.
+    media: jsonb('media').$type<VersionMedia | null>(),
     createdAt: commonFieldDefs.dates.createdAt
   },
   table => [

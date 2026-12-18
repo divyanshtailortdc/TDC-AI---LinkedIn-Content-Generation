@@ -54,15 +54,19 @@ import {
   hasLivePublication
 } from '@/lib/publishing/publication-queries'
 import {
-  findRevision,
+  createVersion,
+  ensureVersionSaved,
+  findVersion,
+  loadPickedVersions,
   lockPost,
-  saveRevision,
+  rewriteHow,
   type ReplacedBy
 } from '@/lib/post-revisions'
 import {
   regeneratesByPart,
   type RegeneratePart
 } from '../skills/shared/regenerate-part'
+import { pickedVersionText } from '../skills/shared/picked-versions'
 import { harvestSignals } from '@/lib/learning/harvest'
 import {
   collectBannedWords,
@@ -70,7 +74,8 @@ import {
   platformOf,
   recentCtasOf,
   resolveLinkPlacement,
-  styleFor
+  styleFor,
+  withoutPost
 } from '../context'
 import { refreshRunTotals } from '../run-accounting'
 import {
@@ -99,8 +104,11 @@ import {
   earlierPostsOf,
   postVariety,
   varietyLintOptions,
-  withRepeat
+  withRepeat,
+  type RepeatCheck
 } from '../variety'
+import { editMergedPost } from '../skills/merge-edit'
+import { addUsage } from '../usage'
 import {
   cleanSkillUses,
   mergeSkillUses,
@@ -279,6 +287,46 @@ interface PreparedPost {
 const blockingCount = (findings: LintFinding[]) =>
   findings.filter(f => f.severity === 'error' && !f.passed).length
 
+const failedCount = (findings: LintFinding[]) => findings.filter(f => !f.passed).length
+
+/**
+ * Generate from versions: the merged post's last edit (../skills/merge-edit),
+ * which takes out what it says twice. Checked again as the post now reads,
+ * and kept only when the checks find no more wrong with it than before;
+ * otherwise the post stays as written. Nothing happens for other posts.
+ */
+async function editFromVersions<
+  D extends { hook: string; body: string; cta?: string | null }
+>(
+  options: PrepareOptions,
+  ctx: GenerationContext,
+  formatId: FormatId,
+  written: { draft: D; lintFindings: LintFinding[]; repeat: RepeatCheck },
+  recheck: (draft: D) => Promise<{ lintFindings: LintFinding[]; repeat: RepeatCheck }>
+): Promise<typeof written & { edited: boolean; usage: CallUsage }> {
+  if (!options.regenerate?.versions?.length) {
+    return { ...written, edited: false, usage: EMPTY_USAGE }
+  }
+  const { text, usage } = await editMergedPost({ ctx, formatId, text: written.draft })
+  if (!text) return { ...written, edited: false, usage }
+  const draft: D = {
+    ...written.draft,
+    hook: text.hook,
+    body: text.body,
+    // A post without an ask keeps its empty value as it was (null or '').
+    cta: written.draft.cta ? text.cta : written.draft.cta
+  }
+  const checked = await recheck(draft)
+  if (
+    blockingCount(checked.lintFindings) > blockingCount(written.lintFindings) ||
+    failedCount(checked.lintFindings) > failedCount(written.lintFindings)
+  ) {
+    console.warn('The edit of the merged post failed more checks; keeping it as written.')
+    return { ...written, edited: false, usage }
+  }
+  return { draft, ...checked, edited: true, usage }
+}
+
 /**
  * Markdown the linter blocks on is taken out in code before any revision:
  * a model redraft for it is a whole second post at full price. Kept only
@@ -308,8 +356,24 @@ function clearMarkdown<
  */
 const reviewerTexts = (options: PrepareOptions): string[] => [
   options.regenerate?.instruction ?? '',
+  ...pickedTexts(options),
   ...(options.approvedSiblings ?? []).map(s => s.text)
 ]
+
+/**
+ * Generate from versions: the post's own earlier texts, edits included. The
+ * new version keeps their facts, so the checks read them as the author's
+ * (LintOptions.ownTexts).
+ */
+const pickedTexts = (options: PrepareOptions): string[] =>
+  (options.regenerate?.versions ?? []).map(pickedVersionText)
+
+/**
+ * A rewrite the reviewer steered, by saying what to change or by picking
+ * versions to write from: it is not asked for another opening style.
+ */
+const steeredRewrite = (options: PrepareOptions): boolean =>
+  Boolean(options.regenerate?.instruction || options.regenerate?.versions?.length)
 
 /** How a post is prepared: from scratch, or as a new version of one. */
 interface PrepareOptions {
@@ -536,8 +600,10 @@ async function prepareLinkedInPost(
   const linkSources = collectLinkSources(ctx, idea, reviewerTexts(options))
   const platform = platformOf(ctx).id
   const variety = varietyLintOptions(ctx, platform, { ideaId: idea.id })
+  const ownTexts = pickedTexts(options)
   const lintOptions = (d: DraftGenerationResult): LintOptions => ({
     ...buildPostLintOptions(ctx, idea, d),
+    ownTexts,
     linkSources,
     recentCtas,
     ...variety,
@@ -560,7 +626,9 @@ async function prepareLinkedInPost(
     try {
       const revision = await writeDraft(
         { ctx, idea, mediaFormat, mediaFixed: true },
-        { previous: draft, failedChecks: blocking.map(f => f.message) }
+        { previous: draft, failedChecks: blocking.map(f => f.message) },
+        // A rewrite from picked versions is fixed with them in sight.
+        options.regenerate
       )
       revisionUsage = revision.usage
       const revisedRepeat = await checkRepeat(revision.draft, earlier)
@@ -579,24 +647,41 @@ async function prepareLinkedInPost(
     }
   }
 
+  // Written from picked versions: one last edit takes out what it says twice.
+  const edit = await editFromVersions(
+    options,
+    ctx,
+    DEFAULT_FORMAT,
+    { draft, lintFindings, repeat },
+    async d => {
+      const editedRepeat = await checkRepeat(d, earlier)
+      return { lintFindings: withRepeat(runLinter(lintOptions(d)), editedRepeat), repeat: editedRepeat }
+    }
+  )
+  ;({ draft, lintFindings, repeat } = edit)
+  const checkUsage = addUsage(revisionUsage, edit.usage)
+
   await recordStep({
     stage: 'linting',
     status: 'completed',
     startedAt: new Date(lintStart),
     completedAt: new Date(),
     durationMs: Date.now() - lintStart,
-    requestSummary: revised
-      ? 'Checked platform rules, then revised once to clear blocking findings'
-      : 'Checked platform rules, character limits, guardrails and citations',
-    tokens: revisionUsage.totalTokens,
-    costUsd: revisionUsage.costUsd.toFixed(4),
+    requestSummary: `${
+      revised
+        ? 'Checked platform rules, then revised once to clear blocking findings'
+        : 'Checked platform rules, character limits, guardrails and citations'
+    }${edit.edited ? ', then edited out repeats' : ''}`,
+    tokens: checkUsage.totalTokens,
+    costUsd: checkUsage.costUsd.toFixed(4),
     responseJson: {
       revised,
       // The revision pass is a full second draft call; its cost belongs here.
       revisionAttempted: revisionUsage.calls > 0,
+      edited: edit.edited,
       failed: lintFindings.filter(f => !f.passed).map(f => f.rule),
       errors: blockingCount(lintFindings),
-      usage: revisionUsage
+      usage: checkUsage
     }
   })
 
@@ -634,7 +719,7 @@ async function prepareLinkedInPost(
       guidance: draftGuidance(
         ctx,
         platform,
-        options.regenerate?.instruction ? null : postVariety(ctx, idea, platform),
+        steeredRewrite(options) ? null : postVariety(ctx, idea, platform),
         draft.hook,
         repeat,
         firstRepeat
@@ -920,8 +1005,10 @@ async function prepareFormatPost(
   const recentCtas = recentCtasOf(formatCtx)
   const linkSources = collectLinkSources(formatCtx, idea, reviewerTexts(options))
   const variety = varietyLintOptions(formatCtx, spec.platform, { ideaId: idea.id })
+  const ownTexts = pickedTexts(options)
   const lintOptions = (d: VariantDraft): LintOptions => ({
     ...buildFormatLintOptions(ctx, formatId, idea, d),
+    ownTexts,
     linkSources,
     recentCtas,
     ...variety,
@@ -949,7 +1036,9 @@ async function prepareFormatPost(
           approvedSiblings: options.approvedSiblings,
           media: { format: mediaFormat }
         },
-        { previous: draft, failedChecks: blocking.map(f => f.message) }
+        { previous: draft, failedChecks: blocking.map(f => f.message) },
+        // A rewrite from picked versions is fixed with them in sight.
+        options.regenerate
       )
       revisionUsage = revision.usage
       const revisedRepeat = await checkRepeat(revision.draft, earlier)
@@ -966,24 +1055,41 @@ async function prepareFormatPost(
     }
   }
 
+  // Written from picked versions: one last edit takes out what it says twice.
+  const edit = await editFromVersions(
+    options,
+    ctx,
+    formatId,
+    { draft, lintFindings, repeat },
+    async d => {
+      const editedRepeat = await checkRepeat(d, earlier)
+      return { lintFindings: withRepeat(runLinter(lintOptions(d)), editedRepeat), repeat: editedRepeat }
+    }
+  )
+  ;({ draft, lintFindings, repeat } = edit)
+  const checkUsage = addUsage(revisionUsage, edit.usage)
+
   await recordStep({
     stage: 'linting',
     status: 'completed',
     startedAt: new Date(lintStart),
     completedAt: new Date(),
     durationMs: Date.now() - lintStart,
-    requestSummary: revised
-      ? `Checked the ${spec.label} against its platform rules, then revised it once`
-      : `Checked the ${spec.label} against its platform rules`,
-    tokens: revisionUsage.totalTokens,
-    costUsd: revisionUsage.costUsd.toFixed(4),
+    requestSummary: `${
+      revised
+        ? `Checked the ${spec.label} against its platform rules, then revised it once`
+        : `Checked the ${spec.label} against its platform rules`
+    }${edit.edited ? ', then edited out repeats' : ''}`,
+    tokens: checkUsage.totalTokens,
+    costUsd: checkUsage.costUsd.toFixed(4),
     responseJson: {
       formatId,
       revised,
       revisionAttempted: revisionUsage.calls > 0,
+      edited: edit.edited,
       failed: lintFindings.filter(f => !f.passed).map(f => f.rule),
       errors: blockingCount(lintFindings),
-      usage: revisionUsage
+      usage: checkUsage
     }
   })
 
@@ -1052,7 +1158,7 @@ async function prepareFormatPost(
       guidance: draftGuidance(
         formatCtx,
         spec.platform,
-        options.regenerate?.instruction ? null : postVariety(formatCtx, idea, spec.platform),
+        steeredRewrite(options) ? null : postVariety(formatCtx, idea, spec.platform),
         draft.hook,
         repeat,
         firstRepeat
@@ -1480,16 +1586,16 @@ export async function draftAdditionalFormat(
 }
 
 /**
- * Before a post's text is replaced (regenerate, restore): a publication still
+ * Before a post's text is replaced (regenerate, a version switch): a publication still
  * waiting is called off, as when a post is rejected, and a post that is out
  * on its platform (or going out now) is left alone, since its new text would
  * no longer match what was published. `database` may be a transaction; a
  * throw rolls the cancellation back.
  */
-async function stopPublishingBeforeRewrite(
+export async function stopPublishingBeforeRewrite(
   database: DraftingDb,
   draftId: string,
-  what: 'rewritten' | 'restored'
+  what: 'rewritten' | 'switched to another version'
 ): Promise<void> {
   if (!isPublishingConfigured()) return
   await cancelPendingPublications(
@@ -1553,7 +1659,9 @@ export async function regenerateDraft(
   instruction: string | null,
   /** The skills picked in Regenerate; absent for the idea's own. */
   skillIds?: SkillChoice,
-  part: RegeneratePart = 'post'
+  part: RegeneratePart = 'post',
+  /** Generate from versions: the versions to write the new one from. */
+  versionNumbers?: readonly number[]
 ): Promise<void> {
   const draft = await db.query.postDraftsTable.findFirst({
     where: and(
@@ -1592,10 +1700,20 @@ export async function regenerateDraft(
       throw new Error('This post has no text yet. Regenerate the entire post instead.')
     }
   }
-  const ctx = await loadIdeaContext(
+  // Checked before anything else is read, so a bad pick fails at once.
+  if (versionNumbers && part !== 'post') {
+    throw new Error('Versions are combined into a whole new post, not one part.')
+  }
+  const picked = versionNumbers
+    ? await loadPickedVersions(db, draft, versionNumbers)
+    : undefined
+  const loaded = await loadIdeaContext(
     idea,
     skillIds !== undefined ? { skills: skillIds } : undefined
   )
+  // Written from its own versions: the post is not one of the earlier posts
+  // the new version must differ from.
+  const ctx = picked ? withoutPost(loaded, draftId) : loaded
   const recordStep = stepRecorder(idea.runId)
   // The new text is written for what goes out with it now: a carousel's
   // caption as one, a single post never promising slides.
@@ -1605,7 +1723,8 @@ export async function regenerateDraft(
   const regenerate: RegenerateRequest = {
     current: { hook: draft.hook, body: draft.body, cta: draft.cta, payload: draft.payload },
     instruction: instruction?.trim() || null,
-    part
+    part,
+    ...(picked ? { versions: picked } : {})
   }
   const post =
     formatId === DEFAULT_FORMAT
@@ -1671,34 +1790,54 @@ export async function regenerateDraft(
       throw new Error('The post changed while the new text was being written. Try again.')
     }
     await stopPublishingBeforeRewrite(tx, draftId, 'rewritten')
-    await saveRevision(tx, current, REPLACED_BY[part], {
-      instruction: regenerate.instruction
-    })
+    // Anything the model left unset stays as the post has it.
+    const text = partText
+      ? { ...partText.text, charCount: partText.charCount }
+      : {
+          hook: v.hook,
+          body: v.body,
+          cta: v.cta === undefined ? current.cta : v.cta,
+          firstComment:
+            v.firstComment === undefined ? current.firstComment : v.firstComment,
+          hashtags: v.hashtags === undefined ? current.hashtags : v.hashtags,
+          payload: v.payload ?? null,
+          charCount: v.charCount ?? current.charCount
+        }
+    // A rewrite keeps the post's media, so only its text's skills; a part
+    // keeps the rest, written with the skills it was written with.
+    const skillsUsed = mergeSkillUses(
+      partText ? cleanSkillUses(current.skillsUsed) : null,
+      skillsUsedFor(ctx.skills, {
+        contentTypes: postContentTypes(mediaFormat, {
+          script: FORMATS[formatId].structure === 'script'
+        }),
+        platforms: [getPlatform(draft.platform).id]
+      })
+    )
+    // A new version, made from the one in use; the others stay as they are.
+    const versionNumber = await createVersion(
+      tx,
+      current,
+      { ...text, skillsUsed },
+      rewriteHow(REPLACED_BY[part], regenerate.instruction, picked)
+    )
     await tx
       .update(postDraftsTable)
       .set({
+        ...text,
         ...(partText
           ? {
-              ...partText.text,
               // What the model wrote for the part it wrote, so edits made to
               // it are measured against its text, as for a first draft.
               originalHook: part === 'hook' ? v.hook : current.originalHook,
               originalBody: part === 'body' ? v.body : current.originalBody,
-              charCount: partText.charCount,
               lintFindings: partText.lintFindings
             }
           : {
-              hook: v.hook,
-              body: v.body,
               // What the model wrote for this version, so edits made to it
               // are measured against the model's text, as for a first draft.
               originalHook: v.hook,
               originalBody: v.body,
-              cta: v.cta,
-              firstComment: v.firstComment,
-              hashtags: v.hashtags,
-              payload: v.payload ?? null,
-              charCount: v.charCount,
               lintFindings: v.lintFindings,
               formatVersion: v.formatVersion
             }),
@@ -1708,17 +1847,8 @@ export async function regenerateDraft(
         // What the text was written with, for the Learning page. A new body
         // keeps the hook, so the record of how that hook was written stays.
         guidance: partText && part === 'body' ? current.guidance : (v.guidance ?? null),
-        // A rewrite keeps the post's media, so only its text's skills; a
-        // part keeps the rest, written with the skills it was written with.
-        skillsUsed: mergeSkillUses(
-          partText ? cleanSkillUses(current.skillsUsed) : null,
-          skillsUsedFor(ctx.skills, {
-            contentTypes: postContentTypes(mediaFormat, {
-              script: FORMATS[formatId].structure === 'script'
-            }),
-            platforms: [getPlatform(draft.platform).id]
-          })
-        ),
+        skillsUsed,
+        versionNumber,
         // A new hook leaves the body, and the user's edit of it, as it was.
         editedBody: part === 'hook' ? current.editedBody : null,
         status: 'awaiting_review',
@@ -1750,14 +1880,16 @@ export async function regenerateDraft(
 }
 
 /**
- * Puts an earlier version of a post back. The version it replaces is kept
- * too, so a restore can itself be undone. The checks run again on the
- * restored text, and the post goes back to review.
+ * Puts one of a post's versions in use: its text is what is approved,
+ * scheduled and published from now on. No version is added or changed; the
+ * one in use until now stays in the list. The checks run again on its text,
+ * and the post goes back to review, any scheduled publishing called off,
+ * since the text approved is no longer the one it holds.
  */
-export async function restoreRevision(
+export async function switchPostVersion(
   accountId: string,
   draftId: string,
-  revisionId: string
+  number: number
 ): Promise<void> {
   const draft = await db.query.postDraftsTable.findFirst({
     where: and(
@@ -1768,40 +1900,52 @@ export async function restoreRevision(
   if (!draft) throw new Error('Draft not found')
   if (draft.postedAt) {
     throw new Error(
-      'This post is marked as posted. Restoring another version would no longer match what was published.'
+      'This post is marked as posted. Another version would no longer match what was published.'
     )
   }
-  const revision = await findRevision(db, draftId, revisionId)
-  if (!revision) throw new Error('That version no longer exists.')
+  if (draft.versionNumber === number) return
+  const version = await findVersion(db, draftId, number)
+  if (!version) throw new Error('That version no longer exists.')
 
   const text = {
-    hook: revision.hook,
-    body: revision.body,
-    cta: revision.cta,
-    firstComment: revision.firstComment,
-    hashtags: revision.hashtags ?? []
+    hook: version.hook,
+    body: version.body,
+    cta: version.cta,
+    firstComment: version.firstComment,
+    hashtags: version.hashtags ?? [],
+    payload: version.payload ?? null
   }
-  const { charCount, lintFindings } = await recheckPostText(draft, {
-    ...text,
-    payload: revision.payload ?? null
-  })
+  const { charCount, lintFindings } = await recheckPostText(draft, text)
+
+  // The reviewer's edits to the version in use are read for the learning
+  // first: the switch resets what they are measured against.
+  await harvestSignals(accountId).catch(err =>
+    console.warn('Could not read the edits before the switch:', err)
+  )
 
   await db.transaction(async tx => {
     const current = await lockPost(tx, draftId)
     if (!current) throw new Error('Draft not found')
-    await stopPublishingBeforeRewrite(tx, draftId, 'restored')
-    await saveRevision(tx, current, 'restore')
+    if (current.versionNumber === number) return
+    await stopPublishingBeforeRewrite(tx, draftId, 'switched to another version')
+    // The text in use until now keeps its place in the list.
+    await ensureVersionSaved(tx, current)
     await tx
       .update(postDraftsTable)
       .set({
         ...text,
-        payload: revision.payload ?? null,
         charCount,
         lintFindings,
-        skillsUsed: revision.skillsUsed ?? null,
-        editedBody: revision.body,
-        status: 'awaiting_review',
-        approvedAt: null,
+        skillsUsed: version.skillsUsed ?? null,
+        editedBody: version.body,
+        // Edits from now on are measured against the version put in use: left
+        // at the one before, the learning read the switch as an edit.
+        originalHook: version.hook,
+        originalBody: version.body,
+        versionNumber: number,
+        // A post still being made (Create from media) stays one.
+        status: current.status === 'draft' ? 'draft' : 'awaiting_review',
+        approvedAt: current.status === 'draft' ? current.approvedAt : null,
         updatedAt: new Date()
       })
       .where(eq(postDraftsTable.id, draftId))

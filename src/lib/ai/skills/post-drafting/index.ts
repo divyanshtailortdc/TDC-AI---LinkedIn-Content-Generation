@@ -1,11 +1,13 @@
 import 'server-only'
 
 import type { Idea } from '@/db/schema'
-import type { MediaFormat } from '@/lib/formats/types'
+import { DEFAULT_FORMAT, type MediaFormat } from '@/lib/formats/types'
+import { maxHashtagsOf, tidyPostText } from '@/lib/post-tidy'
 import type { GenerationContext } from '../../context'
 import { runSkill, SkillError } from '../../run-skill'
 import type { CallUsage } from '../../usage'
 import { splitForCache } from '../../cache-breakpoints'
+import { fromVersionsOf, type PickedVersion } from '../shared/picked-versions'
 import type { RegeneratePart } from '../shared/regenerate-part'
 import { isCompleteDraft, withoutRepeatedHook } from './guard'
 import {
@@ -32,6 +34,11 @@ export interface RegenerateRequest {
   instruction: string | null
   /** Only this part is kept from what is written; absent for the whole post. */
   part?: RegeneratePart
+  /**
+   * Generate from versions: the versions picked to write the new one from,
+   * shown in place of the current version. Always the whole post.
+   */
+  versions?: PickedVersion[]
 }
 
 /**
@@ -83,7 +90,9 @@ export async function writeDraft(
           revise.previous,
           revise.failedChecks,
           input.mediaFormat,
-          input.mediaFixed
+          input.mediaFixed,
+          // A draft written from picked versions is fixed with them in sight.
+          fromVersionsOf(regenerate)
         )
       : regenerate
         ? buildRegeneratePrompt(
@@ -93,7 +102,8 @@ export async function writeDraft(
             regenerate.instruction,
             input.mediaFormat,
             input.mediaFixed,
-            regenerate.part
+            regenerate.part,
+            regenerate.versions
           )
         : buildPrompt(input.ctx, input.idea, input.mediaFormat, input.mediaFixed),
     schema: DraftGenerationSchema,
@@ -108,5 +118,12 @@ export async function writeDraft(
       usage
     })
   }
-  return { draft: withoutRepeatedHook(output), usage, modelId }
+  // Hashtags written into the text, a paragraph said twice or the ask
+  // repeated at the end of the body are put right here, as for every format.
+  const draft = tidyPostText(
+    output,
+    DEFAULT_FORMAT,
+    maxHashtagsOf(DEFAULT_FORMAT, input.ctx.prefs.constraints.hashtags?.max ?? 3)
+  )
+  return { draft: withoutRepeatedHook(draft), usage, modelId }
 }

@@ -5,7 +5,13 @@ import { postDraftsTable } from '@/db/schema'
 import { formatOf } from '@/lib/formats'
 import { harvestSignals } from '@/lib/learning/harvest'
 import type { PlatformId } from '@/lib/platforms'
-import { lockPost, saveRevision, type ReplacedBy } from '@/lib/post-revisions'
+import {
+  createVersion,
+  loadPickedVersions,
+  lockPost,
+  rewriteHow,
+  type ReplacedBy
+} from '@/lib/post-revisions'
 import { isPublishingConfigured } from '@/lib/publishing/config'
 import { assertPostChangeable } from '@/lib/publishing/post-lock'
 import {
@@ -16,6 +22,7 @@ import { and, eq } from 'drizzle-orm'
 import { recheckPostText } from '~/lib/ai/pipeline/post-recheck'
 import { rewriteMediaPost } from '~/lib/ai/skills/media-post/rewrite'
 import type { MediaAnalysis } from '~/lib/ai/skills/media-post/schema'
+import { withoutPost } from '~/lib/ai/context'
 import { withAiSpend } from '~/lib/ai/spend'
 import { skillsUsedFor, type SkillChoice } from '~/lib/skill-library'
 import {
@@ -113,7 +120,7 @@ const textKey = (row: {
  * it: its hook, its body, or the whole text. The rest of its text stays as
  * it stands, the user's edits included, and its video or image, its type
  * and what it was made from (payload.upload) are kept. The version it
- * replaces is kept under Earlier versions.
+ * replaces is kept as an earlier version.
  *
  * As Regenerate on any post (regenerateDraft): new text goes back to review,
  * and a publication still waiting is called off, so nothing the user has not
@@ -126,7 +133,9 @@ export async function regenerateSavedMediaPost(
   part: MediaPostPart,
   instruction: string | null,
   /** The skills ticked in Regenerate (SkillChoice); null for the "always on" ones. */
-  skillIds: SkillChoice = null
+  skillIds: SkillChoice = null,
+  /** Generate from versions: the versions to write the whole post from. */
+  versionNumbers?: readonly number[]
 ): Promise<void> {
   const draft = await db.query.postDraftsTable.findFirst({
     where: and(
@@ -155,9 +164,28 @@ export async function regenerateSavedMediaPost(
       'This post has no text yet. Regenerate the entire post instead.'
     )
   }
+  if (versionNumbers && part !== 'post') {
+    throw new RegenerateMediaError(
+      'Versions are combined into a whole new post, not one part.'
+    )
+  }
+  // Each picked version as a post draft, read as this one is.
+  const picked = versionNumbers
+    ? (await loadPickedVersions(db, draft, versionNumbers)).map(version => ({
+        ...version,
+        post: mediaDraftOfPost({
+          ...draft,
+          ...version,
+          platform: draft.platform as PlatformId,
+          formatId
+        })
+      }))
+    : undefined
 
-  // The goal it was made for, as it was made.
-  const ctx = await loadMediaContext(accountId, upload.goalId, skillIds)
+  // The goal it was made for, as it was made. Written from its own versions,
+  // the post is not one of the earlier posts the new version must differ from.
+  const loaded = await loadMediaContext(accountId, upload.goalId, skillIds)
+  const ctx = picked ? withoutPost(loaded, draftId) : loaded
   const { draft: next } = await withAiSpend(
     { source: 'posts', accountId, draftId },
     () =>
@@ -168,7 +196,8 @@ export async function regenerateSavedMediaPost(
         notes: upload.notes,
         draft: current,
         part,
-        instruction
+        instruction,
+        picked
       })
   )
 
@@ -218,9 +247,19 @@ export async function regenerateSavedMediaPost(
         )
       }
     }
-    await saveRevision(tx, locked, REPLACED_BY[part], {
-      instruction: instruction?.trim() || null
+    // Its text is written with these now; an edited short video's moments
+    // were planned before, so only the text's.
+    const skillsUsed = skillsUsedFor(ctx.skills, {
+      contentTypes: ['post'],
+      platforms: [draft.platform as PlatformId]
     })
+    // A new version, made from the one in use; the others stay as they are.
+    const versionNumber = await createVersion(
+      tx,
+      locked,
+      { ...text, charCount, skillsUsed },
+      rewriteHow(REPLACED_BY[part], instruction, picked)
+    )
     const isDraft = locked.status === 'draft'
     await tx
       .update(postDraftsTable)
@@ -233,12 +272,8 @@ export async function regenerateSavedMediaPost(
         editedBody: part === 'hook' ? locked.editedBody : null,
         charCount,
         lintFindings,
-        // Its text is written with these now; an edited short video's
-        // moments were planned before, so only the text's.
-        skillsUsed: skillsUsedFor(ctx.skills, {
-          contentTypes: ['post'],
-          platforms: [draft.platform as PlatformId]
-        }),
+        skillsUsed,
+        versionNumber,
         status: isDraft ? 'draft' : 'awaiting_review',
         approvedAt: isDraft ? locked.approvedAt : null,
         updatedAt: new Date()

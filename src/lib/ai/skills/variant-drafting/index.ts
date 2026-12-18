@@ -2,11 +2,13 @@ import 'server-only'
 
 import type { Idea } from '@/db/schema'
 import { FORMATS, type FormatId } from '@/lib/formats'
+import { maxHashtagsOf, tidyPostText } from '@/lib/post-tidy'
 import type { GenerationContext } from '../../context'
 import { runSkill, SkillError } from '../../run-skill'
 import type { CallUsage } from '../../usage'
 import { splitForCache } from '../../cache-breakpoints'
 import { withoutRepeatedHook } from '../post-drafting/guard'
+import { fromVersionsOf } from '../shared/picked-versions'
 import { GOAL_HEADING } from '../post-drafting/prompt'
 import {
   buildFormatPrompt,
@@ -76,7 +78,8 @@ export async function writeVariant(
         buildSharedInstructions(ctx, styleOfFormat(ctx, formatId)),
         GOAL_HEADING
       ),
-      buildIdeaBlock(idea)
+      // Written from picked versions, the idea is their background only.
+      buildIdeaBlock(idea, Boolean(regenerate?.versions?.length))
     ],
     cacheInstructions: true,
     prompt: revise
@@ -88,7 +91,9 @@ export async function writeVariant(
           siblings,
           approved,
           input.media,
-          idea
+          idea,
+          // A draft written from picked versions is fixed with them in sight.
+          fromVersionsOf(regenerate)
         )
       : regenerate
         ? buildRegeneratePrompt(
@@ -100,7 +105,8 @@ export async function writeVariant(
             approved,
             input.media,
             idea,
-            regenerate.part
+            regenerate.part,
+            regenerate.versions
           )
         : buildFormatPrompt(ctx, formatId, siblings, approved, input.media, { idea }),
     // One schema for every format, so they share the prompt cache.
@@ -111,7 +117,13 @@ export async function writeVariant(
     recordAs: revise ? 'linting' : regenerate ? 'rewrite' : undefined
   })
 
-  const draft = toVariantDraft(formatId, output)
+  // Hashtags written into the text, a paragraph said twice or the ask
+  // repeated at the end of the body are put right here, as for every format.
+  const draft = tidyPostText(
+    toVariantDraft(formatId, output),
+    formatId,
+    maxHashtagsOf(formatId, ctx.prefs.constraints.hashtags?.max ?? 3)
+  )
   if (!isCompleteVariant(formatId, draft)) {
     throw new SkillError(
       `The model returned an incomplete ${FORMATS[formatId].label}.`,

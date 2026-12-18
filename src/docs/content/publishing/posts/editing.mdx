@@ -19,8 +19,8 @@ Click **Edit text** to change the text yourself, **Regenerate** for a new versio
 
 - **Top bar**: **All posts** takes you back to the list as you left it. On the right are the review or publishing buttons, and the bin to delete the post.
 - **Status strip**: how far the post has come, from **Review** to **Approved**, **Scheduled** and **Published**, with the post's status at the step it has reached. **Scheduled** is left out when the post can't be, or wasn't, scheduled. Beside it, the next step is written out, such as "Check the preview and image, then approve." A post deleted from its platform shows a red "Deleted from" tag here.
-- **Versions**: the same idea's posts on other platforms. Click one to switch, or **Add a version** to write the idea for another platform you have turned on.
-- **Left**: a preview of the post on its platform, with **Copy text**, **Regenerate** and **Edit text**. Below it are the **Ready for…** checks, **Earlier versions** and **AI cost for this post**.
+- **Platforms**: the same idea's posts on other platforms. Click one to switch, or **Add a version** to write the idea for another platform you have turned on.
+- **Left**: a preview of the post on its platform, with the [version switcher](#versions-of-the-text) (**Version 2 of 3**), **Copy text**, **Regenerate** and **Edit text**. Below it are the **Ready for…** checks and **AI cost for this post**.
 - **Right**: the post type and the image panel, or for a Reel or a Short, its video. See [Post Types & Images](/docs/publishing/posts/post-types).
 
 ## Edit the text
@@ -29,6 +29,8 @@ Click **Edit text** to change the text yourself, **Regenerate** for a new versio
 2. Change the **Opening Hook** and the **Body**. For an X thread these are **First post** and **Other posts, separated by a line with ---**.
 3. Change the comment field if you like. It is called **First comment** on LinkedIn and Facebook, **Reply** on X and Threads, and **Link-in-bio note** on Instagram (a note for you, never posted).
 4. Click **Save**, or **Cancel** to drop your edits.
+
+Each save that changes the text is a new [version](#versions-of-the-text), for example **Version 2**. The text before it stays as **Version 1**.
 
 **Preview** shows the preview again without losing your edits, but they stay unsaved. You can't approve or publish while edits are unsaved.
 
@@ -46,7 +48,7 @@ Click **Regenerate**, say what to change under **What to change** if you like (f
 
 For an X thread these are **Regenerate first post**, **Regenerate the rest** (the posts after the first) and **Regenerate entire thread**. A video script is written again as a whole, so it has one **Regenerate** button.
 
-Leave **What to change** empty for a different take on the same idea. The image stays as it is, and approving and publishing wait until the new text is in. **Earlier versions** keeps the text it replaced, for example "Before regenerating the hook".
+Leave **What to change** empty for a different take on the same idea. The image stays as it is, and approving and publishing wait until the new text is in. The new text is a new [version](#versions-of-the-text); the one it replaced stays in the list.
 
 **Skills** in the same panel shows the [skills](/docs/account-setup/skills) the new version is written with, starting with your **Always on** skills and any others the post was written with. Tick or untick any for this version, or upload a new one. A post written with skills shows **Written with** and their names under its text.
 
@@ -70,9 +72,33 @@ A short video made from your own photos and clips on **Short video** works the s
 
 As with any regenerated text, an approved post goes back to review, and a scheduled one stops being scheduled until you approve it again. A post saved as a draft stays a draft.
 
-### Earlier versions
+### Versions of the text
 
-Every save, regenerate or restore keeps the text it replaced. **Earlier versions** lists them, with when and why each was replaced (for example "Before regenerating the hook"). Click **Restore** to bring one back; the text it replaces is kept too.
+A post's first text is **Version 1**. Every save that changes it, and every regenerate, adds the next one: **Version 2**, **Version 3** and so on. No version is ever overwritten.
+
+The switcher above the preview shows which one you are looking at, for example **Version 2 of 3**. Click it for the list, newest first: **Latest** marks the newest, **In use** the one that is approved, scheduled and published, and each says how it was made (for example "Edited from Version 1" or "New hook: “Shorter”").
+
+Click a version to see it in the preview. This changes nothing: a strip says **Viewing Version 1 of 3** and which version is in use. From there:
+
+- **Use this version** makes it the one in use. No new version is added. An approved post goes back to review, and a scheduled one stops being scheduled, until you approve it again.
+- **Edit** opens it in the editor. **Save** adds it as a new latest version, made from the one you edited, and puts it in use. The version you edited stays as it was.
+- **Back to Version N** shows the version in use again.
+
+While another version is shown, **Approve**, **Publish now** and **Schedule** wait: they always act on the version in use. **Copy text** copies the version shown. The image, video or slides belong to the post, not to a version, so they stay the same whichever version you pick.
+
+### Generate a post from versions
+
+Once a post has two or more versions, the bottom of the switcher's list has **Generate from versions**. It shows every version with its opening line and the start of its text.
+
+1. Tick the versions to work from, up to 5. The ticked ones are highlighted, and **Selected** at the top lists them; click a version there to drop it.
+2. Optionally, under **What to keep or change**, say what you want from them, for example "the hook from Version 1, the examples from Version 3, shorter".
+3. Click **Generate post** (or **Generate post from N versions**).
+
+The AI writes one new post from the versions you picked, with the same rules and checks as **Regenerate**. It is saved as the next version, for example "Combined from Versions 1 and 3", and put in use. The versions you picked stay as they are. Like any rewrite, an approved post goes back to review, and a scheduled one stops being scheduled until you approve it again.
+
+Only the post's own words are used. Notes, labels and options left in a version (a pasted "Alternative CTA", say) are dropped, each point is said once, and the facts and figures are kept as the versions give them. A call to action or hashtags typed into a version's text go back to their own places: the call to action once, at the end, and the hashtags after it.
+
+Picking one version rewrites the post starting from it. This is offered on posts made from an idea or from uploaded media, the ones **Regenerate** can rewrite, and not after the post is published.
 
 ## Check the post is ready
 

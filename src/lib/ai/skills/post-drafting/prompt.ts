@@ -37,6 +37,15 @@ import {
   type RegeneratePart
 } from '../shared/regenerate-part'
 import { findabilityRules } from '../shared/findability'
+import {
+  fromVersionsTask,
+  IDEA_AS_BACKGROUND,
+  hashtagField,
+  pickedVersionsPrompt,
+  REVISE_FROM_VERSIONS,
+  type FromVersions,
+  type PickedVersion
+} from '../shared/picked-versions'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
 import { TRUTH_RULES } from '../shared/truth-rules'
@@ -178,7 +187,13 @@ export function buildPrompt(
    * (../../variety). Off for a rewrite the reviewer gave instructions for:
    * theirs come first.
    */
-  variety = true
+  variety = true,
+  /**
+   * Generate from versions: the post is written from the versions shown
+   * after this brief (fromVersionsTask), so it is not asked to open or
+   * illustrate differently from the author's recent posts.
+   */
+  fromVersions = false
 ): string {
   const constraints = ctx.prefs.constraints
   const goal = ctx.primaryGoal
@@ -190,13 +205,13 @@ export function buildPrompt(
     .filter(Boolean)
     .slice(0, 5)
   const recent =
-    recentHooks.length > 0
+    recentHooks.length > 0 && !fromVersions
       ? `\nThis author's latest posts opened with the lines below. Open differently, and do not reuse their phrasing or signature lines:\n${recentHooks.map(h => `- ${h}`).join('\n')}\n`
       : ''
   // Only when the history shows a habit, so other prompts stay as they were.
   const overused = recentMotifs(ctx, { drafts: 'own' })
   const habits =
-    overused.length > 0
+    overused.length > 0 && !fromVersions
       ? `\nThis author's recent ideas and posts keep using the same specifics: ${motifList(overused)}. Use other examples, objects, places and situations in this post, unless the idea is about one of them.\n`
       : ''
   // Only for an idea made from a shared post, so every other prompt stays as it was.
@@ -211,17 +226,20 @@ export function buildPrompt(
     platforms: [platformOf(ctx).id]
   })
 
-  return `Write the post for this approved idea.
-${recent}${habits}${brief ? `\n${brief}\n` : ''}
+  return `${fromVersions ? fromVersionsTask('post') : 'Write the post for this approved idea.'}
+${recent}${habits}${brief ? `\n${brief}\n` : ''}${fromVersions ? `\n${IDEA_AS_BACKGROUND}` : ''}
 Title: ${idea.title}
 Thesis: ${idea.thesis || ''}
 Angle: ${idea.angle || ''}
-Why now: ${idea.whyNow || ''}
-Hook concept (turn this into real copy, do not copy it verbatim): ${idea.hookConcept || idea.hook}
+Why now: ${idea.whyNow || ''}${
+    fromVersions
+      ? ''
+      : `\nHook concept (turn this into real copy, do not copy it verbatim): ${idea.hookConcept || idea.hook}`
+  }
 Core argument: ${idea.coreArgument || ''}
 Reader takeaway: ${idea.audienceTakeaway || ''}
 
-EVIDENCE YOU MAY USE (nothing outside this):
+EVIDENCE YOU MAY USE (nothing outside this${fromVersions ? ' and the versions picked below' : ''}):
 ${renderIdeaEvidence(idea.supportingEvidence)}
 ${reference ? `\n${reference}\n` : ''}${skills ? `\n${skills}\n` : ''}
 Produce:
@@ -242,6 +260,10 @@ Produce:
 7. selfScores — honest 1-10 ratings${mediaFormat === 'carousel' ? `\n\n${LINKEDIN_CAROUSEL_BLOCK}` : mediaFixed ? `\n\n${NO_SLIDES_LINE}` : ''}`
 }
 
+/** A LinkedIn post's text as a rewrite prompt shows it. */
+const renderPostText = (post: { hook: string; body: string; cta?: string | null }) =>
+  `Hook: ${post.hook}\nBody:\n${post.body}\nCTA: ${post.cta || ''}`
+
 /**
  * The same brief, plus the post as it stands and what the reviewer wants
  * changed. Without an instruction the reviewer just wants another take.
@@ -254,8 +276,15 @@ export function buildRegeneratePrompt(
   mediaFormat?: MediaFormat | null,
   mediaFixed = false,
   /** Only this part is written again; the rest stays as it is. */
-  part: RegeneratePart = 'post'
+  part: RegeneratePart = 'post',
+  /** Generate from versions: written from these instead of `current`. */
+  picked?: readonly PickedVersion[]
 ): string {
+  if (picked?.length) {
+    return `${buildPrompt(ctx, idea, mediaFormat, mediaFixed, false, true)}
+
+${pickedVersionsPrompt(picked, 'post', v => `${renderPostText(v)}\n${hashtagField(v.hashtags)}`, instruction)}`
+  }
   const task = regeneratePartTask(DEFAULT_FORMAT, part, current)
   return `${buildPrompt(ctx, idea, mediaFormat, mediaFixed, !instruction)}
 
@@ -270,10 +299,7 @@ ${
   }
 
 CURRENT VERSION
-Hook: ${current.hook}
-Body:
-${current.body}
-CTA: ${current.cta || ''}${
+${renderPostText(current)}${
     task
       ? `
 
@@ -296,11 +322,17 @@ export function buildRevisionPrompt(
   previous: DraftGenerationResult,
   failedChecks: string[],
   mediaFormat?: MediaFormat | null,
-  mediaFixed = false
+  mediaFixed = false,
+  /** Generate from versions: the draft was written from these, and keeps to them. */
+  from?: FromVersions
 ): string {
-  return `${buildPrompt(ctx, idea, mediaFormat, mediaFixed)}
+  return `${
+    from
+      ? buildRegeneratePrompt(ctx, idea, previous, from.instruction, mediaFormat, mediaFixed, 'post', from.versions)
+      : buildPrompt(ctx, idea, mediaFormat, mediaFixed)
+  }
 
-Your previous draft failed these checks. Rewrite it so every one passes, keeping the argument and the voice intact.
+Your previous draft failed these checks. Rewrite it so every one passes, keeping the argument and the voice intact.${from ? REVISE_FROM_VERSIONS : ''}
 
 PREVIOUS DRAFT
 Hook: ${previous.hook}

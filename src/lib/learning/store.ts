@@ -276,7 +276,9 @@ export async function loadLearningMetrics(accountId: string): Promise<LearningMe
           .where(
             and(
               inArray(postRevisionsTable.draftId, ids),
-              sql`${postRevisionsTable.replacedBy} like 'regenerate%'`,
+              // Newer versions say how they were made; older ones what
+              // replaced them.
+              sql`coalesce(${postRevisionsTable.source}, ${postRevisionsTable.replacedBy}) like 'regenerate%'`,
               isNotNull(postRevisionsTable.instruction)
             )
           )

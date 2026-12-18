@@ -14,7 +14,8 @@ import {
 import {
   draftAdditionalFormat,
   regenerateDraft,
-  restoreRevision
+  stopPublishingBeforeRewrite,
+  switchPostVersion
 } from '@/lib/ai/pipeline/drafting-run'
 import { recheckPostText } from '@/lib/ai/pipeline/post-recheck'
 import { withAiSpend } from '@/lib/ai/spend'
@@ -30,13 +31,25 @@ import {
   overLimitMessage,
   supportsMediaFormat
 } from '@/lib/formats'
+import { tagsOutOfText } from '@/lib/hashtags'
 import { isUuid } from '@/lib/ids'
+import { tidyPostText } from '@/lib/post-tidy'
+import { harvestSignals } from '@/lib/learning/harvest'
 import { inKnownFormat } from '@/lib/known-formats'
 import { isMediaPostPart } from '@/lib/media-upload/drafts'
 import { REVIEWER_URL_SOURCE } from '@/lib/media/media-source'
 import { replaceActiveMedia } from '@/lib/media/replace-media'
 import { getPlatform, type PlatformId } from '@/lib/platforms'
-import { listRevisions, lockPost, saveRevision } from '@/lib/post-revisions'
+import {
+  createVersion,
+  ensureVersionSaved,
+  findVersion,
+  listVersions,
+  loadVersionText,
+  lockPost,
+  sameText,
+  versionNumbersOf
+} from '@/lib/post-revisions'
 import { isPublishingConfigured, publishDeps } from '@/lib/publishing/config'
 import {
   deletePublishedPost,
@@ -246,6 +259,18 @@ export async function getPostDetailForActor(
   }
 }
 
+const isVersionNumber = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isInteger(n) && n >= 1
+
+/**
+ * Saves the reviewer's edits as a new version of the post, put in use; the
+ * version they were made to stays as it was. Unchanged text adds none.
+ *
+ * `baseVersion`: the edits were made to that version, not the one in use.
+ * The new version is made from it (what the editor does not hold, such as
+ * the hashtags, comes from it too), and the post goes back to review as when
+ * switching versions. Saved without a change, that version is put in use.
+ */
 export async function updateDraftForIdentity(
   accountId: string,
   draftId: string,
@@ -255,9 +280,13 @@ export async function updateDraftForIdentity(
     firstComment?: string
     caption?: string
     title?: string
-  }
+  },
+  baseVersion?: number
 ) {
   if (!isUuid(draftId)) throw new Error('Draft not found')
+  if (baseVersion !== undefined && !isVersionNumber(baseVersion)) {
+    throw new Error('That version no longer exists.')
+  }
   const existing = await db.query.postDraftsTable.findFirst({
     where: and(
       eq(postDraftsTable.id, draftId),
@@ -265,18 +294,52 @@ export async function updateDraftForIdentity(
     )
   })
   if (!existing) throw new Error('Draft not found')
+  const base =
+    baseVersion !== undefined && baseVersion !== existing.versionNumber
+      ? ((await findVersion(db, draftId, baseVersion)) ?? null)
+      : null
+  if (baseVersion !== undefined && baseVersion !== existing.versionNumber && !base) {
+    throw new Error('That version no longer exists.')
+  }
+  // What the edits were made to: the version in use, or the earlier one.
+  const from = base ?? existing
 
-  const newHook = payload.hook ?? existing.hook
-  const newBody = payload.body ?? existing.body
+  // Edited text is put in its fields as a written post's is (tidyPostText):
+  // the editor has no field for the hashtags or the call to action, so a
+  // post typed or pasted whole has them at the end of its body. Hashtags
+  // typed there join the post's own, which the editor does not show (all of
+  // them, so none is lost: the count check warns past the platform's
+  // range), and text said twice is said once.
+  const typed = payload.body !== undefined ? tagsOutOfText(payload.body) : null
+  const tidied =
+    payload.body !== undefined
+      ? tidyPostText(
+          { body: payload.body, cta: from.cta, hashtags: from.hashtags ?? [] },
+          formatOf(existing.formatId),
+          Number.POSITIVE_INFINITY
+        )
+      : null
+  const tidiedNotes =
+    tidied && typed
+      ? {
+          hashtagsFromText: typed.tags.length > 0,
+          repeatsRemoved: tidied.body !== typed.text
+        }
+      : { hashtagsFromText: false, repeatsRemoved: false }
+
+  const newHook = payload.hook ?? from.hook
+  const newBody = tidied ? tidied.body : from.body
+  const newCta = tidied ? tidied.cta : from.cta
+  const newHashtags = tidied ? tidied.hashtags : (from.hashtags ?? [])
   const newFirstComment =
     payload.firstComment !== undefined
       ? payload.firstComment
-      : existing.firstComment
+      : from.firstComment
 
   const newPayload =
     typeof payload.caption === 'string' || typeof payload.title === 'string'
       ? {
-          ...(existing.payload ?? {}),
+          ...(from.payload ?? {}),
           ...(typeof payload.caption === 'string'
             ? { caption: payload.caption.slice(0, 5000) }
             : {}),
@@ -284,48 +347,84 @@ export async function updateDraftForIdentity(
             ? { title: payload.title.slice(0, 200) }
             : {})
         }
-      : (existing.payload ?? null)
+      : (from.payload ?? null)
 
-  const { charCount, lintFindings } = await recheckPostText(existing, {
+  const nextText = {
     hook: newHook,
     body: newBody,
-    cta: existing.cta,
+    cta: newCta,
     firstComment: newFirstComment,
-    hashtags: existing.hashtags,
+    hashtags: newHashtags,
     payload: newPayload
-  })
+  }
+  const { charCount, lintFindings } = await recheckPostText(existing, nextText)
 
-  const versionSaved = await db.transaction(async tx => {
+  // Edited from another version: the edits to the version in use are read
+  // for the learning first, as the save resets what they are measured against.
+  if (base) {
+    await harvestSignals(accountId).catch(err =>
+      console.warn('Could not read the edits before saving another version:', err)
+    )
+  }
+
+  const saved = await db.transaction(async tx => {
     const current = await lockPost(tx, draftId)
     if (!current || current.accountId !== accountId) {
       throw new Error('Draft not found')
     }
     await assertPostChangeable(current, tx)
-    const saved = await saveRevision(tx, current, 'user_edit', {
-      next: {
-        hook: newHook,
-        body: newBody,
-        firstComment: newFirstComment,
-        payload: newPayload
-      }
-    })
+    const fromOther = base !== null && base.number !== current.versionNumber
+    let versionNumber = current.versionNumber
+    if (sameText(current, nextText)) {
+      // Nothing changed in the text in use: no version is added.
+    } else if (base && fromOther && sameText(base, nextText)) {
+      // The earlier version saved as it was: it is put in use.
+      await ensureVersionSaved(tx, current)
+      versionNumber = base.number
+    } else {
+      versionNumber = await createVersion(
+        tx,
+        current,
+        { ...nextText, charCount, skillsUsed: from.skillsUsed ?? null },
+        { source: 'user_edit', basedOn: base?.number }
+      )
+    }
+    // Another version's text replaced the one approved: as when switching,
+    // it goes back to review and scheduled publishing is called off.
+    const backToReview = fromOther && versionNumber !== current.versionNumber
+    if (backToReview) {
+      await stopPublishingBeforeRewrite(tx, draftId, 'switched to another version')
+    }
     await tx
       .update(postDraftsTable)
       .set({
-        hook: newHook,
-        body: newBody,
-        firstComment: newFirstComment,
-        payload: newPayload,
+        ...nextText,
         charCount,
         lintFindings,
         editedBody: newBody,
+        versionNumber,
+        ...(backToReview
+          ? {
+              // The edit is measured against the version it was made to:
+              // left at the one in use, the learning read the switch as an
+              // edit too.
+              originalHook: base.hook,
+              originalBody: base.body,
+              skillsUsed: from.skillsUsed ?? null,
+              // A post still being made (Create from media) stays one.
+              status: current.status === 'draft' ? 'draft' : 'awaiting_review',
+              approvedAt: current.status === 'draft' ? current.approvedAt : null
+            }
+          : {}),
         updatedAt: new Date()
       })
       .where(eq(postDraftsTable.id, draftId))
-    return saved
+    return { versionNumber, backToReview }
   })
 
-  return { charCount, lintFindings, versionSaved }
+  // The text as stored, which tidying may have changed from what was typed.
+  const stored = { body: newBody, cta: newCta, hashtags: newHashtags }
+  return { charCount, lintFindings, ...saved, stored, tidied: tidiedNotes }
 }
 
 const MAX_INSTRUCTION_CHARS = 1000
@@ -338,12 +437,16 @@ export async function regeneratePostForActor(
   /** The skills picked in Regenerate (SkillChoice); absent for the idea's own. */
   skillIds?: unknown,
   /** The hook, the body or the whole post (the default). */
-  part: unknown = 'post'
+  part: unknown = 'post',
+  /** Generate from versions: the version numbers to write it from. */
+  versions?: unknown
 ) {
   if (!isUuid(draftId)) throw new Error('Draft not found')
   if (!isMediaPostPart(part)) {
     throw new Error('Choose the hook, the body or the entire post.')
   }
+  const versionNumbers = versions === undefined ? undefined : versionNumbersOf(versions)
+  if (versionNumbers === null) throw new Error('Pick versions of this post.')
   const wanted = typeof instruction === 'string' ? instruction.trim() : ''
   if (wanted.length > MAX_INSTRUCTION_CHARS) {
     throw new Error(
@@ -358,7 +461,8 @@ export async function regeneratePostForActor(
         draftId,
         wanted || null,
         skillIds === undefined ? undefined : cleanSkillChoice(skillIds),
-        part
+        part,
+        versionNumbers
       )
   )
 }
@@ -447,46 +551,54 @@ export async function regeneratePostMediaForActor(
   return outcome
 }
 
+/** The post's own row, when the identity owns it. */
+async function ownedPost(accountId: string, draftId: string) {
+  if (!isUuid(draftId)) throw new Error('Draft not found')
+  const post = await db.query.postDraftsTable.findFirst({
+    where: and(
+      eq(postDraftsTable.id, draftId),
+      eq(postDraftsTable.accountId, accountId)
+    )
+  })
+  if (!post) throw new Error('Draft not found')
+  return post
+}
+
+/** Every version of a post, newest first, and the one in use. */
 export async function loadPostVersionsForIdentity(
   accountId: string,
   draftId: string
 ) {
-  if (!z.string().uuid().safeParse(draftId).success) {
-    throw new Error('Draft not found')
+  const post = await ownedPost(accountId, draftId)
+  return {
+    inUse: post.versionNumber,
+    versions: await listVersions(db, post)
   }
-  const owned = await db.query.postDraftsTable.findFirst({
-    where: and(
-      eq(postDraftsTable.id, draftId),
-      eq(postDraftsTable.accountId, accountId)
-    ),
-    columns: { id: true }
-  })
-  if (!owned) throw new Error('Draft not found')
-  const rows = await listRevisions(db, draftId)
-  return rows.map(r => ({
-    id: r.id,
-    number: r.number,
-    replacedBy: r.replacedBy,
-    instruction: r.instruction,
-    hook: r.hook,
-    body: r.body,
-    charCount: r.charCount,
-    createdAt: r.createdAt
-  }))
 }
 
-export async function restorePostVersionForIdentity(
+/** One version's full text, to show it in the preview. */
+export async function loadPostVersionTextForIdentity(
   accountId: string,
   draftId: string,
-  revisionId: string
+  number: number
 ) {
-  if (
-    !z.string().uuid().safeParse(draftId).success ||
-    !z.string().uuid().safeParse(revisionId).success
-  ) {
+  if (!isVersionNumber(number)) throw new Error('That version no longer exists.')
+  const post = await ownedPost(accountId, draftId)
+  const text = await loadVersionText(db, post, number)
+  if (!text) throw new Error('That version no longer exists.')
+  return text
+}
+
+/** Puts one of the post's versions in use (see switchPostVersion). */
+export async function switchPostVersionForIdentity(
+  accountId: string,
+  draftId: string,
+  number: number
+) {
+  if (!isUuid(draftId) || !isVersionNumber(number)) {
     throw new Error('That version no longer exists.')
   }
-  await restoreRevision(accountId, draftId, revisionId)
+  await switchPostVersion(accountId, draftId, number)
 }
 
 export async function approveDraftForIdentity(

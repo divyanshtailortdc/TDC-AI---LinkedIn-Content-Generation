@@ -101,6 +101,13 @@ export interface LintOptions {
    */
   figureSources?: string | null
   /**
+   * The author's own earlier texts of this post that a new version is
+   * written from (Generate from versions). What they say is the author's,
+   * like their details: their figures, stories, products and timing are not
+   * flagged when the new version keeps them.
+   */
+  ownTexts?: readonly string[] | null
+  /**
    * The links the post may contain: its goals', the author's own and its
    * evidence's sources. Any other link is flagged. Absent skips the check.
    */
@@ -648,10 +655,17 @@ export function runLinter(opts: LintOptions): LintFinding[] {
     )
   }
 
+  // What the post's facts may come from: the evidence, the author's own
+  // details, and the author's own earlier texts of this post.
+  const groundSources =
+    opts.figureSources != null
+      ? [opts.figureSources, ...(opts.ownTexts ?? [])].join('\n')
+      : null
+
   // 11b. Every figure must come from the evidence or the author's own details.
   // The citation count above only shows that some evidence exists.
-  if (opts.figureSources != null) {
-    const sources = opts.figureSources.toLowerCase()
+  if (groundSources != null) {
+    const sources = groundSources.toLowerCase()
     const known = new Set(extractNumbers(sources))
     // Whole figures only: a substring test let "5%" pass on "25%".
     const invented = extractNumbers(
@@ -678,9 +692,9 @@ export function runLinter(opts: LintOptions): LintFinding[] {
   // the draft is new text, written after the idea's checks.
   const claimed = `${fullText}\n${opts.firstComment || ''}`
   let story: string | undefined
-  if (opts.figureSources != null) {
+  if (groundSources != null) {
     // A phrase a source or the idea itself uses is not invented here.
-    const check = detectFabricatedAnecdote(claimed, [opts.figureSources])
+    const check = detectFabricatedAnecdote(claimed, [groundSources])
     story = check.detected ? check.snippet : undefined
     findings.push(
       story
@@ -699,7 +713,7 @@ export function runLinter(opts: LintOptions): LintFinding[] {
     )
 
     if (opts.productLines?.length) {
-      const products = findUnknownProducts(claimed, opts.productLines, opts.figureSources)
+      const products = findUnknownProducts(claimed, opts.productLines, groundSources)
       findings.push(
         products.length > 0
           ? {
@@ -719,7 +733,11 @@ export function runLinter(opts: LintOptions): LintFinding[] {
   }
 
   if (opts.citesRecentSource === false) {
-    const timely = findTimelinessClaims(claimed)
+    // Timing the author wrote into their own earlier texts is theirs to keep.
+    const own = (opts.ownTexts ?? []).join('\n').toLowerCase()
+    const timely = findTimelinessClaims(claimed).filter(
+      claim => !own.includes(claim.toLowerCase())
+    )
     findings.push(
       timely.length > 0
         ? {

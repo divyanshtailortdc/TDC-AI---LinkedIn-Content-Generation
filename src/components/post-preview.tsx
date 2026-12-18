@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import {
   Check,
   Copy,
@@ -110,8 +110,10 @@ export function PostPreview({
 
   return (
     <div className="w-full  rounded-xl border border-[#e0e0e0] dark:border-border bg-white dark:bg-surface shadow-sm font-sans text-neutral-900 dark:text-neutral-100 overflow-hidden text-sm">
-      {/* Post Header */}
-      <div className="p-4 pb-2 flex items-start justify-between">
+      {/* Post Header. Like every control and mock count below, it can't be
+          selected: text copied from the preview is the post's words alone,
+          with no "Swap hook" or "Like" to be pasted back into a version. */}
+      <div className="p-4 pb-2 flex items-start justify-between select-none">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-full bg-platform text-white flex items-center justify-center font-bold text-base shrink-0 shadow-xs">
             {authorInitials}
@@ -154,7 +156,7 @@ export function PostPreview({
                 type="button"
                 onClick={() => setShowFullPost(true)}
                 aria-expanded={false}
-                className="inline p-0 text-neutral-500 hover:text-platform-text hover:underline cursor-pointer font-semibold ml-0.5"
+                className="inline p-0 text-neutral-500 hover:text-platform-text hover:underline cursor-pointer font-semibold ml-0.5 select-none"
               >
                 {platform.foldLabel}
               </button>
@@ -176,7 +178,7 @@ export function PostPreview({
               onClick={() => setShowHookOptions(open => !open)}
               aria-expanded={showHookOptions}
               title="Swap hook"
-              className={`mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              className={`mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap transition-colors select-none ${
                 showHookOptions
                   ? 'border-platform bg-platform/10 text-platform-text'
                   : 'border-neutral-300 text-neutral-600 hover:border-platform hover:text-platform-text dark:border-neutral-700 dark:text-neutral-300'
@@ -190,7 +192,7 @@ export function PostPreview({
 
         {/* Not part of the post: the openings to choose from */}
         {canSwapHook && showHookOptions && (
-          <div className="mt-2 space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-2 whitespace-normal dark:border-border dark:bg-surface-hover/60">
+          <div className="mt-2 space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 p-2 whitespace-normal select-none dark:border-border dark:bg-surface-hover/60">
             {hookOptions.map(option => {
               const optionText = toPlatformText(option.content, platform)
               const current = optionText === cleanHook
@@ -229,16 +231,15 @@ export function PostPreview({
           </div>
         )}
 
-        {/* Hashtags */}
+        {/* Hashtags: a real space between them, so copied text keeps them
+            apart ("#AI #SaaS", never "#AI#SaaS"), as the post has them. */}
         {shownHashtags.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {shownHashtags.map(tag => (
-              <span
-                key={tag}
-                className="text-platform-text font-semibold text-[13px] hover:underline cursor-pointer"
-              >
-                {tag}
-              </span>
+          <div className="mt-3 text-[13px] font-semibold">
+            {shownHashtags.map((tag, i) => (
+              <Fragment key={tag}>
+                {i > 0 && ' '}
+                <span className="text-platform-text hover:underline cursor-pointer">{tag}</span>
+              </Fragment>
             ))}
           </div>
         )}
@@ -248,7 +249,7 @@ export function PostPreview({
           <button
             type="button"
             onClick={() => setShowFullPost(!showFullPost)}
-            className="mt-2 text-xs font-semibold text-platform-text hover:underline"
+            className="mt-2 text-xs font-semibold text-platform-text hover:underline select-none"
           >
             {showFullPost ? 'Collapse preview' : 'Expand full post'}
           </button>
@@ -319,7 +320,7 @@ export function PostPreview({
       )}
 
       {/* Reaction Counts Bar */}
-      <div className="px-4 py-2.5 flex items-center justify-between text-xs text-neutral-500 border-b border-neutral-100 dark:border-border">
+      <div className="px-4 py-2.5 flex items-center justify-between text-xs text-neutral-500 border-b border-neutral-100 dark:border-border select-none">
         <div className="flex items-center gap-1.5">
           <div className="flex -space-x-1">
             <span className="w-4 h-4 rounded-full bg-platform text-white flex items-center justify-center text-[9px]">
@@ -342,7 +343,7 @@ export function PostPreview({
       </div>
 
       {/* Action Buttons */}
-      <div className="px-2 py-1 flex items-center justify-between text-neutral-600 dark:text-neutral-400">
+      <div className="px-2 py-1 flex items-center justify-between text-neutral-600 dark:text-neutral-400 select-none">
         <button
           type="button"
           className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-md hover:bg-neutral-100 dark:hover:bg-surface-hover text-xs font-semibold transition-colors"

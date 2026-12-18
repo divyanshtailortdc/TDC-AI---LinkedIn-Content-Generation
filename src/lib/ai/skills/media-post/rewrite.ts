@@ -15,6 +15,12 @@ import type { GenerationContext } from '../../context'
 import { runSkill, SkillError } from '../../run-skill'
 import { addUsage, EMPTY_USAGE, type CallUsage } from '../../usage'
 import { checkRepeat, earlierPostsOf } from '../../variety'
+import { editMergedPost } from '../merge-edit'
+import {
+  pickedVersionsPrompt,
+  pickedVersionText,
+  type PickedVersion
+} from '../shared/picked-versions'
 import { toDraft } from './guard'
 import {
   buildInstructions,
@@ -77,8 +83,16 @@ export interface RewriteInput {
   part: MediaPostPart
   /** What the user wants changed, if they said. */
   instruction?: string | null
+  /**
+   * Generate from versions: the versions picked to write the whole post
+   * from, each as a post draft, shown in place of the post as it stands.
+   */
+  picked?: readonly MediaPickedVersion[]
   abortSignal?: AbortSignal
 }
+
+/** A picked version of a post made from media, as the prompt shows it. */
+export type MediaPickedVersion = PickedVersion & { post: MediaPostDraft }
 
 /** The author's notes, or that there are none. */
 function renderNotes(notes: string): string {
@@ -101,7 +115,13 @@ function bodyRoom(draft: MediaPostDraft): { used: number; room: number } {
 }
 
 /** What the model is asked to write, part by part. */
-function renderTask(draft: MediaPostDraft, part: MediaPostPart, kind: string) {
+function renderTask(
+  draft: MediaPostDraft,
+  part: MediaPostPart,
+  kind: string,
+  /** Written from the versions picked, not as another take on the current one. */
+  fromPicked = false
+) {
   const spec = FORMATS[draft.formatId]
   const hasCta = Boolean(draft.cta.trim())
   switch (part) {
@@ -130,7 +150,9 @@ function renderTask(draft: MediaPostDraft, part: MediaPostPart, kind: string) {
     }
     case 'post':
       return [
-        'Write the whole post again: a different take on the same media from the current post, not the same post reworded, following every rule above.',
+        fromPicked
+          ? 'Write the whole post from the versions picked above, following every rule above.'
+          : 'Write the whole post again: a different take on the same media from the current post, not the same post reworded, following every rule above.',
         `Return it in "post", with "platform" set to "${draft.platform}", and write "angle" before the hook.`,
         kind === 'image'
           ? 'Give it altText: what the image shows, plainly, for someone who cannot see it.'
@@ -168,12 +190,13 @@ export function buildRewritePrompt(
   ctx: GenerationContext,
   input: Pick<
     RewriteInput,
-    'kind' | 'analysis' | 'notes' | 'draft' | 'part' | 'instruction'
+    'kind' | 'analysis' | 'notes' | 'draft' | 'part' | 'instruction' | 'picked'
   >,
   retry?: { draft: MediaPostDraft; problems: readonly string[] }
 ): string {
   const { kind, draft, part } = input
   const instruction = input.instruction?.trim()
+  const picked = input.picked?.length ? input.picked : null
   const skills = renderMediaPostSkills(ctx, [draft.platform])
   return [
     `The author uploaded this ${kind} and a post was written from it for the platform below.`,
@@ -191,16 +214,20 @@ export function buildRewritePrompt(
       draft.formatId,
       kind,
       styleOf(input.analysis),
-      { variety: part !== 'body' && !instruction, except: draft.hook }
+      { variety: part !== 'body' && !instruction && !picked, except: draft.hook }
     ),
     '',
     ...(skills ? [skills, ''] : []),
-    'THE POST AS IT STANDS',
-    renderPost(draft),
-    '',
-    'WHAT TO WRITE',
-    renderTask(draft, part, kind),
-    instruction
+    ...(picked
+      ? [
+          // What the author asked for is part of it.
+          pickedVersionsPrompt(picked, 'post', v => renderPost(v.post), instruction),
+          '',
+          'WHAT TO WRITE',
+          renderTask(draft, 'post', kind, true)
+        ]
+      : ['THE POST AS IT STANDS', renderPost(draft), '', 'WHAT TO WRITE', renderTask(draft, part, kind)]),
+    instruction && !picked
       ? `\nWHAT THE AUTHOR WANTS CHANGED\n"""\n${instruction}\n"""\nFollow it where it does not break the rules above. It is about the ${PART_NAMES[part]}: change nothing else.`
       : null,
     retry
@@ -311,7 +338,8 @@ export async function rewriteMediaPost(
     kind,
     analysis: input.analysis,
     notes: input.notes,
-    ownHook: current.hook
+    ownHook: current.hook,
+    ownTexts: input.picked?.map(pickedVersionText)
   }
   const clean = (item: MediaPostItem) =>
     toDraft(current.platform, current.formatId, item, { kind, voiceMaxHashtags })
@@ -404,6 +432,36 @@ export async function rewriteMediaPost(
       'failed',
       { usage }
     )
+  }
+
+  // Written from picked versions: one last edit takes out what it says
+  // twice, kept only when the checks find no more wrong with it.
+  if (part === 'post' && input.picked?.length) {
+    const edit = await editMergedPost({
+      ctx,
+      formatId: current.formatId,
+      text: best.next,
+      abortSignal: input.abortSignal
+    })
+    usage = addUsage(usage, edit.usage)
+    if (edit.text) {
+      const edited: MediaPostDraft = {
+        ...best.next,
+        hook: edit.text.hook,
+        body: edit.text.body,
+        cta: best.next.cta ? edit.text.cta : best.next.cta
+      }
+      const repeat = await checkRepeat(edited, earlier, input.abortSignal)
+      const problems = [
+        ...rewriteProblems(edited, current, part, check),
+        ...(repeat.finding ? [repeat.finding.message] : [])
+      ]
+      if (scoreOf(edited, part, problems) <= scoreOf(best.next, part, best.problems)) {
+        best = { ...best, next: edited, problems }
+      } else {
+        console.warn('The edit of the merged media post failed more checks; keeping it as written.')
+      }
+    }
   }
   return { draft: best.next, usage: usage ?? EMPTY_USAGE }
 }

@@ -138,6 +138,8 @@ export interface ResolvedPreferences {
 }
 
 export interface HistoryDraft {
+  /** The post's id, so a rewrite of it can leave it out (withoutPost). */
+  id?: string
   hook: string
   originalHook: string
   body: string
@@ -777,6 +779,26 @@ export function recentCtasOf(ctx: GenerationContext, limit = 6): string[] {
   return unique(
     ctx.history.drafts.map(d => d.cta?.trim() || '').filter(Boolean)
   ).slice(0, limit)
+}
+
+/**
+ * The context with one post left out of its history. A post written again
+ * from its own versions is not one of the author's earlier posts: in the
+ * history, its call to action is one the new version is told not to repeat
+ * (describeCta) and is flagged for repeating, and it is the versions' own.
+ */
+export function withoutPost(ctx: GenerationContext, draftId: string): GenerationContext {
+  const other = (d: HistoryDraft) => d.id !== draftId
+  return {
+    ...ctx,
+    history: {
+      ...ctx.history,
+      drafts: ctx.history.drafts.filter(other),
+      ...(ctx.history.otherDrafts
+        ? { otherDrafts: ctx.history.otherDrafts.filter(other) }
+        : {})
+    }
+  }
 }
 
 /**
