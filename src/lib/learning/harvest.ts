@@ -16,6 +16,7 @@ import {
 } from '@/db/schema'
 import { docText } from '@/lib/blogs/doc'
 import { and, eq, gt, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { editFeatures } from './edit-features'
 
 /**
@@ -129,19 +130,33 @@ export async function harvestSignals(accountId: string, now = new Date()): Promi
   }
 
   // ----------------------------------------------------- post instructions
+  // Older version rows hold the text an instructed regenerate replaced;
+  // newer ones hold the text it wrote, and the text it replaced is the
+  // version it was based on.
+  const baseVersion = alias(postRevisionsTable, 'base_version')
   const instructed = await db
     .select({
       id: postRevisionsTable.id,
       draftId: postRevisionsTable.draftId,
+      source: postRevisionsTable.source,
       replacedBy: postRevisionsTable.replacedBy,
       instruction: postRevisionsTable.instruction,
       hook: postRevisionsTable.hook,
       body: postRevisionsTable.body,
+      baseHook: baseVersion.hook,
+      baseBody: baseVersion.body,
       createdAt: postRevisionsTable.createdAt,
       platform: postDraftsTable.platform
     })
     .from(postRevisionsTable)
     .innerJoin(postDraftsTable, eq(postDraftsTable.id, postRevisionsTable.draftId))
+    .leftJoin(
+      baseVersion,
+      and(
+        eq(baseVersion.draftId, postRevisionsTable.draftId),
+        eq(baseVersion.number, postRevisionsTable.basedOn)
+      )
+    )
     .where(
       and(
         eq(postDraftsTable.accountId, accountId),
@@ -153,8 +168,13 @@ export async function harvestSignals(accountId: string, now = new Date()): Promi
     )
     .limit(ROW_LIMIT)
   for (const r of instructed) {
+    const how = r.source ?? r.replacedBy
     const part =
-      r.replacedBy === 'regenerate_hook' ? ' (rewriting the opening only)' : r.replacedBy === 'regenerate_body' ? ' (rewriting the body only)' : ''
+      how === 'regenerate_hook' ? ' (rewriting the opening only)' : how === 'regenerate_body' ? ' (rewriting the body only)' : ''
+    const before =
+      r.source === null
+        ? postText(r.hook, r.body)
+        : postText(r.baseHook ?? '', r.baseBody ?? '')
     signals.push({
       accountId,
       kind: 'post_instruction',
@@ -162,7 +182,7 @@ export async function harvestSignals(accountId: string, now = new Date()): Promi
       platform: r.platform,
       subjectId: r.draftId,
       dedupeKey: `post_instruction:${r.id}`,
-      before: snippet(postText(r.hook, r.body)),
+      before: snippet(before),
       note: `${r.instruction!.trim()}${part}`,
       occurredAt: r.createdAt
     })

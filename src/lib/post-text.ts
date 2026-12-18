@@ -1,3 +1,4 @@
+import { splitTags } from '@/lib/hashtags'
 import { getPlatform, type PlatformSpec } from '@/lib/platforms'
 
 /**
@@ -290,12 +291,14 @@ export function toPlatformText(
 
 /**
  * Hashtags as feeds link them: one word each, with no spaces or
- * punctuation (a tag stops at the first), each tag once.
+ * punctuation (a tag stops at the first), each tag once. An item holding
+ * several tags ("AI #SaaS", "OrderTracking CustomerExperience") shows them
+ * apart, never glued into one.
  */
 export function formatHashtags(tags: string[] | null | undefined): string[] {
   const seen = new Set<string>()
   const out: string[] = []
-  for (const raw of tags || []) {
+  for (const raw of (tags || []).flatMap(splitTags)) {
     const word = raw.replace(/[^\p{L}\p{N}\p{M}_]/gu, '')
     if (!word || seen.has(word.toLowerCase())) continue
     seen.add(word.toLowerCase())

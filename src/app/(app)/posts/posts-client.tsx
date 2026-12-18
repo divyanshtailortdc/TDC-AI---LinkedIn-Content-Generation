@@ -137,8 +137,10 @@ export interface PostDetail {
   ideaId?: string | null
   /** Every format the post's idea already has, this one included. */
   ideaFormats?: string[]
-  /** How many earlier versions of its text are kept. */
-  versionCount?: number
+  /** The version of its text in use: what is approved and published. */
+  versionNumber?: number
+  /** Its newest version's number (Version 3 of 3). */
+  latestVersion?: number
   variants: Array<{ id: string; variantType: string; content: string }>
   /** How many sources the draft cites, for the queue badge. */
   citationCount: number

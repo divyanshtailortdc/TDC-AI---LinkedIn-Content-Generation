@@ -131,6 +131,7 @@ function PublishControlsInner({
   slideCount = 0,
   unsavedEdits = false,
   textReplacing = false,
+  otherVersionShown = null,
   review
 }: {
   /**
@@ -151,6 +152,12 @@ function PublishControlsInner({
    * text nobody has read. Publish now and Schedule are off until it lands.
    */
   textReplacing?: boolean
+  /**
+   * Set while the page shows a version of the text that is not in use.
+   * Publishing sends the one in use, which is not on screen, so Publish now
+   * and Schedule wait until it is put in use or the page goes back.
+   */
+  otherVersionShown?: { shown: number; inUse: number } | null
   /** What goes out with the text: the confirmation names it. */
   media?: MediaFormat
   /** A carousel's slides. */
@@ -293,7 +300,22 @@ function PublishControlsInner({
   // a new version on its way): say so instead. Checked on each button and
   // again when the publish or schedule is sent, since the schedule form and
   // the "it's not there" dialog stay open while the text can still change.
+  // Why Publish now and Schedule are off, on hover.
+  const blockedTitle = otherVersionShown
+    ? `Showing Version ${otherVersionShown.shown}: use it, or go back to Version ${otherVersionShown.inUse}, first`
+    : textReplacing
+      ? NEW_TEXT_ON_ITS_WAY
+      : undefined
+
   const blockedByTextOnScreen = () => {
+    if (otherVersionShown) {
+      showToast({
+        type: 'error',
+        title: `Showing Version ${otherVersionShown.shown}`,
+        message: `Use it, or go back to Version ${otherVersionShown.inUse}, before publishing.`
+      })
+      return true
+    }
     if (textReplacing) {
       showToast({
         type: 'error',
@@ -576,8 +598,8 @@ function PublishControlsInner({
             />
             <button
               type="submit"
-              disabled={busy || !scheduleAt || textReplacing}
-              title={textReplacing ? NEW_TEXT_ON_ITS_WAY : undefined}
+              disabled={busy || !scheduleAt || textReplacing || Boolean(otherVersionShown)}
+              title={blockedTitle}
               className={`${SMALL_BUTTON} border-border text-foreground hover:bg-surface-hover border`}
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -595,8 +617,8 @@ function PublishControlsInner({
           <>
             <button
               type="button"
-              disabled={busy || textReplacing}
-              title={textReplacing ? NEW_TEXT_ON_ITS_WAY : undefined}
+              disabled={busy || textReplacing || Boolean(otherVersionShown)}
+              title={blockedTitle}
               onClick={() => {
                 if (blockedByTextOnScreen()) return
                 setDialog(
@@ -618,8 +640,8 @@ function PublishControlsInner({
             </button>
             <button
               type="button"
-              disabled={busy || textReplacing}
-              title={textReplacing ? NEW_TEXT_ON_ITS_WAY : undefined}
+              disabled={busy || textReplacing || Boolean(otherVersionShown)}
+              title={blockedTitle}
               onClick={() => {
                 if (blockedByTextOnScreen()) return
                 setScheduleAt(inAnHour())

@@ -102,6 +102,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  History,
   Info,
   Layers,
   LayoutGrid,
@@ -146,6 +147,7 @@ import {
   saveImageSettings,
   setDraftHidden,
   setPostMediaFormat,
+  switchPostVersion,
   updateDraft,
   updatePostMediaAction
 } from './actions'
@@ -163,9 +165,11 @@ import {
 } from './post-status'
 import {
   MediaRegenerateControl,
+  GenerateFromVersionsDialog,
   RegenerateControl,
-  VersionHistory
+  VersionSwitcher
 } from './post-versions'
+import type { PostVersionText } from '@/lib/post-version-meta'
 import type { BrandSummary, PostDetail } from './posts-client'
 import { getPostPublication } from './publish-actions'
 import { PublishControls } from './publish-controls'
@@ -227,6 +231,17 @@ function sameVideo(a: PreviewVideo | null, b: PreviewVideo | null): boolean {
   return a.id !== null ? a.id === b.id : a.url === b.url
 }
 
+/** A post's version numbers once a save put `versionNumber` in use. */
+function versionsAfterSave(
+  post: PostDetail,
+  versionNumber: number
+): Pick<PostDetail, 'versionNumber' | 'latestVersion'> {
+  return {
+    versionNumber,
+    latestVersion: Math.max(post.latestVersion ?? 1, versionNumber)
+  }
+}
+
 export function PostDetailClient({
   initialPost,
   initialVersions,
@@ -237,7 +252,7 @@ export function PostDetailClient({
   enabledFormats = ['linkedin.post']
 }: {
   initialPost: PostDetail
-  /** Every version of the post's idea (this one included), for Versions. */
+  /** Every post of the post's idea (this one included), for Platforms. */
   initialVersions: PostDetail[]
   /** Where Back goes: the posts list with its filters, or the Schedule. */
   back: Crumb
@@ -281,9 +296,40 @@ export function PostDetailClient({
   // so once they land the editor starts afresh from it. A save or hook swap
   // keeps the buffer, and so whatever else in it is not saved yet.
   const [editorResets, setEditorResets] = useState(0)
-  // Regenerate or Restore is writing a new text. The editor stays shut until
-  // it lands, since it then starts afresh: anything typed meanwhile would go.
+  // Regenerate or a version switch is writing a new text. The editor stays
+  // shut until it lands, since it then starts afresh: anything typed
+  // meanwhile would go.
   const [textReplacing, setTextReplacing] = useState(false)
+  // Another version of the text, picked in the version switcher: the preview
+  // (and the editor) show it, while approving and publishing stay with the
+  // version in use until it is put in use. Null shows the one in use.
+  const [viewedVersion, setViewedVersion] = useState<PostVersionText | null>(null)
+  // Generate from versions is open.
+  const [generateOpen, setGenerateOpen] = useState(false)
+  const inUseVersion = activePost.versionNumber ?? 1
+  const latestVersion = Math.max(activePost.latestVersion ?? inUseVersion, inUseVersion)
+  const viewingOther =
+    viewedVersion !== null && viewedVersion.number !== inUseVersion
+  // The post as the preview shows it: the picked version's text, with the
+  // post's own media, which every version shares.
+  const shownPost: PostDetail =
+    viewingOther && viewedVersion
+      ? {
+          ...activePost,
+          hook: viewedVersion.hook,
+          body: viewedVersion.body,
+          cta: viewedVersion.cta,
+          firstComment: viewedVersion.firstComment,
+          hashtags: viewedVersion.hashtags,
+          payload: viewedVersion.payload,
+          charCount: viewedVersion.charCount,
+          skillsUsed: viewedVersion.skillsUsed
+        }
+      : activePost
+  // On Approve, Publish and Schedule while another version is shown.
+  const otherVersionTitle = viewedVersion
+    ? `Showing Version ${viewedVersion.number}: use it, or go back to Version ${inUseVersion}, first`
+    : undefined
 
   // Copy feedback
   const [copiedPost, setCopiedPost] = useState(false)
@@ -536,10 +582,8 @@ export function PostDetailClient({
   // preview is hidden while the editor is open). Showing unsaved edits there
   // meant copying or approving one text while another was stored.
   // Copy, like Approve, takes the saved comment, in the form the preview shows.
-  const copyableComment = toPlatformText(
-    activePost?.firstComment,
-    activePlatform
-  )
+  // The version shown: another one when it was picked in the switcher.
+  const copyableComment = toPlatformText(shownPost.firstComment, activePlatform)
   // What the format calls it: "First comment" on LinkedIn, "Reply" on X.
   const activeCommentLabel = activePost
     ? FORMATS[formatOf(activePost.formatId)].commentLabel
@@ -1098,8 +1142,8 @@ export function PostDetailClient({
                 hook: newHook,
                 charCount: res.charCount ?? p.charCount,
                 lintFindings: res.lintFindings ?? p.lintFindings,
-                // The text it replaced is now an earlier version.
-                versionCount: (p.versionCount ?? 0) + (res.versionSaved ? 1 : 0)
+                // Saved as a new version, now in use.
+                ...versionsAfterSave(p, res.versionNumber)
               }
             : p
         )
@@ -1117,9 +1161,10 @@ export function PostDetailClient({
     }
   }
 
-  // A new version of a post's text (regenerate, restore). Its image is
-  // unchanged, so the one already loaded is kept. The editor starts afresh
-  // from it: any unsaved edits were agreed to be discarded before it began.
+  // Another text in use (regenerate, a version switch, an edit of an earlier
+  // version). Its image is unchanged, so the one already loaded is kept. The
+  // editor starts afresh from it: any unsaved edits were agreed to be
+  // discarded before it began. The preview goes back to the version in use.
   const replacePostText = (updated: PostDetail) => {
     setPosts(prev =>
       prev.map(p =>
@@ -1128,29 +1173,65 @@ export function PostDetailClient({
           : p
       )
     )
+    setViewedVersion(null)
     setEditorResets(n => n + 1)
   }
 
   const handleSaveEdits = async (draft: PostDraft) => {
     if (!activePost) return
+    // Edits to an earlier version, picked in the switcher, are made from it.
+    const baseVersion = viewingOther ? viewedVersion?.number : undefined
     setIsSaving(true)
     try {
       markDataChanged()
-      const res = await updateDraft(activePost.id, {
-        hook: draft.hook,
-        body: draft.body,
-        firstComment: draft.firstComment,
-        ...(draft.caption !== undefined ? { caption: draft.caption } : {}),
-        ...(draft.title !== undefined ? { title: draft.title } : {})
-      })
+      const res = await updateDraft(
+        activePost.id,
+        {
+          hook: draft.hook,
+          body: draft.body,
+          firstComment: draft.firstComment,
+          ...(draft.caption !== undefined ? { caption: draft.caption } : {}),
+          ...(draft.title !== undefined ? { title: draft.title } : {})
+        },
+        baseVersion
+      )
       if (!res.success) throw new Error(res.error)
+      // What the save tidied in the text, said so the change is no surprise.
+      const tidyNote = [
+        res.tidied.hashtagsFromText
+          ? "The hashtags at the end of the text were added to the post's hashtags."
+          : null,
+        res.tidied.repeatsRemoved ? 'Text that was there twice is there once now.' : null
+      ]
+        .filter(Boolean)
+        .join(' ')
+      if (res.post) {
+        // Another version is now in use, so the post went back to review.
+        replacePostText(res.post)
+        setIsEditing(false)
+        showToast({
+          type: 'success',
+          title:
+            res.versionNumber === baseVersion
+              ? `Version ${res.versionNumber} in use`
+              : `Saved as Version ${res.versionNumber}`,
+          message: ['It is in use now. Approve it again once it reads right.', tidyNote]
+            .filter(Boolean)
+            .join(' ')
+        })
+        return
+      }
+      const before = activePost.versionNumber ?? 1
       setPosts(prev =>
         prev.map(p =>
           p.id === activePost.id
             ? {
                 ...p,
                 hook: draft.hook,
-                body: draft.body,
+                // As stored: the save may have tidied the body (tidyPostText).
+                body: res.stored.body,
+                cta: res.stored.cta,
+                hashtags: res.stored.hashtags,
                 firstComment: draft.firstComment,
                 ...(draft.caption !== undefined || draft.title !== undefined
                   ? {
@@ -1168,13 +1249,27 @@ export function PostDetailClient({
                 // From the save: counted and checked on the text as stored.
                 charCount: res.charCount ?? p.charCount,
                 lintFindings: res.lintFindings ?? p.lintFindings,
-                // The text it replaced is now an earlier version.
-                versionCount: (p.versionCount ?? 0) + (res.versionSaved ? 1 : 0)
+                // Saved as a new version, now in use.
+                ...versionsAfterSave(p, res.versionNumber)
               }
             : p
         )
       )
+      // A tidied body differs from the editor's: it starts again from the
+      // saved text, so it holds no "unsaved" edits that were only tidied.
+      if (res.stored.body !== draft.body) setEditorResets(n => n + 1)
       setIsEditing(false)
+      if (res.versionNumber !== before) {
+        showToast({
+          type: 'success',
+          title: `Saved as Version ${res.versionNumber}`,
+          message: [`Version ${before} stays in the version list.`, tidyNote]
+            .filter(Boolean)
+            .join(' ')
+        })
+      } else if (tidyNote) {
+        showToast({ type: 'success', title: 'Saved', message: tidyNote })
+      }
     } catch (err: any) {
       // The editor stays open with the edits, so nothing typed is lost.
       showToast({
@@ -1228,24 +1323,28 @@ export function PostDetailClient({
 
   const handleCopyPost = async () => {
     if (!activePost) return
-    // Always the saved post: that is the text Approve stores, so what is copied
-    // is what is approved. Edits not saved yet are not part of either. It is
-    // the text the preview shows, with the hook in Unicode bold; the first
-    // comment has its own button, since it is pasted after publishing.
+    // Always a saved text: the version in use is the text Approve stores, so
+    // what is copied is what is approved, unless the preview shows another
+    // version, which is then what is copied. Edits not saved yet are not part
+    // of either. It is the text the preview shows, with the hook in Unicode
+    // bold; the first comment has its own button, since it is pasted after
+    // publishing.
     const format = formatOf(activePost.formatId)
     // LinkedIn copies as its platform formats it (a bold hook); every other
     // format as plain text in its own shape.
     const success = await copyTextToClipboard(
       format === 'linkedin.post'
-        ? platformPostText(activePost, activePlatform)
-        : copyText(format, activePost)
+        ? platformPostText(shownPost, activePlatform)
+        : copyText(format, shownPost)
     )
     if (success) {
       setCopiedPost(true)
       showToast({
         type: 'success',
-        title: 'Post Copied!',
-        message: hasUnsavedEdits
+        title: viewingOther ? `Version ${viewedVersion?.number} copied` : 'Post Copied!',
+        message: viewingOther
+          ? `Version ${inUseVersion} is still the one in use.`
+          : hasUnsavedEdits
           ? 'Copied the saved post. Your unsaved edits are not included; save them to copy them.'
           : format === 'linkedin.post'
             ? `Post copied${activePlatform.unicodeBoldHook ? ' with a bold hook' : ''}, ready to paste into ${activePlatform.name}.`
@@ -1269,7 +1368,7 @@ export function PostDetailClient({
     if (!copyableComment) return
     const success = await copyTextToClipboard(copyableComment)
     if (success) {
-      const savedComment = activePost?.firstComment || ''
+      const savedComment = shownPost.firstComment || ''
       const draftComment = editorRef.current?.draft.firstComment ?? savedComment
       setCopiedComment(true)
       showToast({
@@ -1419,9 +1518,22 @@ export function PostDetailClient({
     return true
   }
 
+  // The preview shows a version that is not in use. Approve and Publish act
+  // on the one in use, which is not on screen, so they wait.
+  const blockedByOtherVersion = (what: 'approving' | 'publishing') => {
+    if (!viewingOther || !viewedVersion) return false
+    showToast({
+      type: 'error',
+      title: `Showing Version ${viewedVersion.number}`,
+      message: `Use it, or go back to Version ${inUseVersion}, before ${what} this post.`
+    })
+    return true
+  }
+
   const handleApprove = async () => {
     if (!activePost || activePost.status === 'approved') return
     if (blockedByTextReplacing('approving')) return
+    if (blockedByOtherVersion('approving')) return
     if (hasUnsavedEdits) {
       showToast({
         type: 'error',
@@ -1751,6 +1863,19 @@ export function PostDetailClient({
   // has no idea behind it, so Regenerate writes its hook, body or whole text
   // again from what the AI saw in the media, and its preview shows it whole.
   const madeFromUpload = uploadedMediaOf(activePost.payload) !== null
+  // Generate from versions rewrites the post as Regenerate does (from its
+  // media or its idea), so it is offered where Regenerate is, once there are
+  // versions to pick, and not while the editor is open or another new text
+  // is on its way. Edits left unsaved behind Preview are asked about when
+  // the dialog opens (confirmRegenerate), as Regenerate asks.
+  const canGenerateFromVersions =
+    !activePublished &&
+    !activePost.postedAt &&
+    (madeFromUpload || Boolean(activePost.ideaId)) &&
+    latestVersion > 1 &&
+    !isEditing &&
+    !isSaving &&
+    !textReplacing
   // Made from a video the user uploaded: it goes out as uploaded, so the
   // type picker and the recorder give way to the video.
   const uploadedVideo =
@@ -1998,6 +2123,11 @@ export function PostDetailClient({
               slideCount={slides?.length ?? activePost.slideCount ?? 0}
               unsavedEdits={hasUnsavedEdits}
               textReplacing={textReplacing}
+              otherVersionShown={
+                viewingOther && viewedVersion
+                  ? { shown: viewedVersion.number, inUse: inUseVersion }
+                  : null
+              }
               review={{
                 // The saved text, as Copy post gives it: what Approve
                 // stored, and so what goes out.
@@ -2080,8 +2210,14 @@ export function PostDetailClient({
             onClick={handleApprove}
             // Not while Regenerate or Restore writes a new text: the approval
             // would land after it, on text nobody has read.
-            disabled={isSaving || textReplacing}
-            title={textReplacing ? NEW_TEXT_ON_ITS_WAY : 'Approve (A)'}
+            disabled={isSaving || textReplacing || viewingOther}
+            title={
+              textReplacing
+                ? NEW_TEXT_ON_ITS_WAY
+                : viewingOther
+                  ? otherVersionTitle
+                  : 'Approve (A)'
+            }
             className={buttonClassName({
               size: 'sm',
               className: `font-semibold shadow-xs ${FOCUS_RING}`
@@ -2113,10 +2249,56 @@ export function PostDetailClient({
           ? 'Your brand colours go into every image'
           : 'No logo or brand colours yet'
 
-  // Regenerate and Restore replace the text, so they ask about unsaved edits.
+  // Regenerate and a version switch replace the text, and showing another
+  // version replaces the editor's, so they ask about unsaved edits.
   const confirmRegenerate = () => confirmDiscardEdits('Writing a new version')
-  const confirmRestoreVersion = (n: number) =>
-    confirmDiscardEdits(`Restoring version ${n}`)
+  const confirmViewVersion = () => confirmDiscardEdits('Showing another version')
+
+  // Puts the version shown in use: it is what is approved and published from
+  // now on. No version is added. An approved post goes back to review, and
+  // scheduled publishing is called off, so that is asked first.
+  const handleUseVersion = async () => {
+    if (!viewedVersion || !viewingOther) return
+    const number = viewedVersion.number
+    const scheduled = activePost.publication?.status === 'scheduled'
+    if (
+      (activePost.status === 'approved' || scheduled) &&
+      !window.confirm(
+        `Use Version ${number} instead of Version ${inUseVersion}? The post goes back to review${
+          scheduled ? ' and its scheduled publishing is cancelled' : ''
+        }; approve it again to publish it.`
+      )
+    ) {
+      return
+    }
+    if (!confirmDiscardEdits(`Using Version ${number}`)) return
+    setTextReplacing(true)
+    try {
+      markDataChanged()
+      const res = await switchPostVersion(activePost.id, number)
+      if (!res.success || !res.post) {
+        throw new Error((!res.success && res.error) || 'That version could not be put in use.')
+      }
+      replacePostText(res.post)
+      setIsEditing(false)
+      showToast({
+        type: 'success',
+        title: `Version ${number} in use`,
+        message:
+          res.post.status === 'awaiting_review'
+            ? 'Approve it once it reads right. The other versions are kept.'
+            : 'The other versions are kept.'
+      })
+    } catch (err: unknown) {
+      showToast({
+        type: 'error',
+        title: 'Version not switched',
+        message: err instanceof Error ? err.message : 'That version could not be put in use.'
+      })
+    } finally {
+      setTextReplacing(false)
+    }
+  }
 
   // Under the top bar, one slim row: how far the post has come, what to do
   // next, and once it is decided here, the next post waiting for review. The
@@ -2287,12 +2469,39 @@ export function PostDetailClient({
             {/* LEFT COLUMN: the post as it will appear, and its text */}
             <div className="flex min-w-0 flex-col gap-3 @3xl:row-span-2 @3xl:grid @3xl:grid-rows-subgrid">
               <div className="relative flex min-h-8 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-1">
-                <span className="text-muted inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase">
-                  <Eye aria-hidden className="h-3.5 w-3.5" />
-                  {formatOf(activePost.formatId) === 'linkedin.post'
-                    ? `${activePlatform.name} preview`
-                    : previewTitle(activePost.formatId)}
-                </span>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className="text-muted inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase">
+                    <Eye aria-hidden className="h-3.5 w-3.5" />
+                    {formatOf(activePost.formatId) === 'linkedin.post'
+                      ? `${activePlatform.name} preview`
+                      : previewTitle(activePost.formatId)}
+                  </span>
+                  {/* Which version of the text the preview shows. */}
+                  <VersionSwitcher
+                    key={activePost.id}
+                    post={activePost}
+                    viewing={viewedVersion && viewingOther ? viewedVersion.number : inUseVersion}
+                    onView={setViewedVersion}
+                    confirmView={confirmViewVersion}
+                    disabled={isSaving || textReplacing}
+                    onGenerate={
+                      canGenerateFromVersions
+                        ? () => {
+                            if (confirmRegenerate()) setGenerateOpen(true)
+                          }
+                        : undefined
+                    }
+                  />
+                  {generateOpen && (
+                    <GenerateFromVersionsDialog
+                      key={`generate-${activePost.id}`}
+                      post={activePost}
+                      onClose={() => setGenerateOpen(false)}
+                      onDone={replacePostText}
+                      onBusyChange={setTextReplacing}
+                    />
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
                   <button
                     type="button"
@@ -2335,8 +2544,10 @@ export function PostDetailClient({
                       <MediaRegenerateControl
                         key={activePost.id}
                         post={activePost}
-                        // One new text at a time: Restore's too.
-                        disabled={isEditing || isSaving || textReplacing}
+                        // One new text at a time, a version switch's too. It
+                        // writes from the version in use, so not while
+                        // another one is shown.
+                        disabled={isEditing || isSaving || textReplacing || viewingOther}
                         confirmStart={confirmRegenerate}
                         onBusyChange={setTextReplacing}
                         onDone={replacePostText}
@@ -2346,8 +2557,10 @@ export function PostDetailClient({
                       <RegenerateControl
                         key={activePost.id}
                         post={activePost}
-                        // One new text at a time: Restore's too.
-                        disabled={isEditing || isSaving || textReplacing}
+                        // One new text at a time, a version switch's too. It
+                        // writes from the version in use, so not while
+                        // another one is shown.
+                        disabled={isEditing || isSaving || textReplacing || viewingOther}
                         confirmStart={confirmRegenerate}
                         onBusyChange={setTextReplacing}
                         onDone={replacePostText}
@@ -2368,7 +2581,9 @@ export function PostDetailClient({
                           ? `${lockedReason}, so its text can no longer change`
                           : textReplacing
                             ? 'A new version of the text is on its way; edit it once it is in'
-                            : undefined
+                            : viewingOther && viewedVersion
+                              ? `Edit Version ${viewedVersion.number}; saving it makes a new version`
+                              : undefined
                     }
                     className={
                       isEditing
@@ -2390,14 +2605,78 @@ export function PostDetailClient({
                   feed-like width. */}
               <div className="min-h-0 @3xl:overflow-y-auto">
                 <div className="mx-auto w-full max-w-4xl space-y-3">
+                  {viewingOther && viewedVersion && (
+                    <div
+                      role="status"
+                      className="border-accent/40 bg-accent/10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-3 py-2 text-xs"
+                    >
+                      <History aria-hidden className="text-accent h-3.5 w-3.5 shrink-0" />
+                      <p className="text-foreground min-w-0 flex-1 leading-snug">
+                        <span className="font-semibold">
+                          {isEditing ? 'Editing' : 'Viewing'} Version{' '}
+                          {viewedVersion.number} of {latestVersion}
+                        </span>
+                        <span className="text-muted">
+                          {isEditing
+                            ? `. Saving makes Version ${latestVersion + 1} and puts it in use; Version ${viewedVersion.number} stays as it is.`
+                            : `. Version ${inUseVersion} is in use: it is the one approved, scheduled and published.`}
+                        </span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!mediaLocked && !isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => void handleUseVersion()}
+                            disabled={isSaving || textReplacing}
+                            className={buttonClassName({
+                              size: 'sm',
+                              className: `h-7 font-semibold ${FOCUS_RING}`
+                            })}
+                          >
+                            {textReplacing ? (
+                              <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Check aria-hidden className="h-3.5 w-3.5" />
+                            )}
+                            Use this version
+                          </button>
+                        )}
+                        {!mediaLocked && !isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditing(true)}
+                            disabled={isSaving || textReplacing}
+                            className={TOOL_BUTTON}
+                          >
+                            <Edit2 aria-hidden className="text-accent h-3.5 w-3.5" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirmViewVersion()) {
+                              setViewedVersion(null)
+                              setIsEditing(false)
+                            }
+                          }}
+                          disabled={isSaving || textReplacing}
+                          className={`text-muted hover:text-foreground h-7 cursor-pointer rounded-lg px-2 text-xs font-medium disabled:opacity-50 ${FOCUS_RING}`}
+                        >
+                          Back to Version {inUseVersion}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {/* IN-PLACE TEXT EDITOR OR REALISTIC FEED PREVIEW */}
                   <PostTextEditor
-                    // Regenerate and Restore start the editor afresh. Not
-                    // versionCount: a save or hook swap raises it too, and
-                    // remounting then threw away the other unsaved edits.
-                    key={`${activePost.id}-${editorResets}`}
+                    // A new text in use (Regenerate, a version switch) or
+                    // another version shown starts the editor afresh. Not on
+                    // a save or hook swap: remounting then threw away the
+                    // other unsaved edits.
+                    key={`${activePost.id}-${editorResets}-${viewedVersion && viewingOther ? viewedVersion.number : 'in-use'}`}
                     ref={editorRef}
-                    post={activePost}
+                    post={shownPost}
                     open={isEditing}
                     saving={isSaving}
                     onDirtyChange={setHasUnsavedEdits}
@@ -2413,12 +2692,12 @@ export function PostDetailClient({
                           formatId={formatOf(activePost.formatId)}
                           authorName={activePost.accountName}
                           authorInitials={authorInitials}
-                          hook={activePost.hook || ''}
-                          body={activePost.body || ''}
-                          cta={activePost.cta}
-                          hashtags={activePost.hashtags}
-                          firstComment={activePost.firstComment}
-                          payload={activePost.payload}
+                          hook={shownPost.hook || ''}
+                          body={shownPost.body || ''}
+                          cta={shownPost.cta}
+                          hashtags={shownPost.hashtags}
+                          firstComment={shownPost.firstComment}
+                          payload={shownPost.payload}
                           mediaUrl={previewImageUrl}
                           mediaAltText={activePost.media?.altText}
                           carousel={carouselPreview}
@@ -2440,10 +2719,10 @@ export function PostDetailClient({
                           authorName={activePost.accountName}
                           authorHeadline={activePost.accountHeadline}
                           authorInitials={authorInitials}
-                          hook={activePost.hook || ''}
-                          body={activePost.body || ''}
-                          cta={activePost.cta}
-                          hashtags={activePost.hashtags}
+                          hook={shownPost.hook || ''}
+                          body={shownPost.body || ''}
+                          cta={shownPost.cta}
+                          hashtags={shownPost.hashtags}
                           mediaUrl={previewImageUrl}
                           mediaAltText={activePost.media?.altText}
                           carousel={carouselPreview}
@@ -2454,15 +2733,16 @@ export function PostDetailClient({
                               : undefined
                           }
                           // Swapping the hook edits the post, so it's offered
-                          // only while active, and never once it went out.
+                          // only while active, never once it went out, and
+                          // not on another version than the one in use.
                           hookOptions={
-                            !mediaLocked && hookOptions.length > 1
+                            !mediaLocked && !viewingOther && hookOptions.length > 1
                               ? hookOptions
                               : []
                           }
                           onSelectHook={handleSwapHook}
                           hookSwapDisabled={isSaving || textReplacing}
-                          firstComment={activePost.firstComment || ''}
+                          firstComment={shownPost.firstComment || ''}
                           onCopyFirstComment={handleCopyComment}
                           firstCommentCopied={copiedComment}
                           expandedByDefault={madeFromUpload}
@@ -2470,25 +2750,14 @@ export function PostDetailClient({
                       </div>
                     )}
                   {!isEditing && (
-                    <SkillsUsedNote skills={activePost.skillsUsed} className="px-1" />
+                    <SkillsUsedNote skills={shownPost.skillsUsed} className="px-1" />
                   )}
-                  {!isEditing && (
+                  {/* The checks are on the version in use, so not shown with another. */}
+                  {!isEditing && !viewingOther && (
                     <PublishChecks
                       platformName={activePlatform.name}
                       meter={activeMeter}
                       checks={publishChecks}
-                    />
-                  )}
-                  {!isEditing && (
-                    <VersionHistory
-                      key={activePost.id}
-                      post={activePost}
-                      // Earlier versions can be read, not restored, once it went out.
-                      // Nor while Regenerate writes one.
-                      disabled={isSaving || mediaLocked || textReplacing}
-                      confirmRestore={confirmRestoreVersion}
-                      onBusyChange={setTextReplacing}
-                      onRestored={replacePostText}
                     />
                   )}
                   {!isEditing && <PostCostCard usage={activePost.usage} />}

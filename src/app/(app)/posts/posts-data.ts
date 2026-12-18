@@ -7,7 +7,6 @@ import {
   postVariantsTable,
   postCitationsTable,
   postMediaTable,
-  postRevisionsTable,
   postSlidesTable,
   postVideosTable,
   publicationsTable,
@@ -25,6 +24,7 @@ import { isImageStyleChoice } from '@/lib/brand/theme'
 import { FAILED_MEDIA_STATUS } from '@/lib/media/plan-record'
 import { LOAD_BATCH_SIZE, pageOf } from '@/lib/pagination'
 import { summarizePostUsage } from '@/lib/post-usage'
+import { latestVersionsOf } from '@/lib/post-revisions'
 import type { PlatformId } from '@/lib/platforms'
 import { cleanSkillUses, ideaGoalIds } from '@/lib/skill-library'
 import { and, count, desc, eq, inArray, isNotNull, isNull, max, ne, sql, sum, type SQL } from 'drizzle-orm'
@@ -67,6 +67,7 @@ export async function loadPostsPage(
     payload: postDraftsTable.payload,
     mediaFormat: postDraftsTable.mediaFormat,
     skillsUsed: postDraftsTable.skillsUsed,
+    versionNumber: postDraftsTable.versionNumber,
     ideaId: postDraftsTable.ideaId,
     ideaGoalId: ideasTable.goalId,
     ideaGoalIds: ideasTable.goalIds,
@@ -127,7 +128,7 @@ export async function loadPostsPage(
     failedMedia,
     publications,
     ideaFormatRows,
-    revisionCounts,
+    latestVersions,
     slideCounts,
     deletions,
     usageRows,
@@ -204,14 +205,8 @@ export async function loadPostsPage(
           .from(postDraftsTable)
           .where(and(inArray(postDraftsTable.ideaId, ideaIds), inKnownFormat()))
       : Promise.resolve([]),
-    // How many earlier versions each post has, for its Earlier versions list.
-    draftIds.length > 0
-      ? db
-          .select({ draftId: postRevisionsTable.draftId, count: count() })
-          .from(postRevisionsTable)
-          .where(inArray(postRevisionsTable.draftId, draftIds))
-          .groupBy(postRevisionsTable.draftId)
-      : Promise.resolve([]),
+    // Each post's newest version, for its version switcher.
+    draftIds.length > 0 ? latestVersionsOf(db, draftIds) : Promise.resolve([]),
     // How many carousel slides each post has; the slides load when it opens.
     draftIds.length > 0
       ? db
@@ -291,7 +286,7 @@ export async function loadPostsPage(
     )
   )
   const slidesByDraft = new Map(slideCounts.map(r => [r.draftId, r.count]))
-  const versionsByDraft = new Map(revisionCounts.map(r => [r.draftId, r.count]))
+  const latestByDraft = new Map(latestVersions.map(r => [r.draftId, r.latest ?? 0]))
   const formatsByIdea = new Map<string, string[]>()
   for (const row of ideaFormatRows) {
     if (!row.ideaId) continue
@@ -352,7 +347,9 @@ export async function loadPostsPage(
       slideCount: slidesByDraft.get(draft.id) ?? 0,
       ideaId: draft.ideaId,
       ideaFormats: draft.ideaId ? (formatsByIdea.get(draft.ideaId) ?? []) : [],
-      versionCount: versionsByDraft.get(draft.id) ?? 0,
+      versionNumber: draft.versionNumber,
+      // The one in use is the newest until it is first saved as a version.
+      latestVersion: Math.max(latestByDraft.get(draft.id) ?? 0, draft.versionNumber),
       variants,
       citationCount: citationCountByDraft.get(draft.id) ?? 0,
       media: media

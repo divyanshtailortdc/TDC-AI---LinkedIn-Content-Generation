@@ -15,13 +15,14 @@ import {
   approveDraftForIdentity,
   deleteDraftForActor,
   loadPostVersionsForIdentity,
+  loadPostVersionTextForIdentity,
   regeneratePostForActor,
   regeneratePostMediaForActor,
   rejectDraftForIdentity,
   removePostMediaForIdentity,
-  restorePostVersionForIdentity,
   setDraftHiddenForIdentity,
   setPostMediaFormatForIdentity,
+  switchPostVersionForIdentity,
   updateDraftForIdentity,
   updatePostMediaForIdentity
 } from '@/lib/services/posts'
@@ -34,6 +35,7 @@ import {
   RegenerateMediaError,
   regenerateSavedMediaPost
 } from '~/lib/media-upload/regenerate'
+import { versionNumbersOf } from '~/lib/post-revisions'
 import { loadPostsPage } from './posts-data'
 
 export async function loadMorePosts(cursorId: string | null) {
@@ -53,6 +55,11 @@ export async function loadMorePosts(cursorId: string | null) {
   }
 }
 
+/**
+ * Saves edits as a new version. `baseVersion`: they were made to that
+ * version, not the one in use; the post then goes back to review, so it
+ * comes back whole (`post`).
+ */
 export async function updateDraft(
   draftId: string,
   payload: {
@@ -61,13 +68,17 @@ export async function updateDraft(
     firstComment?: string
     caption?: string
     title?: string
-  }
+  },
+  baseVersion?: number
 ) {
   await requireUser()
   try {
     const identityId = await requireIdentityId()
-    const res = await updateDraftForIdentity(identityId, draftId, payload)
-    return { success: true as const, ...res }
+    const res = await updateDraftForIdentity(identityId, draftId, payload, baseVersion)
+    if (!res.backToReview) return { success: true as const, ...res, post: null }
+    const { posts } = await loadPostsPage(identityId, { ids: [draftId] })
+    revalidatePath('/posts')
+    return { success: true as const, ...res, post: posts[0] ?? null }
   } catch (err: any) {
     return { success: false as const, error: err.message || 'Failed to update draft' }
   }
@@ -107,7 +118,9 @@ export async function regeneratePost(
   /** The skills ticked in Regenerate; absent or null for the idea's own. */
   skillIds?: string[] | null,
   /** The hook, the body or the whole post (the default). */
-  part: string = 'post'
+  part: string = 'post',
+  /** Generate from versions: the version numbers to write a new one from. */
+  versions?: number[]
 ) {
   const user = await requireUser()
   try {
@@ -118,7 +131,8 @@ export async function regeneratePost(
       instruction,
       'posts',
       skillIds ?? undefined,
-      part
+      part,
+      versions
     )
     const { posts } = await loadPostsPage(accountId, { ids: [draftId] })
     revalidatePath('/posts')
@@ -136,7 +150,9 @@ export async function regenerateMediaPost(
   part: string,
   instruction?: string | null,
   /** The skills ticked in Regenerate; absent or null for the default. */
-  skillIds?: string[] | null
+  skillIds?: string[] | null,
+  /** Generate from versions: the version numbers to write a new one from. */
+  versions?: number[]
 ) {
   await requireUser()
   try {
@@ -146,6 +162,8 @@ export async function regenerateMediaPost(
     if (!isMediaPostPart(part)) {
       throw new Error('Choose the hook, the body or the entire post.')
     }
+    const versionNumbers = versions === undefined ? undefined : versionNumbersOf(versions)
+    if (versionNumbers === null) throw new Error('Pick versions of this post.')
     const wanted = typeof instruction === 'string' ? instruction.trim() : ''
     if (wanted.length > MAX_INSTRUCTION_CHARS) {
       throw new Error(
@@ -158,7 +176,8 @@ export async function regenerateMediaPost(
       draftId,
       part,
       wanted || null,
-      cleanSkillChoice(skillIds)
+      cleanSkillChoice(skillIds),
+      versionNumbers
     )
     const { posts } = await loadPostsPage(accountId, { ids: [draftId] })
     revalidatePath('/posts')
@@ -185,28 +204,43 @@ export async function loadPostVersions(draftId: string) {
   await requireUser()
   try {
     const accountId = await requireIdentityId()
-    const versions = await loadPostVersionsForIdentity(accountId, draftId)
-    return { success: true as const, versions }
+    const res = await loadPostVersionsForIdentity(accountId, draftId)
+    return { success: true as const, ...res }
   } catch (err: any) {
     return {
       success: false as const,
-      error: err.message || 'Could not load earlier versions.'
+      error: err.message || 'Could not load the versions.'
     }
   }
 }
 
-export async function restorePostVersion(draftId: string, revisionId: string) {
+export async function loadPostVersionText(draftId: string, number: number) {
   await requireUser()
   try {
     const accountId = await requireIdentityId()
-    await restorePostVersionForIdentity(accountId, draftId, revisionId)
+    const version = await loadPostVersionTextForIdentity(accountId, draftId, number)
+    return { success: true as const, version }
+  } catch (err: any) {
+    return {
+      success: false as const,
+      error: err.message || 'Could not load that version.'
+    }
+  }
+}
+
+/** Puts one of the post's versions in use; returns the post as it now is. */
+export async function switchPostVersion(draftId: string, number: number) {
+  await requireUser()
+  try {
+    const accountId = await requireIdentityId()
+    await switchPostVersionForIdentity(accountId, draftId, number)
     const { posts } = await loadPostsPage(accountId, { ids: [draftId] })
     revalidatePath('/posts')
     return { success: true as const, post: posts[0] ?? null }
   } catch (err: any) {
     return {
       success: false as const,
-      error: err.message || 'The version could not be restored.'
+      error: err.message || 'That version could not be put in use.'
     }
   }
 }

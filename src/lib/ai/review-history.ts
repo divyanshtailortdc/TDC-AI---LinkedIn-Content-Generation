@@ -36,6 +36,7 @@ export async function loadReviewHistory(
   accountId: string
 ): Promise<ReviewHistory> {
   const draftColumns = {
+    id: postDraftsTable.id,
     hook: postDraftsTable.hook,
     originalHook: postDraftsTable.originalHook,
     body: postDraftsTable.body,

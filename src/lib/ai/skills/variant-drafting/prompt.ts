@@ -39,6 +39,15 @@ import {
   regeneratePartTask,
   type RegeneratePart
 } from '../shared/regenerate-part'
+import {
+  fromVersionsTask,
+  IDEA_AS_BACKGROUND,
+  hashtagField,
+  pickedVersionsPrompt,
+  REVISE_FROM_VERSIONS,
+  type FromVersions,
+  type PickedVersion
+} from '../shared/picked-versions'
 import { findabilityRules } from '../shared/findability'
 import { NATURAL_WRITING_RULES } from '../shared/natural-writing'
 import { renderReferenceForDrafting } from '@/lib/reference-post/render'
@@ -161,19 +170,26 @@ ${findabilityRules(style)}
 ${feedback}`
 }
 
-export function buildIdeaBlock(idea: Idea): string {
+/**
+ * `fromVersions`: for Generate from versions, the idea as background
+ * (IDEA_AS_BACKGROUND), without its opening concept.
+ */
+export function buildIdeaBlock(idea: Idea, fromVersions = false): string {
   // Only for an idea made from a shared post, so every other prompt stays as it was.
   const reference = renderReferenceForDrafting(idea.reference)
-  return `THE APPROVED IDEA
+  return `${fromVersions ? IDEA_AS_BACKGROUND : 'THE APPROVED IDEA'}
 Title: ${idea.title}
 Thesis: ${idea.thesis || ''}
 Angle: ${idea.angle || ''}
-Why now: ${idea.whyNow || ''}
-Opening idea (adapt it to the platform; do not copy it verbatim): ${idea.hookConcept || idea.hook}
+Why now: ${idea.whyNow || ''}${
+    fromVersions
+      ? ''
+      : `\nOpening idea (adapt it to the platform; do not copy it verbatim): ${idea.hookConcept || idea.hook}`
+  }
 Core argument: ${idea.coreArgument || ''}
 Reader takeaway: ${idea.audienceTakeaway || ''}
 
-EVIDENCE YOU MAY USE (nothing outside this):
+EVIDENCE YOU MAY USE (nothing outside this${fromVersions ? ' and the versions picked' : ''}):
 ${renderIdeaEvidence(idea.supportingEvidence)}${reference ? `\n\n${reference}` : ''}`
 }
 
@@ -339,8 +355,15 @@ export function buildFormatPrompt(
   /**
    * The idea, for the opening style and shape to vary (../../variety); off
    * (`variety: false`) for a rewrite the reviewer gave instructions for.
+   * `fromVersions`: Generate from versions, the post written from the
+   * versions shown after this (fromVersionsTask), so it is not asked to open
+   * or illustrate differently from the author's recent posts.
    */
-  options: { idea?: Pick<Idea, 'id' | 'supportingEvidence'>; variety?: boolean } = {}
+  options: {
+    idea?: Pick<Idea, 'id' | 'supportingEvidence'>
+    variety?: boolean
+    fromVersions?: boolean
+  } = {}
 ): string {
   const spec = FORMATS[formatId]
   const platform = PLATFORMS[spec.platform]
@@ -355,12 +378,15 @@ export function buildFormatPrompt(
   // What the author taught about this platform alone; the rest is shared.
   const learned = renderLearnedBlock(ctx.learning, 'posts', spec.platform, { scopedOnly: true })
 
-  const recentHooks = ctx.history.drafts
-    .map(d => d.hook.trim())
-    .filter(Boolean)
-    .slice(0, 5)
+  const fromVersions = options.fromVersions === true
+  const recentHooks = fromVersions
+    ? []
+    : ctx.history.drafts
+        .map(d => d.hook.trim())
+        .filter(Boolean)
+        .slice(0, 5)
   // The specifics this account keeps reusing (a food, a setting, a joke).
-  const overused = recentMotifs(ctx, { drafts: 'own' })
+  const overused = fromVersions ? [] : recentMotifs(ctx, { drafts: 'own' })
   const exemplars = renderExemplars(ctx, spec)
   // How the author's public posts on this platform already read, when known;
   // for a video script, also how they look, from their nearest account.
@@ -379,7 +405,7 @@ export function buildFormatPrompt(
   })
 
   const lines = [
-    `Write the ${spec.label} for this idea.`,
+    fromVersions ? fromVersionsTask(spec.label) : `Write the ${spec.label} for this idea.`,
     ...(approvedSiblings.length > 0
       ? ['', renderApprovedSiblings(approvedSiblings, spec)]
       : []),
@@ -480,9 +506,16 @@ export function buildRegeneratePrompt(
   media?: MediaPlan,
   idea?: Pick<Idea, 'id' | 'supportingEvidence'>,
   /** Only this part is written again; the rest stays as it is. */
-  part: RegeneratePart = 'post'
+  part: RegeneratePart = 'post',
+  /** Generate from versions: written from these instead of `current`. */
+  picked?: readonly PickedVersion[]
 ): string {
   const spec = FORMATS[formatId]
+  if (picked?.length) {
+    return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media, { idea, variety: false, fromVersions: true })}
+
+${pickedVersionsPrompt(picked, spec.label, v => `${renderVersion(formatId, v)}\n${hashtagField(v.hashtags)}`, instruction)}`
+  }
   const shown = renderVersion(formatId, current)
   const task = regeneratePartTask(formatId, part, current)
   return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media, { idea, variety: !instruction })}
@@ -523,14 +556,20 @@ export function buildRevisionPrompt(
   siblingOpenings: string[] = [],
   approvedSiblings: ApprovedSibling[] = [],
   media?: MediaPlan,
-  idea?: Pick<Idea, 'id' | 'supportingEvidence'>
+  idea?: Pick<Idea, 'id' | 'supportingEvidence'>,
+  /** Generate from versions: the draft was written from these, and keeps to them. */
+  from?: FromVersions
 ): string {
   const spec = FORMATS[formatId]
   const shown = renderVersion(formatId, previous)
   const length = formatCharCount(formatId, previous)
-  return `${buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media, { idea })}
+  return `${
+    from
+      ? buildRegeneratePrompt(baseCtx, formatId, previous, from.instruction, siblingOpenings, approvedSiblings, media, idea, 'post', from.versions)
+      : buildFormatPrompt(baseCtx, formatId, siblingOpenings, approvedSiblings, media, { idea })
+  }
 
-Your previous draft failed these checks. Rewrite it so every one passes, keeping the argument and the voice intact.
+Your previous draft failed these checks. Rewrite it so every one passes, keeping the argument and the voice intact.${from ? REVISE_FROM_VERSIONS : ''}
 
 PREVIOUS DRAFT (${length} characters as ${PLATFORMS[spec.platform].label} counts them)
 ${shown}

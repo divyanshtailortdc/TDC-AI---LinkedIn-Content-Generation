@@ -1,14 +1,13 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
-  cleanHashtags,
   itemFor,
   overLimit,
   plainText,
-  tagsOutOfText,
   toDraft,
   withClosingQuestion
 } from '../src/lib/ai/skills/media-post/guard'
+import { cleanHashtags, tagsOutOfText } from '../src/lib/hashtags'
 import {
   buildFixPrompt,
   buildInstructions,

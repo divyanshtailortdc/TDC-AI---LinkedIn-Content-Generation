@@ -91,6 +91,12 @@ export interface MediaCheckContext {
    * not an earlier post to open differently from.
    */
   ownHook?: string
+  /**
+   * Generate from versions: the post's own earlier texts the new version is
+   * written from, edits included. Their figures and links are the author's,
+   * as the notes' are.
+   */
+  ownTexts?: readonly string[]
 }
 
 /** A transcript this long is speech a post could read back; shorter is a line or two. */
@@ -618,8 +624,9 @@ export function mediaPostProblems(
     hookMaxChars: spec.limits.foldChars,
     // The media is the evidence: its figures are visible or in the notes.
     figureSources: figureSourcesOf(check),
+    ownTexts: check.ownTexts,
     linkSources: [
-      ...collectLinkSources(ctx, { supportingEvidence: [] }, [notes]),
+      ...collectLinkSources(ctx, { supportingEvidence: [] }, [notes, ...(check.ownTexts ?? [])]),
       ...mediaLinksOf(analysis)
     ],
     minCitations: 0,

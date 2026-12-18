@@ -58,6 +58,7 @@ export type AIStage =
   | 'blog_planning'
   | 'blog_drafting'
   | 'blog_editing'
+  | 'post_editing'
   | 'blog_verification'
   | 'blog_search_phrases'
   | 'blog_picture_text'
@@ -132,6 +133,10 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // Rewriting a section, or the sentences a check failed, while the piece
   // keeps its voice.
   blog_editing: { model: defaultModel, effort: 'medium' },
+  // The last edit of a post written from picked versions (skills/merge-edit):
+  // cutting sentences that say again what another said, while the user
+  // waits. Reading and judgment, little writing.
+  post_editing: { model: defaultModel, effort: 'low' },
   // Reading whether each cited source says what its sentence claims:
   // careful reading, little reasoning.
   blog_verification: { model: defaultModel, effort: 'low' },
