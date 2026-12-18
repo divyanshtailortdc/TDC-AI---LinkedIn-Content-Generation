@@ -39,7 +39,9 @@ export default async function IdeasPage({
       proposedIds,
       approvedIds,
       platformCounts,
-      platformsWithIdeas
+      platformsWithIdeas,
+      draftingIds,
+      activeRuns
     },
     channels,
     picker
@@ -69,6 +71,8 @@ export default async function IdeasPage({
       statusCounts={statusCounts}
       proposedIds={proposedIds}
       approvedIds={approvedIds}
+      draftingIds={draftingIds}
+      activeRuns={activeRuns}
       identity={toIdentitySummary(identity)}
       platform={platform}
       platformOptions={platformOptions}

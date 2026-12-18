@@ -6,6 +6,8 @@ import { PlatformMark } from '@/components/platform-mark'
 import { SkillPicker } from '@/components/skills/skill-picker'
 import { DEFAULT_PLATFORM_ID } from '@/lib/platforms'
 import { markDataChanged } from '@/components/refresh-on-back'
+import { showToast } from '@/components/toast-notification'
+import { followRun } from '@/app/(app)/ideas/background-generation'
 import { ideaTarget } from '@/lib/ai/idea-selection'
 import { cn } from '@/lib/cn'
 import { GOALS_PATH } from '@/lib/identity-path'
@@ -25,7 +27,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 /** A goal as the run picker lists it. */
 export type RunGoalOption = {
@@ -118,6 +120,13 @@ function PickerDialog({
   )
   const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const platforms = picker.platforms ?? []
   // Null plans for every platform the identity posts on. A platform the
   // identity no longer posts on is not offered, so it starts on all.
@@ -170,6 +179,18 @@ function PickerDialog({
       if (res.success && res.runId) {
         // The action no longer revalidates; Back still shows the new run.
         markDataChanged()
+        // The run goes on on the server whatever page is open; followed in
+        // the background, a toast says when its ideas are ready.
+        followRun(res.runId)
+        // Gone elsewhere while it started: not pulled back to the run.
+        if (!mounted.current) {
+          showToast({
+            type: 'info',
+            title: 'Generating ideas',
+            message: 'The run keeps going in the background; you will be told when the ideas are ready.'
+          })
+          return
+        }
         router.push(`/runs/${res.runId}`)
         return
       }

@@ -50,6 +50,14 @@ import type { IdentitySummary } from '@/lib/identity'
 import type { PageInfo } from '@/lib/pagination'
 import { STATUS_TABS, type StatusFilter } from './status-filter'
 import { useDraftingPoll } from './use-drafting-poll'
+import {
+  currentDrafting,
+  followDrafting,
+  forgetDrafting,
+  summarizeDrafting,
+  trackGenerationPage
+} from './background-generation'
+import { GeneratingIdeasBanner, type ActiveRun } from './generating-ideas-banner'
 
 type ClientIdeaData = IdeaCardData & {
   accountId: string
@@ -96,6 +104,8 @@ export function IdeasClient({
   statusCounts,
   proposedIds,
   approvedIds,
+  draftingIds = [],
+  activeRuns = [],
   identity,
   platform = null,
   platformOptions = [],
@@ -113,6 +123,10 @@ export function IdeasClient({
   proposedIds: string[]
   /** Every approved idea not yet drafted, on any page. */
   approvedIds: string[]
+  /** Every idea being drafted now, on any page or platform. */
+  draftingIds?: string[]
+  /** The identity's runs still generating ideas. */
+  activeRuns?: ActiveRun[]
   identity: IdentitySummary
   /** The one platform whose ideas are shown; null for every platform. */
   platform?: PlatformId | null
@@ -226,20 +240,31 @@ export function IdeasClient({
   const [isActionBusy, setIsActionBusy] = useState(false)
   const draftingRef = useRef(false)
   const [ideaActionBusyId, setIdeaActionBusyId] = useState<string | null>(null)
-  const [draftStatus, setDraftStatus] = useState<DraftingStatus>('idle')
+  // Drafting keeps going when the reviewer leaves the page. Coming back, a
+  // batch started here (still followed in the background) picks up where it
+  // was: progress, Stop, and the posts opened once it is done. Ideas left
+  // drafting otherwise (from a run's page, or before a reload) show as under
+  // way too, and the list comes back once they are done.
+  const [resumed] = useState(() => {
+    const batch = currentDrafting(identity.id)
+    return { batch, ids: [...new Set([...(batch?.ids ?? []), ...draftingIds])] }
+  })
+  const [draftStatus, setDraftStatus] = useState<DraftingStatus>(
+    resumed.ids.length > 0 ? 'processing' : 'idle'
+  )
   const [draftError, setDraftError] = useState<string | null>(null)
   // The ideas behind the latest drafting attempt, so Try again retries exactly those.
-  const [draftTargetIds, setDraftTargetIds] = useState<string[]>([])
-  // Ideas being drafted in the background, followed until they are done. One
-  // left drafting by an earlier visit is followed too, quietly: only a batch
-  // started here shows progress and opens the posts.
-  const [pollIds, setPollIds] = useState<string[]>(() =>
-    initialIdeas.filter((i) => i.status === 'drafting').map((i) => i.id)
-  )
-  const [openPostsWhenDone, setOpenPostsWhenDone] = useState(false)
+  const [draftTargetIds, setDraftTargetIds] = useState<string[]>(resumed.ids)
+  // Ideas being drafted in the background, followed until they are done.
+  const [pollIds, setPollIds] = useState<string[]>(resumed.ids)
+  const [openPostsWhenDone, setOpenPostsWhenDone] = useState(resumed.batch !== null)
   const [isStopping, setIsStopping] = useState(false)
   // How many posts each idea had when it was queued, to count the new ones.
-  const [postsBefore, setPostsBefore] = useState<Record<string, number>>({})
+  const [postsBefore, setPostsBefore] = useState<Record<string, number>>(
+    resumed.batch?.postsBefore ?? {}
+  )
+  // This page follows the drafting and the runs itself while it is open.
+  useEffect(() => trackGenerationPage(), [])
   const isDrafting = draftStatus === 'processing'
   // While posts are being generated (and until we navigate to them), only the
   // progress panel is shown — the ideas list would just be noise.
@@ -541,6 +566,8 @@ export function IdeasClient({
         setPostsBefore(res.postsBefore ?? {})
         setOpenPostsWhenDone(true)
         setPollIds(queued)
+        // Followed in the background too, should the reviewer go elsewhere.
+        followDrafting(identity.id, queued, res.postsBefore ?? {})
       } else {
         // Roll the optimistic update back: nothing is being drafted, so these
         // ideas are as they were (approved, or drafted with their posts).
@@ -577,20 +604,23 @@ export function IdeasClient({
       ),
     onDone: (rows) => {
       setPollIds([])
-      // New posts per idea: an idea drafted again for more platforms ends
-      // "drafted" whether or not any new one was written.
-      const newPosts = (r: (typeof rows)[number]) =>
-        r.status === 'drafted' ? Math.max(0, (r.posts ?? 0) - (postsBefore[r.id] ?? 0)) : 0
-      const made = rows.filter((r) => newPosts(r) > 0)
-      const postCount = made.reduce((n, r) => n + newPosts(r), 0)
-      const notDrafted = rows.length - made.length
+      forgetDrafting(pollIds)
+      const { made, postCount, notDrafted, reason } = summarizeDrafting(rows, postsBefore)
       if (!openPostsWhenDone) {
-        // A batch started elsewhere: the page's lists and counts catch up.
+        // A batch started elsewhere: shown as under way here too, so the page
+        // says it is done, and its lists and counts catch up.
+        setDraftStatus('idle')
+        if (made.length > 0) {
+          showToast({
+            title: 'Posts generated',
+            message: `${postCount} post${postCount === 1 ? '' : 's'} drafted and ready for review in Posts.`,
+            type: 'success'
+          })
+        }
         router.refresh()
         return
       }
       if (made.length === 0) {
-        const reason = rows.find((r) => r.error)?.error
         const message = `No post could be drafted. The ideas are as they were; try again.${
           reason ? ` Reason: ${reason}` : ''
         }`
@@ -633,6 +663,7 @@ export function IdeasClient({
         return
       }
       setPollIds([])
+      forgetDrafting(ids)
       setOpenPostsWhenDone(false)
       setDraftStatus('idle')
       setDraftError(null)
@@ -690,6 +721,7 @@ export function IdeasClient({
         markDataChanged()
         setOpenPostsWhenDone(true)
         setPollIds([res.ideaId])
+        followDrafting(identity.id, [res.ideaId], {})
       } else {
         setDraftStatus('error')
         setDraftError(res.error)
@@ -1092,6 +1124,7 @@ export function IdeasClient({
       {/* Scrollable ideas list */}
       <div className="relative flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5">
         <div className="w-full space-y-4">
+          <GeneratingIdeasBanner runs={activeRuns} />
           <AiDraftingStatus
             status={draftStatus}
             subject={

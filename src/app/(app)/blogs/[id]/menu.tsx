@@ -11,6 +11,8 @@ export type MenuItem = {
   onSelect: () => void
   disabled?: boolean
   tone?: 'danger'
+  /** Marks the action for the getting-started tour (`data-tour`). */
+  tour?: string
 }
 
 const ITEM_SELECTOR = '[role="menuitem"]:not(:disabled)'
@@ -27,7 +29,9 @@ export function Menu({
   items,
   disabled = false,
   align = 'right',
-  iconOnly = false
+  iconOnly = false,
+  compact = false,
+  tour
 }: {
   label: string
   icon?: ReactNode
@@ -36,6 +40,10 @@ export function Menu({
   align?: 'left' | 'right'
   /** A small borderless icon button (a card's "⋯"); the label is read aloud only. */
   iconOnly?: boolean
+  /** Only the icon on phones, so a row of header buttons fits on one line. */
+  compact?: boolean
+  /** Marks the button for the getting-started tour (`data-tour`). */
+  tour?: string
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -89,23 +97,27 @@ export function Menu({
           setOpen(true)
           requestAnimationFrame(() => focusItem(() => 0))
         }}
-        aria-label={iconOnly ? label : undefined}
+        aria-label={iconOnly || compact ? label : undefined}
         title={iconOnly ? label : undefined}
+        data-tour={tour}
         className={cn(
           iconOnly
             ? 'text-muted hover:bg-surface-hover hover:text-foreground focus-visible:ring-brand/30 inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60'
             : 'border-border bg-surface text-foreground hover:bg-surface-hover focus-visible:ring-brand/30 inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60',
+          compact && 'w-8 justify-center px-0 sm:w-auto sm:px-3',
           open && 'bg-surface-hover'
         )}
       >
         {icon}
-        {!iconOnly && label}
+        {!iconOnly &&
+          (compact ? <span className="hidden sm:inline">{label}</span> : label)}
         {!iconOnly && (
           <ChevronDown
             aria-hidden
             className={cn(
               'h-3.5 w-3.5 transition-transform',
-              open && 'rotate-180'
+              open && 'rotate-180',
+              compact && 'hidden sm:block'
             )}
           />
         )}
@@ -133,6 +145,7 @@ export function Menu({
               key={item.label}
               type="button"
               role="menuitem"
+              data-tour={item.tour}
               disabled={item.disabled}
               onClick={() => {
                 setOpen(false)
