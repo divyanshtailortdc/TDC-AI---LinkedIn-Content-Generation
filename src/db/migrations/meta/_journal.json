@@ -575,6 +575,20 @@
       "when": 1797500501867,
       "tag": "0081_post_version_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797586900000,
+      "tag": "0082_linkedin_insights",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797673300000,
+      "tag": "0083_post_metrics",
+      "breakpoints": true
     }
   ]
 }

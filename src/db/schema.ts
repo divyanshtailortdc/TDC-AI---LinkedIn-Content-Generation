@@ -60,6 +60,14 @@ import {
   type InsightStatus,
   type ProfileInsights
 } from '../lib/profile-insights/types'
+import {
+  LINKEDIN_INSIGHT_STATUSES,
+  type LinkedInInsightStatus,
+  type LinkedInResearchBrief,
+  type LinkedInResearchCounts,
+  type LinkedInResearchSource,
+  type PlannedLinkedInQuery
+} from '../lib/linkedin-insights/types'
 import type { IdeaScorecard } from '../lib/idea-scorecard'
 import {
   VISUAL_EXAMPLE_SOURCES,
@@ -739,6 +747,11 @@ export type ContentPillar = {
  */
 export type PostConstraints = {
   cta_required: boolean
+  /**
+   * Opt-in LinkedIn quality judge (Phase 4). Defaults to false when omitted
+   * so existing accounts and non-LinkedIn platforms are unaffected.
+   */
+  linkedin_judge_enabled?: boolean
 }
 
 export type Guardrails = {
@@ -2603,6 +2616,104 @@ export const platformInsightsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
+// 26a. LinkedIn Insights (1 per Account) — dedicated LinkedIn research brief
+//      and verified source cache (src/lib/linkedin-insights)
+// ---------------------------------------------------------------------------
+
+export const linkedinInsightsTable = pgTable(
+  'linkedin_insights',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    // Failed refreshes keep the previous brief intact while surfacing `error`.
+    status: varchar('status', { length: 20 })
+      .$type<LinkedInInsightStatus>()
+      .default('idle')
+      .notNull(),
+    // SHA-256 of the identity inputs (profile, offerings, audiences, region,
+    // active LinkedIn goals, knowledge docs). Mismatch marks cache stale.
+    contextHash: varchar('context_hash', { length: 64 }),
+    brief: jsonb('brief').$type<LinkedInResearchBrief>(),
+    sources: jsonb('sources').$type<LinkedInResearchSource[]>().default([]).notNull(),
+    queries: jsonb('queries').$type<PlannedLinkedInQuery[]>().default([]).notNull(),
+    counts: jsonb('counts').$type<LinkedInResearchCounts>().default({}).notNull(),
+    modelUsed: text('model_used'),
+    error: text('error'),
+    // Claim timestamp for concurrency safety and stale-lock recovery.
+    startedAt: commonFieldDefs.date('started_at'),
+    fetchedAt: commonFieldDefs.date('fetched_at'),
+    expiresAt: commonFieldDefs.date('expires_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('linkedin_insights_account_id_unique').on(table.accountId),
+    index('linkedin_insights_status_expires_idx').on(
+      table.status,
+      table.expiresAt
+    ),
+    check(
+      'linkedin_insights_status_check',
+      sql`${table.status} in (${sqlList(LINKEDIN_INSIGHT_STATUSES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 26a-2. Post Metrics — manual & future automatic metrics for published posts
+//        (Phase 2 LinkedIn Analytics; missing metrics stay null)
+// ---------------------------------------------------------------------------
+
+export const POST_METRICS_SOURCES = ['manual', 'automatic'] as const
+export type PostMetricsSource = (typeof POST_METRICS_SOURCES)[number]
+
+export const postMetricsTable = pgTable(
+  'post_metrics',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    draftId: uuid('draft_id').references(() => postDraftsTable.id, {
+      onDelete: 'set null'
+    }),
+    publicationId: uuid('publication_id').references(() => publicationsTable.id, {
+      onDelete: 'cascade'
+    }),
+    platform: varchar('platform', { length: 30 })
+      .$type<PlatformId>()
+      .default(DEFAULT_PLATFORM_ID)
+      .notNull(),
+    source: varchar('source', { length: 20 })
+      .$type<PostMetricsSource>()
+      .default('manual')
+      .notNull(),
+    impressions: integer('impressions'),
+    reactions: integer('reactions'),
+    comments: integer('comments'),
+    shares: integer('shares'),
+    notes: text('notes'),
+    recordedAt: commonFieldDefs.date('recorded_at').defaultNow().notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    uniqueIndex('post_metrics_publication_source_uq')
+      .on(table.publicationId, table.source)
+      .where(sql`${table.publicationId} is not null`),
+    index('post_metrics_account_platform_idx').on(
+      table.accountId,
+      table.platform,
+      table.recordedAt
+    ),
+    check(
+      'post_metrics_source_check',
+      sql`${table.source} in (${sqlList(POST_METRICS_SOURCES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
 // 26b. Visual Examples — images an identity posts, which new images follow
 // ---------------------------------------------------------------------------
 
@@ -3277,6 +3388,9 @@ export type BundleTeam = typeof bundleTeamsTable.$inferSelect
 export type BundleAccountRow = typeof bundleAccountsTable.$inferSelect
 export type Publication = typeof publicationsTable.$inferSelect
 export type PlatformInsightRow = typeof platformInsightsTable.$inferSelect
+export type LinkedInInsightRow = typeof linkedinInsightsTable.$inferSelect
+export type PostMetricRow = typeof postMetricsTable.$inferSelect
+export type NewPostMetricRow = typeof postMetricsTable.$inferInsert
 export type AiUsageRow = typeof aiUsageTable.$inferSelect
 export type Blog = typeof blogsTable.$inferSelect
 export type NewBlog = typeof blogsTable.$inferInsert

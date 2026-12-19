@@ -108,6 +108,12 @@ import {
   type RepeatCheck
 } from '../variety'
 import { editMergedPost } from '../skills/merge-edit'
+import { runLinkedInHumanizerLint } from '~/lib/linkedin-lint/humanizer'
+import {
+  isLinkedInJudgeEnabled,
+  judgeLinkedInDraft,
+  MAX_LINKEDIN_JUDGE_REVISIONS
+} from '../skills/linkedin-judge'
 import { addUsage } from '../usage'
 import {
   cleanSkillUses,
@@ -620,30 +626,136 @@ async function prepareLinkedInPost(
   const firstRepeat = repeat
   lintFindings = withRepeat(lintFindings, repeat)
 
-  // --------------------------------------------------------- single revision
-  const blocking = lintFindings.filter(f => f.severity === 'error' && !f.passed)
-  if (blocking.length > 0) {
+  // ------------------------------------------------ LinkedIn humanizer & revision
+  // Automatic deterministic anti-AI humanizer check for LinkedIn posts only
+  // (non-LinkedIn formats use draftVariant and never run this). Zero extra AI
+  // cost unless a severe issue (or opt-in judge) triggers up to 2 revisions.
+  const humanizerOpts = {
+    allowBodyLink: resolveLinkPlacement(ctx.primaryGoal) === 'body',
+    hasSuppliedPersonalStory: Boolean(
+      options.regenerate?.instruction || ctx.samplePosts.length > 0
+    )
+  }
+  let humanizer = runLinkedInHumanizerLint(postFullText(draft), humanizerOpts)
+  let judgeRan = false
+  let judgeVerdict: Awaited<ReturnType<typeof judgeLinkedInDraft>>['verdict'] | null =
+    null
+  let revisionsUsed = 0
+  const judgeEnabled = isLinkedInJudgeEnabled(ctx.prefs)
+
+  if (judgeEnabled) {
     try {
-      const revision = await writeDraft(
-        { ctx, idea, mediaFormat, mediaFixed: true },
-        { previous: draft, failedChecks: blocking.map(f => f.message) },
-        // A rewrite from picked versions is fixed with them in sight.
-        options.regenerate
-      )
-      revisionUsage = revision.usage
-      const revisedRepeat = await checkRepeat(revision.draft, earlier)
-      const revisedFindings = withRepeat(runLinter(lintOptions(revision.draft)), revisedRepeat)
-      // Only keep the rewrite if it actually improved matters.
-      if (blockingCount(revisedFindings) < blocking.length) {
-        draft = revision.draft
-        lintFindings = revisedFindings
-        repeat = revisedRepeat
-        revised = true
-      }
+      const judged = await judgeLinkedInDraft({
+        ctx,
+        draftText: postFullText(draft),
+        evidenceSummary: (idea.supportingEvidence || [])
+          .map(e => `${e.claim}${e.sourceUrl ? ` (${e.sourceUrl})` : ''}`)
+          .join('\n'),
+        precomputedHumanizer: humanizer
+      })
+      judgeRan = true
+      judgeVerdict = judged.verdict
     } catch (err) {
-      // The revision call is a full second draft; a failed one still cost.
-      if (err instanceof SkillError) revisionUsage = err.usage
-      console.warn('Revision pass failed; keeping the original draft:', err)
+      console.warn('Opt-in LinkedIn judge failed; continuing with deterministic checks:', err)
+    }
+  }
+
+  const blocking = lintFindings.filter(f => f.severity === 'error' && !f.passed)
+  let currentBlockingCount = blocking.length
+  let currentSevereCount = humanizer.severe.length
+  const needsHumanizerRevision =
+    humanizer.severe.length > 0 ||
+    humanizer.mild.length > 5 ||
+    Boolean(judgeVerdict && !judgeVerdict.passesTarget)
+
+  if (blocking.length > 0 || needsHumanizerRevision) {
+    const evidenceSummary = (idea.supportingEvidence || [])
+      .map(e => `${e.claim}${e.sourceUrl ? ` (${e.sourceUrl})` : ''}`)
+      .join('\n')
+
+    while (revisionsUsed < MAX_LINKEDIN_JUDGE_REVISIONS) {
+      const activeBlocking = lintFindings.filter(
+        f => f.severity === 'error' && !f.passed
+      )
+      const activeIssues = [
+        ...activeBlocking.map(f => f.message),
+        ...humanizer.severe.map(i => `[SEVERE ${i.code}] ${i.message}`),
+        ...(humanizer.mild.length > 5
+          ? humanizer.mild.slice(0, 6).map(i => `[MILD ${i.code}] ${i.message}`)
+          : []),
+        ...(judgeVerdict
+          ? [
+              ...judgeVerdict.severe.map(
+                i => `[JUDGE SEVERE] ${i.message}${i.suggestedFix ? ` Fix: ${i.suggestedFix}` : ''}`
+              ),
+              ...judgeVerdict.mild.slice(0, 4).map(i => `[JUDGE MILD] ${i.message}`)
+            ]
+          : [])
+      ]
+      if (activeIssues.length === 0) break
+
+      try {
+        revisionsUsed++
+        const revision = await writeDraft(
+          { ctx, idea, mediaFormat, mediaFixed: true },
+          { previous: draft, failedChecks: activeIssues },
+          // A rewrite from picked versions is fixed with them in sight.
+          options.regenerate
+        )
+        revisionUsage = addUsage(revisionUsage, revision.usage)
+        const revisedRepeat = await checkRepeat(revision.draft, earlier)
+        const revisedFindings = withRepeat(
+          runLinter(lintOptions(revision.draft)),
+          revisedRepeat
+        )
+        const revisedHumanizer = runLinkedInHumanizerLint(
+          postFullText(revision.draft),
+          humanizerOpts
+        )
+        const revisedBlocking = blockingCount(revisedFindings)
+        const improved =
+          revisedBlocking < currentBlockingCount ||
+          (revisedBlocking === currentBlockingCount &&
+            revisedHumanizer.severe.length < currentSevereCount) ||
+          (revisedBlocking === currentBlockingCount &&
+            revisedHumanizer.severe.length === currentSevereCount &&
+            revisedHumanizer.score > humanizer.score)
+
+        if (improved) {
+          draft = revision.draft
+          lintFindings = revisedFindings
+          repeat = revisedRepeat
+          humanizer = revisedHumanizer
+          currentBlockingCount = revisedBlocking
+          currentSevereCount = revisedHumanizer.severe.length
+          revised = true
+        } else {
+          break
+        }
+
+        if (judgeEnabled) {
+          try {
+            const rejudged = await judgeLinkedInDraft({
+              ctx,
+              draftText: postFullText(draft),
+              evidenceSummary,
+              precomputedHumanizer: humanizer
+            })
+            judgeVerdict = rejudged.verdict
+            if (judgeVerdict.passesTarget && currentBlockingCount === 0) break
+          } catch (err) {
+            console.warn('Opt-in LinkedIn re-judge failed:', err)
+            break
+          }
+        } else if (currentBlockingCount === 0 && humanizer.passesTarget) {
+          break
+        }
+      } catch (err) {
+        // The revision call is a full second draft; a failed one still cost.
+        if (err instanceof SkillError) revisionUsage = addUsage(revisionUsage, err.usage)
+        console.warn('Revision pass failed; keeping the best draft so far:', err)
+        break
+      }
     }
   }
 
@@ -676,11 +788,27 @@ async function prepareLinkedInPost(
     costUsd: checkUsage.costUsd.toFixed(4),
     responseJson: {
       revised,
+      revisionsUsed,
       // The revision pass is a full second draft call; its cost belongs here.
       revisionAttempted: revisionUsage.calls > 0,
       edited: edit.edited,
       failed: lintFindings.filter(f => !f.passed).map(f => f.rule),
       errors: blockingCount(lintFindings),
+      humanizer: {
+        score: humanizer.score,
+        passesTarget: humanizer.passesTarget,
+        severeCount: humanizer.severe.length,
+        mildCount: humanizer.mild.length,
+        hookFormula: humanizer.hookClassification.formulaId,
+        needsHumanReview: Array.from(
+          new Set([
+            ...humanizer.needsHumanReview,
+            ...(judgeVerdict?.needsHumanReview ?? [])
+          ])
+        ),
+        judgeRan,
+        judgePassesTarget: judgeVerdict?.passesTarget ?? null
+      },
       usage: checkUsage
     }
   })

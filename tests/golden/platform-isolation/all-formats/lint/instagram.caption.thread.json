@@ -1,0 +1,98 @@
+[
+  {
+    "rule": "char_limit",
+    "severity": "info",
+    "message": "Character count: 238 / 2200",
+    "passed": true
+  },
+  {
+    "rule": "hook_fold",
+    "severity": "info",
+    "message": "Hook fits the 125 character fold (50).",
+    "passed": true
+  },
+  {
+    "rule": "no_markdown_leakage",
+    "severity": "info",
+    "message": "No markdown syntax detected.",
+    "passed": true
+  },
+  {
+    "rule": "link_placement",
+    "severity": "warning",
+    "message": "Links are not clickable in a Instagram post: https://unknown.example/post. Point readers to the link in the bio instead.",
+    "passed": false
+  },
+  {
+    "rule": "unknown_links",
+    "severity": "error",
+    "message": "\"https://unknown.example/post\" is not from this post's evidence, its goal or the author's details, so it may be invented or planted in a source. Remove it, or check where it goes before publishing.",
+    "passed": false
+  },
+  {
+    "rule": "banned_words",
+    "severity": "info",
+    "message": "No banned wording detected.",
+    "passed": true
+  },
+  {
+    "rule": "hashtag_count",
+    "severity": "info",
+    "message": "Hashtag count matches the voice (1).",
+    "passed": true
+  },
+  {
+    "rule": "emoji_policy",
+    "severity": "info",
+    "message": "Emoji use matches the configured policy.",
+    "passed": true
+  },
+  {
+    "rule": "cta_required",
+    "severity": "info",
+    "message": "Call to action present.",
+    "passed": true
+  },
+  {
+    "rule": "generic_cta",
+    "severity": "warning",
+    "message": "\"Thoughts?\" would close any post. Ask for something that follows from this one.",
+    "passed": false
+  },
+  {
+    "rule": "grounded_citations",
+    "severity": "info",
+    "message": "1 numeric claim backed by 2 citations.",
+    "passed": true
+  },
+  {
+    "rule": "unsupported_figures",
+    "severity": "error",
+    "message": "\"45%\" does not appear in this post's evidence or the author's details. Remove it or use a figure from the evidence.",
+    "passed": false
+  },
+  {
+    "rule": "invented_story",
+    "severity": "info",
+    "message": "No first-hand story beyond the sources.",
+    "passed": true
+  },
+  {
+    "rule": "invented_product",
+    "severity": "info",
+    "message": "Every product named is in the evidence or the author's details.",
+    "passed": true
+  },
+  {
+    "rule": "unsourced_news",
+    "severity": "info",
+    "message": "Nothing is presented as news.",
+    "passed": true
+  },
+  {
+    "rule": "ai_cliche",
+    "severity": "warning",
+    "message": "\"it changes everything\" reads as machine-written. Say it the way the author would, in plain words.",
+    "passed": false
+  }
+]
