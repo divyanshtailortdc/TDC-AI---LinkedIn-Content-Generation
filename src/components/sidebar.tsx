@@ -1,5 +1,9 @@
 'use client'
 
+import {
+  openCommandPalette,
+  usePaletteShortcutLabel
+} from '@/components/command-palette'
 import { useMobileNav } from '@/components/mobile-nav'
 import {
   IdentitySwitcher,
@@ -130,6 +134,39 @@ const publishingNavItems: Array<{
   //   items: newsletterNavItems
   // }
 ]
+
+/**
+ * Opens the command palette (src/components/command-palette.tsx): a search
+ * box look, with its shortcut, so the palette can be found without knowing it.
+ */
+function SearchTrigger({ collapsed }: { collapsed: boolean }) {
+  const shortcut = usePaletteShortcutLabel()
+  return (
+    <button
+      type="button"
+      onClick={openCommandPalette}
+      title={collapsed ? `Search pages and actions${shortcut ? ` (${shortcut})` : ''}` : undefined}
+      aria-label="Search pages and actions"
+      aria-keyshortcuts="Control+K Meta+K"
+      className={cn(
+        'border-sidebar-border text-muted hover:text-foreground hover:bg-surface-hover mb-3 flex h-10 w-full items-center rounded-xl border text-sm transition-colors focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:outline-none',
+        collapsed ? 'justify-center px-0' : 'gap-3 px-3.5'
+      )}
+    >
+      <Search aria-hidden className="h-4 w-4 shrink-0" />
+      {!collapsed && (
+        <>
+          <span className="flex-1 text-left">Search…</span>
+          {shortcut && (
+            <kbd className="border-sidebar-border rounded border px-1.5 py-0.5 font-sans text-[10px] font-medium">
+              {shortcut}
+            </kbd>
+          )}
+        </>
+      )}
+    </button>
+  )
+}
 
 /** Heading above a group of nav links; a thin divider in the collapsed rail. */
 function NavSection({
@@ -571,6 +608,7 @@ export function Sidebar({
 
         {/* Nav */}
         <nav className="flex-1 space-y-1.5 overflow-x-visible overflow-y-auto px-3 py-5">
+          <SearchTrigger collapsed={collapsed} />
           <NavLink
             href="/"
             label="Dashboard"

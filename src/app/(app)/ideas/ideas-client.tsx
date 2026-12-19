@@ -112,7 +112,8 @@ export function IdeasClient({
   platformCounts,
   enabledFormats,
   picker,
-  openSimilar = false
+  openSimilar = false,
+  openGenerate = false
 }: {
   /** One page of the ideas the status filter shows; pageInfo says which. */
   initialIdeas: ClientIdeaData[]
@@ -140,6 +141,8 @@ export function IdeasClient({
   picker?: RunPickerData
   /** Opens "Create a post like one you saw" (?similar=1, from the Posts page). */
   openSimilar?: boolean
+  /** Opens Generate ideas (?generate=1, from the Dashboard). */
+  openGenerate?: boolean
 }) {
   const router = useRouter()
   const pathname = usePathname()
@@ -164,16 +167,18 @@ export function IdeasClient({
     carouselFormats: FormatId[]
     skillIds: string[] | null
   } | null>(null)
-  // Opened from the Posts page: the address drops ?similar=1, so a reload
-  // or Back does not open it again.
+  // Opened from another page (?similar=1 from Posts, ?generate=1 from the
+  // Dashboard): the address drops the flag, so a reload or Back does not
+  // open the dialog again.
   useEffect(() => {
-    if (!openSimilar) return
+    if (!openSimilar && !openGenerate) return
     const params = new URLSearchParams(window.location.search)
-    if (!params.has('similar')) return
+    if (!params.has('similar') && !params.has('generate')) return
     params.delete('similar')
+    params.delete('generate')
     const query = params.toString()
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname)
-  }, [openSimilar])
+  }, [openSimilar, openGenerate])
   const [lastFormats, setLastFormats] = useState<FormatId[] | undefined>()
   // The formats ticked "Add an image" in Create posts, sent with the formats
   // (runDrafting) and kept for Try again, as lastFormats is.
@@ -236,7 +241,7 @@ export function IdeasClient({
     })
   const platformLabel = platform ? PLATFORMS[platform].label : null
   // Generate ideas opens the run picker, starting on the platform shown.
-  const [generateOpen, setGenerateOpen] = useState(false)
+  const [generateOpen, setGenerateOpen] = useState(openGenerate)
   const [isActionBusy, setIsActionBusy] = useState(false)
   const draftingRef = useRef(false)
   const [ideaActionBusyId, setIdeaActionBusyId] = useState<string | null>(null)
@@ -867,7 +872,7 @@ export function IdeasClient({
   }
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Idea Review & Approval"
         description={`Review ${platformLabel ? `${platformLabel} ` : ''}post ideas for ${identity.name}`}
@@ -1122,7 +1127,7 @@ export function IdeasClient({
       />
 
       {/* Scrollable ideas list */}
-      <div className="relative flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5">
+      <div className="clear-help-button relative flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5">
         <div className="w-full space-y-4">
           <GeneratingIdeasBanner runs={activeRuns} />
           <AiDraftingStatus

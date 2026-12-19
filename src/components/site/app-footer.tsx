@@ -14,10 +14,13 @@ export function FooterCopyright({ className = '' }: { className?: string }) {
   )
 }
 
-/** Slim centered footer bar at the bottom of the signed-in app shell. */
+/**
+ * Slim centered footer bar at the bottom of the signed-in app shell. Desktop
+ * only: on a phone it would take a strip of every screen's height for good.
+ */
 export function AppFooter() {
   return (
-    <footer className="border-border bg-surface text-muted shrink-0 border-t px-4 py-2 text-center text-xs">
+    <footer className="border-border bg-surface text-muted hidden shrink-0 border-t px-4 py-2 text-center text-xs lg:block">
       <FooterCopyright />
     </footer>
   )

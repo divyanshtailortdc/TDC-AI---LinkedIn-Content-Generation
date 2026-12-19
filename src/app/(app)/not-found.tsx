@@ -8,7 +8,7 @@ export default function AppNotFound() {
   return (
     <ErrorState
       variant="not-found"
-      className="h-[calc(100vh-4rem)]"
+      className="min-h-0 flex-1"
       title="Not found"
       message="This item does not exist or was deleted."
     />

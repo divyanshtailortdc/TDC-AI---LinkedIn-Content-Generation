@@ -41,7 +41,6 @@ import {
 import { browserTimeZone } from './approval-cards'
 import { AssistantToolPart, changedData } from './assistant-tool-part'
 import { ChatMarkdown } from './chat-markdown'
-import { OPEN_ASSISTANT_EVENT } from './open-assistant'
 
 /** As the server cuts a longer one (ASSISTANT_HISTORY_LIMITS.maxUserChars). */
 const MAX_QUESTION_CHARS = 4000
@@ -55,39 +54,6 @@ const STARTERS = [
 export interface AssistantIdentity {
   id: string
   name: string
-}
-
-/**
- * Robin, on every app page: a panel at the side that takes a request to
- * published posts through the app's pipeline, and answers from the
- * identity's knowledge base (src/lib/assistant/agent.ts). Opened from the
- * help button's row. Chats are saved on the server after every reply; the
- * tab remembers which one is open, per identity.
- */
-export function AssistantDrawer({ identity }: { identity: AssistantIdentity }) {
-  const [open, setOpen] = useState(false)
-  // Mounted on first open and kept, so an answer (or a run being followed)
-  // goes on while the panel is closed.
-  const [started, setStarted] = useState(false)
-  const returnFocus = useRef<HTMLElement | null>(null)
-
-  useEffect(() => {
-    const onOpen = () => {
-      returnFocus.current = document.activeElement as HTMLElement | null
-      setStarted(true)
-      setOpen(true)
-    }
-    window.addEventListener(OPEN_ASSISTANT_EVENT, onOpen)
-    return () => window.removeEventListener(OPEN_ASSISTANT_EVENT, onOpen)
-  }, [])
-
-  const close = () => {
-    setOpen(false)
-    returnFocus.current?.focus?.()
-  }
-
-  if (!started) return null
-  return <RobinPanel identity={identity} open={open} onClose={close} />
 }
 
 /** "Acme's", or "Acme Widgets'" for a name ending in s. */
@@ -134,7 +100,11 @@ function errorText(error: Error): string {
 
 type OpenChat = { id: string; messages: UIMessage[] }
 
-function RobinPanel({
+/**
+ * Robin's chat panel. Loaded on first open by AssistantDrawer
+ * (assistant-launcher.tsx), which every app page mounts.
+ */
+export function RobinPanel({
   identity,
   open,
   onClose

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
-import { AssistantDrawer } from '@/components/assistant/assistant-drawer'
+import { AssistantDrawer } from '@/components/assistant/assistant-launcher'
+import { CommandPalette } from '@/components/command-palette'
 import { MobileNavProvider } from '@/components/mobile-nav'
 import { GettingStartedTour } from '@/components/onboarding/getting-started-tour'
 import { OnboardingProvider } from '@/components/onboarding/onboarding-provider'
@@ -140,6 +141,12 @@ export default async function AppLayout({
               />
             ) : null}
             <GettingStartedTour userId={user.id} />
+            {/* ⌘K / Ctrl+K on every page: jump anywhere, start anything. */}
+            <CommandPalette
+              identities={identities.map(({ id, name }) => ({ id, name }))}
+              activeIdentityId={identity?.id ?? null}
+              aiCapable={isAICapable}
+            />
           </div>
         </PublishingStatusProvider>
       </OnboardingProvider>

@@ -39,19 +39,15 @@ function Card({ lines = 2 }: { lines?: number }) {
 
 export function PageSkeleton({ layout = 'list' }: { layout?: Layout }) {
   const fullWidth = layout === 'posts' || layout === 'post'
-  // A run and the runs list fill the main area too, but keep the stacked-cards
-  // body below.
+  // A run and the runs list span the main area too, but keep the
+  // stacked-cards body below.
   const fillsMain = fullWidth || layout === 'stages' || layout === 'runs'
   return (
     <div
       role="status"
       aria-label="Loading"
-      // The full-width pages fill the app's main area, as they do loaded.
-      className={
-        fillsMain
-          ? 'flex min-h-0 flex-1 flex-col'
-          : 'flex h-[calc(100vh-4rem)] flex-col'
-      }
+      // Fills the app's main area, as every page does once loaded.
+      className="flex min-h-0 flex-1 flex-col"
     >
       {/* The Posts list draws its title in the page, not in the bar. */}
       {layout !== 'posts' && (

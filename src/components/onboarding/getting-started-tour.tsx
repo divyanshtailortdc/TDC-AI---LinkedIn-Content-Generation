@@ -561,7 +561,7 @@ export function GettingStartedTour({ userId }: { userId: string }) {
         aria-labelledby={titleId}
         className={cn(
           'border-border bg-surface text-foreground fixed z-61 rounded-2xl border p-4 shadow-2xl',
-          !placement && 'right-4 bottom-13 left-4 sm:left-auto sm:w-80'
+          !placement && 'right-4 bottom-4 left-4 sm:left-auto sm:w-80 lg:bottom-13'
         )}
         style={
           placement

@@ -1,6 +1,6 @@
 import { cn } from '@/lib/cn'
 import type { LucideIcon } from 'lucide-react'
-import Link from 'next/link'
+import { IntentLink } from '@/components/intent-link'
 import type { ReactNode } from 'react'
 import { TONES, type Tone } from './tone'
 
@@ -75,9 +75,9 @@ export function StatTile({
   )
   if (href) {
     return (
-      <Link href={href} className={classes}>
+      <IntentLink href={href} className={classes}>
         {body}
-      </Link>
+      </IntentLink>
     )
   }
   if (onClick) {

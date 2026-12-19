@@ -8,7 +8,7 @@ import {
   THEME_SETTINGS_PATH
 } from '@/lib/settings-path'
 import { ChevronsUpDown, Paintbrush, UserCog } from 'lucide-react'
-import Link from 'next/link'
+import { IntentLink } from '@/components/intent-link'
 import { useEffect, useId, useRef, useState } from 'react'
 
 type User = { name: string; email: string }
@@ -155,7 +155,7 @@ export function UserMenu({
             <p className="text-muted truncate text-xs">{user.email}</p>
           </div>
         )}
-        <Link
+        <IntentLink
           href={SECURITY_SETTINGS_PATH}
           role="menuitem"
           onClick={close}
@@ -163,8 +163,8 @@ export function UserMenu({
         >
           <UserCog aria-hidden className="text-muted h-4 w-4" />
           Settings
-        </Link>
-        <Link
+        </IntentLink>
+        <IntentLink
           href={THEME_SETTINGS_PATH}
           role="menuitem"
           onClick={close}
@@ -172,7 +172,7 @@ export function UserMenu({
         >
           <Paintbrush aria-hidden className="text-muted h-4 w-4" />
           Theme preferences
-        </Link>
+        </IntentLink>
         <AddPasskeyButton onSelect={close} />
         <div role="separator" className="bg-border mx-1 my-1.5 h-px" />
         <SignOutButton onSelect={close} returnFocusRef={triggerRef} />

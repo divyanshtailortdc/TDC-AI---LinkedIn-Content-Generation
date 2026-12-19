@@ -21,7 +21,7 @@ export default function AppError({
 
   return (
     <ErrorState
-      className="h-[calc(100vh-4rem)]"
+      className="min-h-0 flex-1"
       title="Something went wrong"
       message="This page could not be loaded. Try again, or switch identity from the sidebar."
       digest={error.digest}

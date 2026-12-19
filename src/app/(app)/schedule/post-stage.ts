@@ -44,7 +44,9 @@ export const STAGES: Record<Stage, { label: string; tone: Tone }> = {
  * says the same thing on both pages. Out on its platform or marked posted
  * comes first; a post deleted from its platform reads as approved again.
  */
-export function stageOf(post: PlannedPost): Stage {
+export function stageOf(
+  post: Pick<PlannedPost, 'postedAt' | 'publication' | 'status'>
+): Stage {
   const publication = post.publication
   if (post.postedAt || isOnPlatform(publication)) return 'posted'
   if (publication?.status === 'publishing') return 'publishing'

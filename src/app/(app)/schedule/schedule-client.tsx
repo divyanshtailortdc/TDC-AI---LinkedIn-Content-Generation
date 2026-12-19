@@ -391,13 +391,13 @@ export function ScheduleClient({
   ]
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Schedule"
         description="Plan when each post goes out."
       />
 
-      <div className="relative flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button relative flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mx-auto max-w-7xl space-y-6">
           {/* Month: navigation, platform, and its figures */}
           <div className="space-y-4">
