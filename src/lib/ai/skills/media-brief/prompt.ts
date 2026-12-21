@@ -86,7 +86,8 @@ Then fill every block with this post's content. Take none of its objects, wordin
 export function buildPrompt(input: DeriveMediaBriefInput): string {
   const evidence = (input.evidence || [])
     .slice(0, 6)
-    .map(e => `- ${e.claim}${e.sourceTitle ? ` (${e.sourceTitle})` : ''}`)
+    // The author's own file is not a source to credit on a picture.
+    .map(e => `- ${e.claim}${e.sourceTitle && !e.file?.own ? ` (${e.sourceTitle})` : ''}`)
     .join('\n')
 
   const goal = input.goal

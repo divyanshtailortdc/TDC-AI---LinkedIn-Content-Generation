@@ -112,7 +112,11 @@ import {
   type SkillSource,
   type SkillUse
 } from '../lib/skill-library/types'
-import type { SignalKind, SourceRating } from '../lib/research/source-credibility'
+import type {
+  EvidenceFile,
+  SignalKind,
+  SourceRating
+} from '../lib/research/source-credibility'
 import {
   CRAWL_STATUSES,
   CRAWL_TRIGGERS,
@@ -1020,6 +1024,12 @@ export const ideasTable = pgTable('ideas', {
         credibility?: SourceRating
         kind?: SignalKind
         publisher?: string
+        // A fact from a file the user attached in Robin
+        // (src/lib/ai/skills/file-ideation): the file's name, the page it
+        // is on, whether the document is the author's own (its facts are
+        // theirs) and whether its quote was found in the file's text (an
+        // image, or a scan, cannot be checked).
+        file?: EvidenceFile
       }>
     >()
     .default([]),
@@ -3131,22 +3141,16 @@ export const blogRevisionsTable = pgTable(
 )
 
 // ---------------------------------------------------------------------------
-// 28. Assistant chats (threads, messages, tool approvals)
+// 28. Assistant chats (threads, messages, actions)
 // ---------------------------------------------------------------------------
 // Made for the in-app AI Copilot (removed 2026-12-04). Since 2026-12-07 Robin,
 // the content assistant, saves its chats in agent_threads and agent_messages
-// (src/lib/assistant/chats.ts); its approvals are signed instead of stored,
-// so agent_approvals is unused: drop it with a migration once its rows can go.
+// (src/lib/assistant/chats.ts). Its approvals are signed instead of stored;
+// what its tools did, and what the user declined, is in agent_actions
+// (src/lib/assistant/actions.ts). The Copilot's agent_approvals table was
+// dropped in 0082.
 
 const AGENT_MESSAGE_ROLES = ['user', 'assistant', 'system'] as const
-
-const AGENT_APPROVAL_STATUSES = [
-  'pending',
-  'approved',
-  'rejected',
-  'executed',
-  'expired'
-] as const
 
 /** A chat with the assistant, for one user and identity. */
 export const agentThreadsTable = pgTable(
@@ -3163,6 +3167,11 @@ export const agentThreadsTable = pgTable(
     summary: text('summary'),
     summaryUpToSeq: integer('summary_up_to_seq').default(0).notNull(),
     loadedSkills: jsonb('loaded_skills').$type<string[]>().default([]).notNull(),
+    /** Ideas the user picked on a pick card in this chat: the only ones Robin may write. */
+    pickedIdeaIds: jsonb('picked_idea_ids')
+      .$type<string[]>()
+      .default([])
+      .notNull(),
     activeTurnLockUntil: commonFieldDefs.date('active_turn_lock_until'),
     archivedAt: commonFieldDefs.date('archived_at'),
     lastMessageAt: commonFieldDefs
@@ -3210,51 +3219,74 @@ export const agentMessagesTable = pgTable(
   ]
 )
 
-/** The approvals the Copilot asked for before a critical tool ran (unused). */
-export const agentApprovalsTable = pgTable(
-  'agent_approvals',
+export const AGENT_ACTION_RISKS = ['write', 'critical'] as const
+export type AgentActionRisk = (typeof AGENT_ACTION_RISKS)[number]
+
+/**
+ * running: started (a background rewrite stays here until it ends); done and
+ * failed: how it ended; declined: the user said no on its approval card.
+ */
+export const AGENT_ACTION_STATUSES = [
+  'running',
+  'done',
+  'failed',
+  'declined'
+] as const
+export type AgentActionStatus = (typeof AGENT_ACTION_STATUSES)[number]
+
+/**
+ * One thing Robin did, or was refused by the user: a call to a tool that
+ * changes something. Written by the server, never from the browser's copy of
+ * the chat, so it is the record of who approved what. A tool call runs at
+ * most once (the unique call id), so an approval sent again cannot repeat it.
+ */
+export const agentActionsTable = pgTable(
+  'agent_actions',
   {
     id: commonFieldDefs.id(),
-    threadId: uuid('thread_id')
-      .notNull()
-      .references(() => agentThreadsTable.id, { onDelete: 'cascade' }),
+    // Kept when the chat is deleted: the record outlives the conversation.
+    threadId: uuid('thread_id').references(() => agentThreadsTable.id, {
+      onDelete: 'set null'
+    }),
     userId: uuid('user_id')
       .notNull()
       .references(() => authUsersTable.id, { onDelete: 'cascade' }),
     accountId: uuid('account_id')
       .notNull()
       .references(() => accountsTable.id, { onDelete: 'cascade' }),
-    approvalId: text('approval_id').notNull(),
-    toolCallId: text('tool_call_id').notNull(),
+    toolCallId: varchar('tool_call_id', { length: 200 }).notNull(),
     toolName: varchar('tool_name', { length: 64 }).notNull(),
-    argsHash: varchar('args_hash', { length: 64 }).notNull(),
-    argsSnapshot: jsonb('args_snapshot')
-      .$type<Record<string, unknown>>()
-      .default({})
-      .notNull(),
+    risk: varchar('risk', { length: 20 }).$type<AgentActionRisk>().notNull(),
+    input: jsonb('input').$type<unknown>(),
     status: varchar('status', { length: 20 })
-      .$type<(typeof AGENT_APPROVAL_STATUSES)[number]>()
-      .default('pending')
+      .$type<AgentActionStatus>()
       .notNull(),
+    /** Critical tools: true when it ran after the user approved, false when declined. */
+    approved: boolean('approved'),
+    /** The user's words on the approval card (a change asked for, posts left out). */
+    reason: text('reason'),
+    result: jsonb('result').$type<unknown>(),
     error: text('error'),
-    expiresAt: commonFieldDefs.date('expires_at').notNull(),
-    decidedAt: commonFieldDefs.date('decided_at'),
-    executedAt: commonFieldDefs.date('executed_at'),
+    finishedAt: commonFieldDefs.date('finished_at'),
     createdAt: commonFieldDefs.dates.createdAt
   },
   table => [
-    uniqueIndex('agent_approvals_thread_call_uq').on(
-      table.threadId,
+    uniqueIndex('agent_actions_account_call_uq').on(
+      table.accountId,
       table.toolCallId
     ),
-    index('agent_approvals_user_account_idx').on(
-      table.userId,
+    index('agent_actions_account_created_idx').on(
       table.accountId,
       table.createdAt
     ),
+    index('agent_actions_thread_tool_idx').on(table.threadId, table.toolName),
     check(
-      'agent_approvals_status_check',
-      sql`${table.status} in (${sqlList(AGENT_APPROVAL_STATUSES)})`
+      'agent_actions_status_check',
+      sql`${table.status} in (${sqlList(AGENT_ACTION_STATUSES)})`
+    ),
+    check(
+      'agent_actions_risk_check',
+      sql`${table.risk} in (${sqlList(AGENT_ACTION_RISKS)})`
     )
   ]
 )

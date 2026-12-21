@@ -10,7 +10,8 @@ import { FormAlert } from '@/components/form-alert'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { FIELD_CLASS } from '@/components/ui/field'
 import { TimeAgo } from '@/components/ui/time-ago'
-import { shouldContinue } from '@/lib/assistant/continue'
+import { CHAT_FILE_ACCEPT, chatFilesOf } from '@/lib/assistant/chat-files'
+import { endedOnTools, shouldContinue } from '@/lib/assistant/continue'
 import { cn } from '@/lib/cn'
 import { useChat } from '@ai-sdk/react'
 import {
@@ -23,6 +24,8 @@ import {
   History,
   Loader2,
   MessageSquarePlus,
+  Paperclip,
+  Play,
   Send,
   Sparkles,
   Square,
@@ -40,6 +43,11 @@ import {
 } from 'react'
 import { browserTimeZone } from './approval-cards'
 import { AssistantToolPart, changedData } from './assistant-tool-part'
+import {
+  AttachmentTray,
+  MessageFiles,
+  useAttachments
+} from './chat-attachments'
 import { ChatMarkdown } from './chat-markdown'
 
 /** As the server cuts a longer one (ASSISTANT_HISTORY_LIMITS.maxUserChars). */
@@ -70,6 +78,11 @@ function newId(): string {
 }
 
 const storageKey = (identityId: string) => `robin-chat:${identityId}`
+
+/** The page behind the panel, as the server reads it (page-context.ts). */
+function currentPagePath(): string {
+  return `${window.location.pathname}${window.location.search}`.slice(0, 500)
+}
 
 function storedChatId(identityId: string): string | null {
   try {
@@ -414,8 +427,17 @@ function ChatSession({
     const timezone = browserTimeZone()
     return new DefaultChatTransport({
       api: '/api/assistant/chat',
+      // The server keeps the chat: only the newest message goes, a question
+      // or the last answer with a card answered, with the page open behind
+      // the panel so "this post" means something.
       prepareSendMessagesRequest: ({ messages }) => ({
-        body: { identityId: identity.id, chatId: chat.id, messages, timezone }
+        body: {
+          identityId: identity.id,
+          chatId: chat.id,
+          message: messages.at(-1),
+          timezone,
+          page: { path: currentPagePath() }
+        }
       })
     })
   })
@@ -436,6 +458,9 @@ function ChatSession({
     sendAutomaticallyWhen: shouldContinue
   })
   const busy = status === 'submitted' || status === 'streaming'
+  const files = useAttachments({ identityId: identity.id, chatId: chat.id })
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   // Calls that changed something are refreshed once; those in a chat opened
@@ -481,12 +506,17 @@ function ChatSession({
     if (open) endRef.current?.scrollIntoView({ block: 'end' })
   }, [open, messages, status])
 
+  const canSend = !busy && !files.uploading
   const ask = (value: string) => {
     const trimmed = value.trim().slice(0, MAX_QUESTION_CHARS)
-    if (!trimmed || busy) return
+    const attached = files.parts
+    if ((!trimmed && attached.length === 0) || !canSend) return
     clearError()
     setQuestion('')
-    void sendMessage({ text: trimmed })
+    files.clear()
+    void sendMessage(
+      trimmed ? { text: trimmed, files: attached } : { files: attached }
+    )
   }
 
   const onSubmit = (e: FormEvent) => {
@@ -506,6 +536,8 @@ function ChatSession({
   )
 
   const newest = messages.at(-1)
+  // The answer used up its steps right after a tool: Robin picks up from there.
+  const canContinue = status === 'ready' && !error && endedOnTools({ messages })
 
   return (
     <>
@@ -519,7 +551,7 @@ function ChatSession({
             <p className="text-muted text-sm leading-relaxed">
               Ask Robin for posts and it takes them all the way: it finds ideas,
               you pick the ones to write, the posts are written and checked, and
-              you approve each post and when it goes out. It also answers
+              you approve them and when they go out. It also answers
               questions from {possessive(identity.name)} knowledge base, with
               links to the pages.
             </p>
@@ -543,6 +575,7 @@ function ChatSession({
               key={message.id}
               message={message}
               identityId={identity.id}
+              chatId={chat.id}
               isNewest={message === newest}
               busy={busy}
               onRespond={onRespond}
@@ -556,12 +589,75 @@ function ChatSession({
             Thinking…
           </p>
         )}
+        {canContinue && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-muted">Robin paused after many steps.</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                clearError()
+                void sendMessage()
+              }}
+            >
+              <Play aria-hidden className="h-3.5 w-3.5" />
+              Continue
+            </Button>
+          </div>
+        )}
         {error && <FormAlert>{errorText(error)}</FormAlert>}
         <div ref={endRef} />
       </div>
 
-      <form onSubmit={onSubmit} className="border-border border-t p-3">
+      <form
+        onSubmit={onSubmit}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+            setDragging(false)
+        }}
+        onDrop={e => {
+          if (e.dataTransfer.files.length === 0) return
+          e.preventDefault()
+          setDragging(false)
+          files.add([...e.dataTransfer.files])
+        }}
+        className={cn(
+          'border-border border-t p-3',
+          dragging && 'bg-surface-hover'
+        )}
+      >
+        <AttachmentTray
+          attachments={files.attachments}
+          problem={files.problem}
+          onRemove={files.remove}
+        />
         <div className="flex items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={CHAT_FILE_ACCEPT}
+            className="hidden"
+            onChange={e => {
+              files.add([...(e.target.files ?? [])])
+              e.target.value = ''
+            }}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach a PDF or image"
+            title="Attach a PDF or image"
+          >
+            <Paperclip aria-hidden className="h-4 w-4" />
+          </Button>
           <label htmlFor="robin-question" className="sr-only">
             Your message
           </label>
@@ -572,6 +668,19 @@ function ChatSession({
             value={question}
             maxLength={MAX_QUESTION_CHARS}
             onChange={e => setQuestion(e.target.value)}
+            onPaste={e => {
+              const pasted = [...e.clipboardData.files]
+              if (pasted.length === 0) return
+              // Text copied from Word, Excel or a slide often comes with a
+              // picture of itself: paste the text, not the picture. A file
+              // copied in Finder or Explorer carries only its name as text.
+              const text = e.clipboardData.getData('text/plain').trim()
+              const names = new Set(pasted.map(f => f.name))
+              if (text && !text.split('\n').every(l => names.has(l.trim())))
+                return
+              e.preventDefault()
+              files.add(pasted)
+            }}
             onKeyDown={e => {
               if (
                 e.key === 'Enter' &&
@@ -598,17 +707,20 @@ function ChatSession({
           ) : (
             <Button
               type="submit"
-              disabled={!question.trim()}
+              disabled={
+                files.uploading ||
+                (!question.trim() && files.parts.length === 0)
+              }
               aria-label="Send"
-              title="Send"
+              title={files.uploading ? 'Waiting for the files to upload' : 'Send'}
             >
               <Send aria-hidden className="h-4 w-4" />
             </Button>
           )}
         </div>
         <p className="text-muted mt-1.5 text-[11px]">
-          Enter sends, Shift+Enter starts a new line. Nothing is approved or
-          published until you click.
+          Enter sends, Shift+Enter starts a new line. Attach PDFs or images
+          with the clip. Nothing is approved or published until you click.
         </p>
       </form>
     </>
@@ -618,6 +730,7 @@ function ChatSession({
 function Message({
   message,
   identityId,
+  chatId,
   isNewest,
   busy,
   onRespond,
@@ -625,6 +738,7 @@ function Message({
 }: {
   message: UIMessage
   identityId: string
+  chatId: string
   isNewest: boolean
   busy: boolean
   onRespond: (approvalId: string, approved: boolean, reason?: string) => void
@@ -636,10 +750,17 @@ function Message({
       .map(p => p.text)
       .join('\n')
     return (
-      <div className="flex justify-end">
-        <p className="bg-accent text-background max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2 whitespace-pre-wrap">
-          {content}
-        </p>
+      <div className="flex flex-col items-end gap-1.5">
+        <MessageFiles
+          identityId={identityId}
+          chatId={chatId}
+          files={chatFilesOf(message)}
+        />
+        {content.trim() && (
+          <p className="bg-accent text-background max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2 whitespace-pre-wrap">
+            {content}
+          </p>
+        )}
       </div>
     )
   }
@@ -657,6 +778,7 @@ function Message({
               key={part.toolCallId}
               part={part}
               identityId={identityId}
+              chatId={chatId}
               isNewest={isNewest}
               busy={busy}
               onRespond={onRespond}

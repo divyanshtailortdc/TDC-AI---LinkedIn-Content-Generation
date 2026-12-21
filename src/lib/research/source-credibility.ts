@@ -33,6 +33,32 @@ export type SourceTier = (typeof SOURCE_TIERS)[number]
 /** What a piece of research is for: a fact, the news, a trend, or what people say. */
 export type SignalKind = 'background' | 'news' | 'trend' | 'conversation'
 
+/**
+ * Where a fact from a file the user attached in Robin comes from
+ * (src/lib/ai/skills/file-ideation): kept on the idea's evidence.
+ */
+export type EvidenceFile = {
+  /** The file's name as it was attached. */
+  name: string
+  /** The PDF page its quote is on. */
+  page?: number
+  /** The author's own document, so its facts are theirs; else someone else's (a report, an article). */
+  own: boolean
+  /** Its quote was found in the file's text. False for an image or a scanned PDF: the AI read it, nothing checked it. */
+  checked: boolean
+}
+
+/** The files an idea's facts come from, and how many of those facts nothing could check. */
+export function fileSourcesOf(
+  evidence: ReadonlyArray<{ file?: EvidenceFile }> | null | undefined
+): { files: string[]; unchecked: number } {
+  const facts = (evidence ?? []).flatMap(e => (e.file ? [e.file] : []))
+  return {
+    files: [...new Set(facts.map(f => f.name))],
+    unchecked: facts.filter(f => !f.checked).length
+  }
+}
+
 export type SourceRating = {
   tier: SourceTier
   /** 0-100: how far the source can be trusted for a fact. */

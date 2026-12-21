@@ -11,13 +11,15 @@ export interface ToolCardProps {
   part: Part
   /** The identity the chat is for. */
   identityId: string
+  /** The chat the card is in. */
+  chatId: string
   /** The newest message: only its cards can still be answered. */
   isNewest: boolean
   /** Robin is answering right now. */
   busy: boolean
   /** Answers an approval card; a reason with a refusal says what to change. */
   onRespond: (approvalId: string, approved: boolean, reason?: string) => void
-  /** Gives a browser-answered tool (pickIdeas, waitForPosts) its result. */
+  /** Gives a browser-answered tool (pickIdeas, waitForPosts, waitForRevisions) its result. */
   onOutput: (toolCallId: string, tool: string, output: unknown) => void
 }
 

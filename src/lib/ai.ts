@@ -55,6 +55,7 @@ export type AIStage =
   | 'goal_review'
   | 'profile_analysis'
   | 'reference_ideation'
+  | 'file_ideation'
   | 'blog_planning'
   | 'blog_drafting'
   | 'blog_editing'
@@ -69,6 +70,7 @@ export type AIStage =
   | 'blog_video'
   | 'selection'
   | 'assistant'
+  | 'assistant_summary'
   | 'learning'
 
 /**
@@ -120,6 +122,10 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // Turns a post someone shared into an idea for a post like it: reading
   // and judgment, while the user waits on the dialog.
   reference_ideation: { model: defaultModel, effort: 'medium' },
+  // Reads a PDF or an image the user attached in Robin for ideas whose
+  // facts are quoted from it (skills/file-ideation): careful reading and
+  // judgment, while the user waits in the chat.
+  file_ideation: { model: defaultModel, effort: 'medium' },
   // Deciding a blog's angle, structure, claims and sources before any prose.
   // Measured 2026-11-25 on a medium blog: Sonnet 5.5 plans in ~33 s at
   // medium; Opus 5.5 took 85 s and high effort 88 s, too slow beside
@@ -168,6 +174,10 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // results while the user waits, so it trades depth for speed, as
   // identity_setup does. The posts themselves are written by their stages.
   assistant: { model: defaultModel, effort: 'low' },
+  // Folds the older part of a long Robin chat into short notes it reads
+  // instead (src/lib/assistant/summary.ts): reading and condensing, once
+  // every few dozen messages, after the reply has been sent.
+  assistant_summary: { model: fastModel, effort: 'low' },
   // Reads a batch of an author's edits, rewrite requests and verdicts and
   // proposes writing preferences (src/lib/learning/distill.ts): judging
   // what is general and what was about one piece, on a few thousand tokens,

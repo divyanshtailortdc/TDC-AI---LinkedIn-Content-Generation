@@ -3,7 +3,8 @@
 import { assistantDraftProgress } from '@/app/(app)/assistant-actions'
 import { AlertCircle, Check, FileText, Loader2 } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { draftIdeaSettled, draftProgressSettled } from '@/lib/assistant/progress'
 import {
   Card,
   Line,
@@ -12,13 +13,7 @@ import {
   text,
   type ToolCardProps
 } from './tool-line'
-
-type Progress = Extract<
-  Awaited<ReturnType<typeof assistantDraftProgress>>,
-  { success: true }
->
-
-const POLL_MS = 4000
+import { usePoll } from './use-poll'
 
 type WrittenPost = {
   postId: string
@@ -28,9 +23,8 @@ type WrittenPost = {
 }
 
 /**
- * Follows the posts writePosts started. Once no idea is still being written,
- * the posts, with what the app's checks found in each, are the tool's result:
- * Robin fixes the problems and then asks the user to approve each post.
+ * Follows the posts writePosts started. It waits until each idea has a post
+ * or a reported failure, then gives the results to Robin to review.
  */
 export function DraftProgressCard({
   part,
@@ -42,40 +36,41 @@ export function DraftProgressCard({
   const ideaIds = strings(record(part.input).ideaIds)
   const idsKey = ideaIds.join(',')
   const open = part.state === 'input-available' && isNewest
-  const [progress, setProgress] = useState<Progress>()
-  const [problem, setProblem] = useState<string>()
   const answered = useRef(false)
-
-  const done =
-    progress !== undefined &&
-    progress.ideas.every(idea => idea.status !== 'drafting')
-
-  useEffect(() => {
-    if (!open || done) return
-    let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const check = async () => {
+  // When the card first saw each idea approved with no error, so it stops
+  // waiting on one whose error never comes (draftIdeaSettled).
+  const approvedSince = useRef(new Map<string, number>())
+  const { value: progress, problem } = usePoll({
+    // Only once the reply has finished: Robin can call the work and this
+    // card in one step, and a check made before the work has started
+    // would read it as already over.
+    active: open && !busy,
+    key: idsKey,
+    load: async () => {
       const res = await assistantDraftProgress(
         identityId,
         idsKey.split(',').filter(Boolean)
-      ).catch(() => null)
-      if (!live) return
-      if (res && !res.success) {
-        setProblem(res.error)
-        return
+      )
+      if (!res.success) return res
+      const now = Date.now()
+      const since = approvedSince.current
+      return {
+        ...res,
+        ideas: res.ideas.map(idea => {
+          if (idea.status !== 'approved' || idea.error) {
+            since.delete(idea.id)
+            return idea
+          }
+          const first = since.get(idea.id) ?? now
+          since.set(idea.id, first)
+          return { ...idea, approvedForMs: now - first }
+        })
       }
-      if (res?.success) {
-        setProgress(res)
-        if (res.ideas.every(idea => idea.status !== 'drafting')) return
-      }
-      timer = setTimeout(check, POLL_MS)
-    }
-    void check()
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [open, done, identityId, idsKey])
+    },
+    done: res => draftProgressSettled(res.ideas)
+  })
+  const done =
+    progress !== undefined && draftProgressSettled(progress.ideas)
 
   useEffect(() => {
     if (!open || busy || !done || answered.current || !progress) return
@@ -162,7 +157,7 @@ export function DraftProgressCard({
     )
 
   const finished = progress
-    ? progress.ideas.filter(idea => idea.status !== 'drafting').length
+    ? progress.ideas.filter(draftIdeaSettled).length
     : 0
   return (
     <Card label="Writing posts">

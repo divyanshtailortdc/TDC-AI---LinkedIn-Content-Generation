@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/button'
 import { cn } from '@/lib/cn'
 import { FORMATS, isFormatId } from '@/lib/formats'
-import { Check, Lightbulb, Loader2 } from 'lucide-react'
+import { AlertTriangle, Check, Lightbulb, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -69,9 +69,10 @@ export function PickIdeasCard({
   const answered = useRef(false)
 
   const runDone = runId ? Boolean(run && !run.running) : true
+  // Failed, stopped, or still marked in progress long after any run ends.
   const runFailed =
     Boolean(run && !run.running) &&
-    (run!.status === 'failed' || run!.status === 'stopped')
+    (run!.status === 'failed' || run!.status === 'stopped' || run!.timedOut)
 
   // Wait for the run, checking every few seconds.
   useEffect(() => {
@@ -147,8 +148,9 @@ export function PickIdeasCard({
     if (!open || busy || answered.current) return
     let error: string | null = null
     if (runFailed)
-      error =
-        run!.status === 'stopped'
+      error = run!.timedOut
+        ? (run!.error ?? 'The run did not finish.')
+        : run!.status === 'stopped'
           ? 'The run was stopped before it found ideas.'
           : `The run failed${run!.error ? `: ${run!.error}` : '.'}`
     else if (choices && choices.ideas.length === 0)
@@ -288,6 +290,22 @@ export function PickIdeasCard({
                   {idea.goals.length > 0 && (
                     <span className="text-muted mt-0.5 block truncate">
                       For: {idea.goals.join(', ')}
+                    </span>
+                  )}
+                  {idea.files.length > 0 && (
+                    <span className="text-muted mt-0.5 block truncate">
+                      From: {idea.files.join(', ')}
+                    </span>
+                  )}
+                  {idea.unchecked > 0 && (
+                    <span className="mt-0.5 flex items-start gap-1 text-amber-700 dark:text-amber-400">
+                      <AlertTriangle
+                        aria-hidden
+                        className="mt-px h-3.5 w-3.5 shrink-0"
+                      />
+                      {idea.unchecked === 1
+                        ? '1 fact was read from an image or a scan and could not be checked. Check its figures.'
+                        : `${idea.unchecked} facts were read from an image or a scan and could not be checked. Check their figures.`}
                     </span>
                   )}
                 </span>
