@@ -56,7 +56,7 @@ import {
   listIdeasForIdentity
 } from '@/lib/services/ideas'
 import { getPostDetailForActor } from '@/lib/services/posts'
-import { pollRunProgressForUser } from '@/lib/services/runs'
+import { pollRunProgressForUser, stopRunForUser } from '@/lib/services/runs'
 import { requireUser } from '@/lib/session'
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { after } from 'next/server'
@@ -206,6 +206,23 @@ export async function assistantRunProgress(identityId: string, runId: string) {
     timedOut: wait.timedOut,
     error: wait.timedOut ? RUN_TOO_LONG : run.error
   }
+}
+
+/**
+ * Stops the idea run a pick card is waiting on, when the user clicks Stop on
+ * it. Only a run of this identity; the card then reads it as stopped and
+ * tells Robin.
+ */
+export async function stopAssistantRun(identityId: string, runId: string) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(runId))
+    return { success: false as const, error: 'This run was not found.' }
+  const res = await stopRunForUser(user.id, runId, { accountId: identity.id })
+  return res.success
+    ? { success: true as const }
+    : { success: false as const, error: res.error }
 }
 
 /**
@@ -413,6 +430,8 @@ async function previewPost(
     id: post.id,
     format: FORMATS[formatOf(post.formatId)].label,
     platform: getPlatform(post.platform).name,
+    /** For the platform's logo on the card. */
+    platformId: getPlatform(post.platform).id,
     status: post.status,
     text: postFullText(post),
     hashtags: post.hashtags,

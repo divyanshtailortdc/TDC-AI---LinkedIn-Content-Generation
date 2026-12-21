@@ -2,6 +2,8 @@
 
 import { listWebsites } from '@/app/(app)/identity/knowledge/website-actions'
 import { Button } from '@/components/button'
+import { StatusChip } from '@/components/ui/status-chip'
+import { cn } from '@/lib/cn'
 import {
   ASSISTANT_SKILL_TITLES,
   changesPageData,
@@ -15,6 +17,7 @@ import { WEBSITE_KNOWLEDGE_PATH } from '@/lib/knowledge-path'
 import { getToolName } from 'ai'
 import {
   AlertCircle,
+  ArrowUpRight,
   Check,
   CheckCheck,
   FileSearch,
@@ -42,7 +45,11 @@ import { DraftProgressCard } from './draft-progress-card'
 import { PickIdeasCard } from './pick-ideas-card'
 import { RevisionProgressCard } from './revision-progress-card'
 import {
+  Callout,
+  Card,
+  LINK_CLASS,
   Line,
+  LineDetails,
   record,
   strings,
   text,
@@ -148,18 +155,19 @@ export function AssistantToolPart(props: ToolCardProps) {
     const hits = Array.isArray(output.hits) ? (output.hits as Hit[]) : []
     const pages = uniquePages(hits)
     return (
-      <details className="group">
-        <summary className="text-muted hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 text-xs [&::-webkit-details-marker]:hidden">
-          <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 truncate">
+      <LineDetails
+        icon={Search}
+        summary={
+          <>
             Searched for “{text(input.query)}” ·{' '}
             {pages.length === 0
               ? 'nothing found'
               : `${pages.length} ${pages.length === 1 ? 'page' : 'pages'}`}
-          </span>
-        </summary>
+          </>
+        }
+      >
         {pages.length > 0 && (
-          <ul className="border-border mt-1.5 ml-1.5 space-y-1 border-l pl-3 text-xs">
+          <ul className="space-y-1">
             {pages.map(page => (
               <li key={page.url ?? page.title} className="truncate">
                 {page.url ? (
@@ -172,13 +180,52 @@ export function AssistantToolPart(props: ToolCardProps) {
                     {page.title || page.url}
                   </a>
                 ) : (
-                  <span>{page.title}</span>
+                  <span className="text-foreground">{page.title}</span>
                 )}
               </li>
             ))}
           </ul>
         )}
-      </details>
+      </LineDetails>
+    )
+  }
+
+  if (name === 'listGoals') {
+    const goals = Array.isArray(output.goals) ? output.goals.map(record) : []
+    const active = goals.filter(g => g.active === true).length
+    return (
+      <LineDetails
+        icon={icon}
+        summary={
+          <>
+            {label.done}
+            {goals.length > 0
+              ? ` · ${active} active${goals.length > active ? `, ${goals.length - active} paused` : ''}`
+              : ' · none set yet'}
+          </>
+        }
+      >
+        {goals.length > 0 && (
+          <ul className="space-y-1.5">
+            {goals.map(goal => (
+              <li
+                key={text(goal.goalId) || text(goal.title)}
+                className="flex min-w-0 items-center gap-2"
+              >
+                <span className="text-foreground min-w-0 flex-1 truncate">
+                  {text(goal.title)}
+                </span>
+                <StatusChip
+                  tone={goal.active === true ? 'success' : 'neutral'}
+                  size="xs"
+                >
+                  {goal.active === true ? 'Active' : 'Paused'}
+                </StatusChip>
+              </li>
+            ))}
+          </ul>
+        )}
+      </LineDetails>
     )
   }
 
@@ -207,9 +254,10 @@ export function AssistantToolPart(props: ToolCardProps) {
         Started an idea run.{' '}
         <Link
           href={`/runs/${text(output.runId)}`}
-          className="text-brand-strong underline underline-offset-2"
+          className={cn(LINK_CLASS, 'inline-flex items-center gap-0.5')}
         >
           Watch it
+          <ArrowUpRight aria-hidden className="h-3 w-3" />
         </Link>
       </Line>
     )
@@ -221,10 +269,7 @@ export function AssistantToolPart(props: ToolCardProps) {
       <Line icon={icon} tone="done">
         Found {ideas.length} {ideas.length === 1 ? 'idea' : 'ideas'}
         {files.length > 0 ? ` in ${files.join(', ')}` : ' in the file'}.{' '}
-        <Link
-          href="/ideas"
-          className="text-brand-strong underline underline-offset-2"
-        >
+        <Link href="/ideas" className={LINK_CLASS}>
           See {ideas.length === 1 ? 'it' : 'them'} in Ideas
         </Link>
       </Line>
@@ -245,10 +290,7 @@ export function AssistantToolPart(props: ToolCardProps) {
     return (
       <Line icon={icon} tone="done">
         Rewriting{' '}
-        <Link
-          href={`/posts/${text(input.postId)}`}
-          className="text-brand-strong underline underline-offset-2"
-        >
+        <Link href={`/posts/${text(input.postId)}`} className={LINK_CLASS}>
           the post
         </Link>{' '}
         in the background
@@ -260,10 +302,7 @@ export function AssistantToolPart(props: ToolCardProps) {
       <Line icon={icon} tone="done">
         Added {text(output.url) || text(input.url)}. Its pages appear over the
         next few minutes.{' '}
-        <Link
-          href={WEBSITE_KNOWLEDGE_PATH}
-          className="text-brand-strong underline underline-offset-2"
-        >
+        <Link href={WEBSITE_KNOWLEDGE_PATH} className={LINK_CLASS}>
           See websites
         </Link>
       </Line>
@@ -330,27 +369,21 @@ function RemovalCard({
 
   if (asking) {
     const approvalId = part.approval.id
+    if (!canRespond)
+      return <Line icon={Check}>Not answered: the website was kept.</Line>
     return (
-      <div
-        role="group"
-        aria-label="Approve removing a website"
-        className="border-border bg-background rounded-xl border p-3 text-xs"
-      >
-        <p className="text-foreground font-medium">
-          Remove {site ? `“${site.label}”` : 'this website'}?
-        </p>
-        {site?.url && <p className="text-muted mt-0.5 truncate">{site.url}</p>}
-        <p className="text-muted mt-1">
-          Every page read from it leaves the knowledge base. You can add it
-          again later.
-        </p>
-        {lookedUp && !site && (
-          <p className="mt-1 text-rose-700 dark:text-rose-300">
-            This website is not in this identity&apos;s knowledge base.
-          </p>
-        )}
-        {canRespond ? (
-          <div className="mt-2.5 flex gap-2">
+      <Card
+        label="Approve removing a website"
+        icon={Trash2}
+        tone="danger"
+        title={`Remove ${site ? `“${site.label}”` : 'this website'}?`}
+        subtitle={
+          site?.url ? (
+            <span className="block truncate">{site.url}</span>
+          ) : undefined
+        }
+        footer={
+          <>
             <Button
               type="button"
               size="sm"
@@ -358,6 +391,7 @@ function RemovalCard({
               onClick={() => onRespond(approvalId, true)}
               className="bg-rose-600 text-white hover:bg-rose-700"
             >
+              <Trash2 aria-hidden className="h-3.5 w-3.5" />
               Remove
             </Button>
             <Button
@@ -368,13 +402,19 @@ function RemovalCard({
             >
               Keep it
             </Button>
-          </div>
-        ) : (
-          <p className="text-muted mt-1.5">
-            Not answered: the website was kept.
-          </p>
+          </>
+        }
+      >
+        <p className="text-muted leading-relaxed">
+          Every page read from it leaves the knowledge base. You can add it
+          again later.
+        </p>
+        {lookedUp && !site && (
+          <Callout tone="danger" icon={AlertCircle} className="mt-2">
+            This website is not in this identity&apos;s knowledge base.
+          </Callout>
         )}
-      </div>
+      </Card>
     )
   }
   if (part.state === 'approval-responded')

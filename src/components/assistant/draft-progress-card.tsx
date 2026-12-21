@@ -1,13 +1,16 @@
 'use client'
 
 import { assistantDraftProgress } from '@/app/(app)/assistant-actions'
-import { AlertCircle, Check, FileText, Loader2 } from 'lucide-react'
-import Link from 'next/link'
+import { ProgressBar } from '@/components/ui/meter'
+import { StatusChip } from '@/components/ui/status-chip'
+import { AlertCircle, Check, FileText, Loader2, PenLine } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { draftIdeaSettled, draftProgressSettled } from '@/lib/assistant/progress'
 import {
   Card,
   Line,
+  PostLinks,
+  plural,
   record,
   strings,
   text,
@@ -107,42 +110,26 @@ export function DraftProgressCard({
     )
     const failed = Array.isArray(output.failed) ? output.failed.length : 0
     return (
-      <div className="space-y-1">
+      <div>
         <Line
           icon={posts.length ? Check : AlertCircle}
           tone={posts.length ? 'done' : 'error'}
         >
           {posts.length === 0
             ? 'No post could be written.'
-            : `${posts.length} ${posts.length === 1 ? 'post' : 'posts'} written${failed ? `; ${failed} ${failed === 1 ? 'idea' : 'ideas'} could not be written` : ''}`}
+            : `${plural(posts.length, 'post')} written${failed ? `; ${plural(failed, 'idea')} could not be written` : ''}`}
         </Line>
-        {posts.length > 0 && (
-          <ul className="border-border ml-1.5 space-y-1 border-l pl-3 text-xs">
-            {posts.map(p => (
-              <li
-                key={p.postId}
-                className="flex min-w-0 items-baseline gap-1.5"
-              >
-                <FileText
-                  aria-hidden
-                  className="text-muted h-3 w-3 shrink-0 self-center"
-                />
-                <Link
-                  href={`/posts/${p.postId}`}
-                  className="text-brand-strong min-w-0 truncate hover:underline"
-                >
-                  {text(p.format)}: {text(p.opening)}
-                </Link>
-                {Array.isArray(p.problems) && p.problems.length > 0 && (
-                  <span className="shrink-0 text-amber-700 dark:text-amber-300">
-                    {p.problems.length}{' '}
-                    {p.problems.length === 1 ? 'problem' : 'problems'}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        <PostLinks
+          posts={posts.map(p => {
+            const problems = Array.isArray(p.problems) ? p.problems.length : 0
+            return {
+              postId: p.postId,
+              label: `${text(p.format)}: ${text(p.opening)}`,
+              note: problems ? plural(problems, 'problem') : 'Passes checks',
+              noteTone: problems ? 'warning' : 'success'
+            }
+          })}
+        />
       </div>
     )
   }
@@ -159,19 +146,25 @@ export function DraftProgressCard({
   const finished = progress
     ? progress.ideas.filter(draftIdeaSettled).length
     : 0
+  const total = progress?.ideas.length ?? ideaIds.length
   return (
-    <Card label="Writing posts">
-      <p className="text-foreground flex items-center gap-1.5 font-medium">
-        <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
-        Writing posts
-        {progress
-          ? `: ${finished} of ${progress.ideas.length} ${progress.ideas.length === 1 ? 'idea' : 'ideas'} done`
-          : '…'}
-      </p>
-      <p className="text-muted mt-1">
-        Each post is written from its idea and checked against the
-        platform&apos;s rules. This takes a minute or two per idea.
-      </p>
+    <Card
+      label="Writing posts"
+      icon={PenLine}
+      title="Writing posts"
+      subtitle="Each post is written from its idea and checked against the platform's rules. This takes a minute or two per idea."
+      status={
+        <StatusChip tone="brand" spinning>
+          {progress ? `${finished} of ${plural(total, 'idea')}` : 'Starting'}
+        </StatusChip>
+      }
+    >
+      <ProgressBar
+        value={finished}
+        max={Math.max(total, 1)}
+        indeterminate={!progress || finished === 0}
+        label="How many ideas are written"
+      />
     </Card>
   )
 }

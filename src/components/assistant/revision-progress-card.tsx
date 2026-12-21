@@ -2,12 +2,15 @@
 
 import { assistantRevisionProgress } from '@/app/(app)/assistant-actions'
 import type { RevisionState } from '@/lib/assistant/progress'
-import { AlertCircle, Check, FileText, Loader2, PenLine } from 'lucide-react'
-import Link from 'next/link'
+import { ProgressBar } from '@/components/ui/meter'
+import { StatusChip } from '@/components/ui/status-chip'
+import { AlertCircle, Check, Loader2, PenLine, RefreshCw } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import {
   Card,
   Line,
+  PostLinks,
+  plural,
   record,
   strings,
   text,
@@ -78,50 +81,28 @@ export function RevisionProgressCard({
     const posts = Array.isArray(output.posts) ? output.posts.map(record) : []
     const failed = Array.isArray(output.failed) ? output.failed.length : 0
     return (
-      <div className="space-y-1">
+      <div>
         <Line
           icon={posts.length ? Check : AlertCircle}
           tone={posts.length ? 'done' : 'error'}
         >
           {posts.length === 0
             ? 'No post could be rewritten.'
-            : `Rewrote ${posts.length} ${posts.length === 1 ? 'post' : 'posts'}${failed ? `; ${failed} could not be rewritten` : ''}`}
+            : `Rewrote ${plural(posts.length, 'post')}${failed ? `; ${failed} could not be rewritten` : ''}`}
         </Line>
-        {posts.length > 0 && (
-          <ul className="border-border ml-1.5 space-y-1 border-l pl-3 text-xs">
-            {posts.map(p => {
-              const left = strings(p.problems).length
-              return (
-                <li
-                  key={text(p.postId)}
-                  className="flex min-w-0 items-baseline gap-1.5"
-                >
-                  <FileText
-                    aria-hidden
-                    className="text-muted h-3 w-3 shrink-0 self-center"
-                  />
-                  <Link
-                    href={`/posts/${text(p.postId)}`}
-                    className="text-brand-strong min-w-0 truncate hover:underline"
-                  >
-                    {text(p.opening) || 'The post'}
-                  </Link>
-                  <span
-                    className={
-                      left
-                        ? 'shrink-0 text-amber-700 dark:text-amber-300'
-                        : 'text-muted shrink-0'
-                    }
-                  >
-                    {left
-                      ? `${left} ${left === 1 ? 'problem' : 'problems'} left`
-                      : 'passes the checks'}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+        <PostLinks
+          posts={posts.map(p => {
+            const left = strings(p.problems).length
+            return {
+              postId: text(p.postId),
+              label: text(p.opening) || 'The post',
+              note: left
+                ? `${plural(left, 'problem')} left`
+                : 'Passes checks',
+              noteTone: left ? 'warning' : 'success'
+            }
+          })}
+        />
       </div>
     )
   }
@@ -139,17 +120,25 @@ export function RevisionProgressCard({
     ? progress.posts.filter(p => p.state !== 'running').length
     : 0
   return (
-    <Card label="Rewriting posts">
-      <p className="text-foreground flex items-center gap-1.5 font-medium">
-        <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
-        Rewriting {postIds.length === 1 ? 'the post' : 'posts'}
-        {progress && postIds.length > 1
-          ? `: ${finished} of ${postIds.length} done`
-          : '…'}
-      </p>
-      <p className="text-muted mt-1">
-        Each post is rewritten and checked again. This takes a minute or so.
-      </p>
+    <Card
+      label="Rewriting posts"
+      icon={RefreshCw}
+      title={postIds.length === 1 ? 'Rewriting the post' : 'Rewriting posts'}
+      subtitle="Each post is rewritten and checked again. This takes a minute or so."
+      status={
+        <StatusChip tone="brand" spinning>
+          {progress && postIds.length > 1
+            ? `${finished} of ${postIds.length} done`
+            : 'Working'}
+        </StatusChip>
+      }
+    >
+      <ProgressBar
+        value={finished}
+        max={Math.max(postIds.length, 1)}
+        indeterminate={!progress || finished === 0}
+        label="How many posts are rewritten"
+      />
     </Card>
   )
 }

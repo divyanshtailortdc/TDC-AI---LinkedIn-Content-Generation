@@ -10,7 +10,7 @@ import { Fragment, type ReactNode } from 'react'
  */
 export function ChatMarkdown({ text }: { text: string }) {
   return (
-    <div className="space-y-2 leading-relaxed break-words">
+    <div className="text-foreground space-y-2.5 leading-relaxed break-words">
       {toBlocks(text).map((block, i) =>
         block.kind === 'p' ? (
           <p key={i}>
@@ -22,13 +22,13 @@ export function ChatMarkdown({ text }: { text: string }) {
             ))}
           </p>
         ) : block.kind === 'ul' ? (
-          <ul key={i} className="list-disc space-y-1 pl-5">
+          <ul key={i} className="marker:text-muted list-disc space-y-1 pl-5">
             {block.lines.map((line, j) => (
               <li key={j}>{inline(line)}</li>
             ))}
           </ul>
         ) : (
-          <ol key={i} className="list-decimal space-y-1 pl-5">
+          <ol key={i} className="marker:text-muted list-decimal space-y-1 pl-5">
             {block.lines.map((line, j) => (
               <li key={j}>{inline(line)}</li>
             ))}
@@ -82,10 +82,18 @@ function inline(line: string): ReactNode[] {
     if (index > at) out.push(line.slice(at, index))
     const [whole, bold, code, label, href, bare] = match
     const key = `${index}`
-    if (bold) out.push(<strong key={key}>{bold}</strong>)
+    if (bold)
+      out.push(
+        <strong key={key} className="font-semibold">
+          {bold}
+        </strong>
+      )
     else if (code)
       out.push(
-        <code key={key} className="bg-surface-hover rounded px-1 text-[0.9em]">
+        <code
+          key={key}
+          className="border-border bg-surface-hover rounded border px-1 py-px font-mono text-[0.85em]"
+        >
           {code}
         </code>
       )
@@ -95,7 +103,7 @@ function inline(line: string): ReactNode[] {
         <Link
           key={key}
           href={href}
-          className="text-brand-strong underline underline-offset-2 hover:no-underline"
+          className="text-brand-strong decoration-brand/40 hover:decoration-brand font-medium underline underline-offset-2 transition-colors"
         >
           {label}
         </Link>
@@ -107,7 +115,7 @@ function inline(line: string): ReactNode[] {
           href={href ?? bare}
           target="_blank"
           rel="noopener noreferrer nofollow"
-          className="text-brand-strong underline underline-offset-2 hover:no-underline"
+          className="text-brand-strong decoration-brand/40 hover:decoration-brand font-medium underline underline-offset-2 transition-colors"
         >
           {label ?? bare}
         </a>

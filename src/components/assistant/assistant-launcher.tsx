@@ -23,9 +23,9 @@ function PanelLoading() {
       role="dialog"
       aria-label="Robin"
       aria-busy="true"
-      className="border-border bg-surface fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-[460px]"
+      className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120"
     >
-      <div className="border-border flex h-14 items-center justify-end border-b px-4">
+      <div className="border-border bg-surface flex h-[61px] items-center justify-end border-b px-4">
         <X aria-hidden className="text-muted h-4 w-4" />
       </div>
       <div className="text-muted flex flex-1 items-center justify-center gap-2 text-sm">

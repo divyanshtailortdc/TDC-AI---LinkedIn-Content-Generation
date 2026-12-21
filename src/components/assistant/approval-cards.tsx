@@ -5,24 +5,40 @@ import {
   type PreviewItem
 } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
-import { FIELD_CLASS } from '@/components/ui/field'
+import { PlatformMark } from '@/components/platform-mark'
+import { TextArea } from '@/components/ui/field'
+import { StatusChip } from '@/components/ui/status-chip'
+import { FOCUS_RING, TONES } from '@/components/ui/tone'
 import { encodeApprovalChoices } from '@/lib/assistant/approval-choices'
 import { MAX_CHANGE_CHARS } from '@/lib/assistant/tool-registry'
 import { cn } from '@/lib/cn'
+import { isPlatformId } from '@/lib/platforms'
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
   CalendarClock,
   Check,
+  CheckCheck,
+  ChevronDown,
   CircleSlash,
   ExternalLink,
   Loader2,
-  Send
+  PenLine,
+  Send,
+  Zap,
+  type LucideIcon
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
+  Callout,
   Card,
+  CheckBox,
+  LINK_CLASS,
   Line,
+  TextButton,
+  plural,
   record,
   strings,
   text,
@@ -55,9 +71,6 @@ const longTime = (iso: string) =>
     minute: '2-digit'
   })
 
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`
-
 /** The posts as the server has them, for a card waiting on the user. */
 function usePreviews(
   identityId: string,
@@ -86,40 +99,129 @@ function usePreviews(
   return { previews, problem }
 }
 
-function PostText({ post }: { post: PostPreview }) {
+/** A post's text runs past this many characters: it opens with Show full post. */
+const LONG_POST = 260
+
+/** The platform's logo, the format and the platform's name. */
+function PostHead({ post, children }: { post: PostPreview; children?: ReactNode }) {
   return (
-    <div className="border-border bg-surface mt-2 max-h-56 overflow-y-auto rounded-lg border p-2.5 text-[13px] leading-relaxed whitespace-pre-wrap">
-      {post.text}
-      {post.hashtags.length > 0 && (
-        <span className="text-muted mt-2 block">
-          {post.hashtags.map(h => (h.startsWith('#') ? h : `#${h}`)).join(' ')}
-        </span>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      {isPlatformId(post.platformId) && (
+        <PlatformMark platform={post.platformId} className="h-4 w-4 shrink-0" />
       )}
+      <span className="text-foreground text-[13px] font-semibold">
+        {post.format}
+      </span>
+      {children && <span className="ml-auto flex items-center gap-1.5">{children}</span>}
     </div>
   )
 }
 
-/** What the app's checks found: they decide whether a post is ready, not Robin. */
-function Checks({ post }: { post: PostPreview }) {
-  if (post.problems.length === 0)
+/** The post as it would go out: its opening, or all of it once opened. */
+function PostBody({
+  post,
+  defaultOpen = false,
+  compact = false
+}: {
+  post: PostPreview
+  defaultOpen?: boolean
+  /** A shorter opening: the post is not what the card is about. */
+  compact?: boolean
+}) {
+  const limit = compact ? LONG_POST / 2 : LONG_POST
+  const long =
+    post.text.length > limit || post.text.split('\n').length > (compact ? 3 : 5)
+  const [open, setOpen] = useState(defaultOpen || !long)
+  const tags = post.hashtags.map(h => (h.startsWith('#') ? h : `#${h}`)).join(' ')
+  return (
+    <div className="mt-2">
+      <div className="border-border bg-surface relative overflow-hidden rounded-lg border">
+        <div
+          className={cn(
+            'text-foreground p-3 text-[13px] leading-relaxed break-words whitespace-pre-wrap',
+            open
+              ? 'max-h-72 overflow-y-auto'
+              : compact
+                ? 'max-h-20 overflow-hidden'
+                : 'max-h-32 overflow-hidden'
+          )}
+        >
+          {post.text}
+          {tags && <span className="text-brand-strong mt-2 block">{tags}</span>}
+        </div>
+        {!open && (
+          <span
+            aria-hidden
+            className="from-surface pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-t to-transparent"
+          />
+        )}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+        {long && (
+          <TextButton onClick={() => setOpen(v => !v)} className="-ml-1.5">
+            {open ? 'Show less' : 'Show full post'}
+            <ChevronDown
+              aria-hidden
+              className={cn('h-3 w-3 transition-transform', open && 'rotate-180')}
+            />
+          </TextButton>
+        )}
+        <Link
+          href={`/posts/${post.id}`}
+          className={cn(
+            'text-muted hover:text-foreground inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors',
+            FOCUS_RING,
+            !long && '-ml-1.5'
+          )}
+        >
+          Edit it yourself
+          <ArrowUpRight aria-hidden className="h-3 w-3" />
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+/** What the app's checks found, as a chip: they decide whether a post is ready, not Robin. */
+function ChecksChip({ post }: { post: PostPreview }) {
+  if (post.problems.length > 0)
     return (
-      <p className="mt-2 flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
-        <Check aria-hidden className="h-3.5 w-3.5" />
-        Passed the checks
-        {post.warnings.length > 0 && ` (${plural(post.warnings.length, 'note')})`}
-      </p>
+      <StatusChip tone="warning" icon={AlertTriangle}>
+        {plural(post.problems.length, 'problem')}
+      </StatusChip>
     )
   return (
-    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-      <p className="font-medium">
-        The checks still find {plural(post.problems.length, 'problem')}:
-      </p>
+    <StatusChip
+      tone="success"
+      icon={Check}
+      title={
+        post.warnings.length > 0
+          ? post.warnings.join('\n')
+          : 'Passed the app\u2019s checks'
+      }
+    >
+      Passes checks
+      {post.warnings.length > 0 && ` · ${plural(post.warnings.length, 'note')}`}
+    </StatusChip>
+  )
+}
+
+/** The problems the checks still find, listed. */
+function Problems({ post }: { post: PostPreview }) {
+  if (post.problems.length === 0) return null
+  return (
+    <Callout
+      tone="warning"
+      icon={AlertTriangle}
+      title={`The checks still find ${plural(post.problems.length, 'problem')}:`}
+      className="mt-2"
+    >
       <ul className="mt-1 list-disc space-y-0.5 pl-4">
         {post.problems.map(p => (
           <li key={p}>{p}</li>
         ))}
       </ul>
-    </div>
+    </Callout>
   )
 }
 
@@ -131,69 +233,87 @@ function Loading({ children }: { children: ReactNode }) {
   )
 }
 
-/** A post in a list: its format and opening, opened to its text and checks. */
-function PostSummary({
-  post,
-  open,
-  children
-}: {
-  post: PostPreview
-  open?: boolean
-  children?: ReactNode
-}) {
-  return (
-    <details open={open} className="min-w-0">
-      <summary className="cursor-pointer">
-        <span className="text-foreground font-medium">{post.format}</span>
-        <span className="text-muted">
-          {' · '}
-          {post.text.replace(/\s+/g, ' ').slice(0, 70)}
-          {post.text.length > 70 ? '…' : ''}
-        </span>
-      </summary>
-      <PostText post={post} />
-      {children}
-      <p className="text-muted mt-1.5">
-        <Link
-          href={`/posts/${post.id}`}
-          className="text-brand-strong underline underline-offset-2"
-        >
-          Open the post
-        </Link>{' '}
-        to edit it yourself.
-      </p>
-    </details>
-  )
-}
-
 type Decision = 'approve' | 'change' | 'skip'
 
-function ChoiceButton({
-  on,
+const DECISIONS: Array<{
+  id: Decision
+  icon: LucideIcon
+  on: string
+}> = [
+  {
+    id: 'approve',
+    icon: Check,
+    on: cn(TONES.success.soft, TONES.success.text, 'ring-1 ring-emerald-500/30')
+  },
+  {
+    id: 'change',
+    icon: PenLine,
+    on: cn(TONES.brand.soft, TONES.brand.text, 'ring-brand/30 ring-1')
+  },
+  {
+    id: 'skip',
+    icon: CircleSlash,
+    on: 'bg-surface-hover text-foreground ring-border ring-1'
+  }
+]
+
+/** Approve, Change it or Leave out, for one post: one of the three is on. */
+function DecisionControl({
+  decision,
+  hasProblems,
   disabled,
-  onClick,
-  children
+  onChange
 }: {
-  on: boolean
+  decision: Decision
+  hasProblems: boolean
   disabled: boolean
-  onClick: () => void
-  children: ReactNode
+  onChange: (decision: Decision) => void
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={on}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'rounded-full border px-2.5 py-1 transition-colors disabled:opacity-50',
-        on
-          ? 'border-accent bg-accent text-background'
-          : 'border-border text-foreground hover:bg-surface-hover'
-      )}
+    <div
+      role="group"
+      aria-label="What to do with this post"
+      className="border-border bg-surface mt-3 flex gap-0.5 rounded-lg border p-0.5"
     >
-      {children}
-    </button>
+      {DECISIONS.map(({ id, icon, on }) => {
+        // Approving a post the checks flag: the warning sign says "anyway"
+        // where the words do not fit.
+        const Icon = id === 'approve' && hasProblems ? AlertTriangle : icon
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={decision === id}
+            disabled={disabled}
+            onClick={() => onChange(id)}
+            title={id === 'approve' && hasProblems ? 'Approve anyway' : undefined}
+            className={cn(
+              'flex h-8 min-w-0 flex-auto items-center justify-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+              FOCUS_RING,
+              decision === id
+                ? on
+                : 'text-muted hover:bg-surface-hover hover:text-foreground'
+            )}
+          >
+            <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            {id === 'approve' ? (
+              hasProblems ? (
+                <>
+                  <span className="sm:hidden">Approve</span>
+                  <span className="hidden sm:inline">Approve anyway</span>
+                </>
+              ) : (
+                'Approve'
+              )
+            ) : id === 'change' ? (
+              'Change it'
+            ) : (
+              'Leave out'
+            )}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -270,63 +390,112 @@ export function PostsApprovalCard({
         })
       )
     const only = rows.length === 1 ? rows[0]!.entry.post : null
+    const flagged = rows.filter(r => (r.entry.post?.problems.length ?? 0) > 0)
+    const skipping = rows.filter(r => r.decision === 'skip').length
+    const summary = [
+      approving > 0 && `${approving} to approve`,
+      rows.some(r => r.decision === 'change') &&
+        `${rows.filter(r => r.decision === 'change').length} to change`,
+      skipping > 0 && `${skipping} left out`
+    ].filter(Boolean)
 
     return (
-      <Card label="Approve posts">
-        <p className="text-foreground font-medium">
-          {only ? `Approve this ${only.format}?` : `Approve these ${rows.length} posts?`}
-        </p>
-        <ul className="mt-2 space-y-2">
+      <Card
+        label="Approve posts"
+        icon={CheckCheck}
+        title={
+          only
+            ? `Approve this ${only.format}?`
+            : `Approve these ${rows.length} posts?`
+        }
+        subtitle="Approve each post, ask for a change, or leave it out."
+        status={
+          flagged.length > 0 ? (
+            <StatusChip tone="warning" icon={AlertTriangle}>
+              {flagged.length === rows.length && rows.length === 1
+                ? 'Needs a look'
+                : `${flagged.length} need a look`}
+            </StatusChip>
+          ) : rows.length > 1 ? (
+            <StatusChip tone="neutral">{plural(rows.length, 'post')}</StatusChip>
+          ) : undefined
+        }
+        footer={
+          <>
+            <Button
+              type="button"
+              size="sm"
+              disabled={
+                !canRespond || unfinished || (!approving && !changing.length)
+              }
+              onClick={submit}
+            >
+              <CheckCheck aria-hidden className="h-3.5 w-3.5" />
+              {label}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!canRespond}
+              onClick={() => onRespond(approvalId, false)}
+            >
+              Not now
+            </Button>
+            <span className="text-muted ml-auto text-[11px]">
+              {unfinished
+                ? 'Say what to change first.'
+                : rows.length > 1
+                  ? summary.join(' · ')
+                  : null}
+            </span>
+          </>
+        }
+      >
+        <ul className="space-y-2.5">
           {rows.map(({ entry, decision }) => (
             <li
               key={entry.postId}
-              className="border-border rounded-lg border p-2"
+              className={cn(
+                'bg-background/60 rounded-lg border p-3 transition-colors',
+                decision === 'skip' && entry.post
+                  ? 'border-border opacity-70'
+                  : decision === 'change'
+                    ? 'border-brand/40'
+                    : 'border-border'
+              )}
             >
               {entry.post ? (
                 <>
-                  <PostSummary post={entry.post} open={rows.length === 1}>
-                    <Checks post={entry.post} />
-                  </PostSummary>
-                  {rows.length > 1 && entry.post.problems.length > 0 && (
-                    <p className="mt-1 text-amber-700 dark:text-amber-300">
-                      The checks find {plural(entry.post.problems.length, 'problem')}.
-                    </p>
-                  )}
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {(['approve', 'change', 'skip'] as const).map(choice => (
-                      <ChoiceButton
-                        key={choice}
-                        on={decision === choice}
-                        disabled={!canRespond}
-                        onClick={() =>
-                          setDecisions(now => ({
-                            ...now,
-                            [entry.postId]: choice
-                          }))
-                        }
-                      >
-                        {choice === 'approve'
-                          ? entry.post!.problems.length
-                            ? 'Approve anyway'
-                            : 'Approve'
-                          : choice === 'change'
-                            ? 'Change it'
-                            : 'Leave out'}
-                      </ChoiceButton>
-                    ))}
-                  </div>
+                  <PostHead post={entry.post}>
+                    <ChecksChip post={entry.post} />
+                  </PostHead>
+                  <PostBody post={entry.post} defaultOpen={rows.length === 1} />
+                  <Problems post={entry.post} />
+                  <DecisionControl
+                    decision={decision}
+                    hasProblems={entry.post.problems.length > 0}
+                    disabled={!canRespond}
+                    onChange={choice =>
+                      setDecisions(now => ({
+                        ...now,
+                        [entry.postId]: choice
+                      }))
+                    }
+                  />
                   {decision === 'change' && (
                     <>
                       <label
                         htmlFor={`change-${part.toolCallId}-${entry.postId}`}
-                        className="sr-only"
+                        className="text-foreground mt-2.5 mb-1 block text-xs font-medium"
                       >
                         What should change?
                       </label>
-                      <textarea
+                      <TextArea
                         id={`change-${part.toolCallId}-${entry.postId}`}
                         autoFocus
                         rows={2}
+                        maxRows={6}
                         maxLength={MAX_CHANGE_CHARS}
                         value={changes[entry.postId] ?? ''}
                         onChange={e =>
@@ -335,44 +504,23 @@ export function PostsApprovalCard({
                             [entry.postId]: e.target.value
                           }))
                         }
-                        placeholder="What should change? For example: shorter, and end with a question."
-                        className={cn(
-                          FIELD_CLASS,
-                          'mt-2 min-h-14 w-full resize-none text-xs'
-                        )}
+                        placeholder="For example: shorter, and end with a question."
+                        className="text-xs"
                       />
                     </>
                   )}
                 </>
               ) : (
-                <p className="text-rose-700 dark:text-rose-300">
+                <p
+                  className={cn('flex items-start gap-1.5', TONES.danger.text)}
+                >
+                  <AlertCircle aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
                   {entry.error}
                 </p>
               )}
             </li>
           ))}
         </ul>
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            disabled={
-              !canRespond || unfinished || (!approving && !changing.length)
-            }
-            onClick={submit}
-          >
-            {label}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={!canRespond}
-            onClick={() => onRespond(approvalId, false)}
-          >
-            Not now
-          </Button>
-        </div>
       </Card>
     )
   }
@@ -405,10 +553,7 @@ export function PostsApprovalCard({
       {approved.length === 1 && (
         <>
           {' · '}
-          <Link
-            href={`/posts/${approved[0]}`}
-            className="text-brand-strong underline underline-offset-2"
-          >
+          <Link href={`/posts/${approved[0]}`} className={LINK_CLASS}>
             the post
           </Link>
         </>
@@ -497,105 +642,47 @@ export function PublishPostsCard({
             : `Publish and schedule ${going.length}`
     const provider = previews.provider ?? 'your publishing service'
 
+    const allNow = going.length > 0 && now === going.length
+    const submit = () =>
+      onRespond(
+        approvalId,
+        true,
+        encodeApprovalChoices({
+          skip: rows.filter(r => !r.included).map(r => r.entry.postId),
+          change: []
+        })
+      )
+
     return (
-      <Card label="Publish or schedule posts">
-        <p className="text-foreground font-medium">
-          {rows.length === 1
+      <Card
+        label="Publish or schedule posts"
+        icon={allNow ? Send : CalendarClock}
+        title={
+          rows.length === 1
             ? rows[0]!.entry.publish?.now
               ? 'Publish this post now?'
               : 'Schedule this post?'
-            : `Publish or schedule these ${rows.length} posts?`}
-          <span className="text-muted font-normal"> Through {provider}.</span>
-        </p>
-        <ul className="mt-2 space-y-2">
-          {rows.map(({ entry, reasons, blocked, included }) => (
-            <li
-              key={entry.postId}
-              className="border-border rounded-lg border p-2"
-            >
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={included}
-                  disabled={!canRespond || blocked}
-                  onChange={() =>
-                    setLeft(now =>
-                      now.includes(entry.postId)
-                        ? now.filter(id => id !== entry.postId)
-                        : [...now, entry.postId]
-                    )
-                  }
-                  className="accent-brand mt-0.5 shrink-0"
-                  aria-label="Include this post"
-                />
-                <dl className="min-w-0 space-y-0.5">
-                  <div className="flex gap-1.5">
-                    <dt className="text-muted">On</dt>
-                    <dd className="text-foreground">
-                      {entry.post?.platform ?? 'Unknown'}
-                      {entry.publish?.account.name
-                        ? ` as ${entry.publish.account.name}`
-                        : ''}
-                    </dd>
-                  </div>
-                  <div className="flex gap-1.5">
-                    <dt className="text-muted">When</dt>
-                    <dd className="text-foreground">
-                      {entry.publish?.now
-                        ? 'Right away'
-                        : entry.publish?.at
-                          ? longTime(entry.publish.at)
-                          : 'A time that could not be read'}
-                    </dd>
-                  </div>
-                </dl>
-              </label>
-              {reasons.map(reason => (
-                <p
-                  key={reason}
-                  className="mt-1 text-rose-700 dark:text-rose-300"
-                >
-                  {reason}
-                </p>
-              ))}
-              {entry.post && (
-                <div className="mt-1.5">
-                  <PostSummary post={entry.post} />
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-        {replanning ? (
-          <form
-            className="mt-2.5 space-y-2"
-            onSubmit={e => {
-              e.preventDefault()
-              const reason = plan.trim()
-              if (reason)
-                onRespond(approvalId, false, `Change the plan: ${reason}`)
-            }}
-          >
-            <label htmlFor={`plan-${part.toolCallId}`} className="sr-only">
-              What should change in the plan?
-            </label>
-            <textarea
-              id={`plan-${part.toolCallId}`}
-              autoFocus
-              rows={2}
-              maxLength={MAX_CHANGE_CHARS}
-              value={plan}
-              onChange={e => setPlan(e.target.value)}
-              placeholder="What should change? For example: the second one on Thursday at 10:00."
-              className={cn(FIELD_CLASS, 'min-h-14 w-full resize-none text-xs')}
-            />
-            <div className="flex gap-2">
+            : `Publish or schedule these ${rows.length} posts?`
+        }
+        subtitle={`Through ${provider}. Untick a post to leave it out.`}
+        status={
+          rows.length > 1 ? (
+            <StatusChip tone={going.length ? 'brand' : 'neutral'}>
+              {going.length} of {rows.length} going
+            </StatusChip>
+          ) : undefined
+        }
+        footer={
+          replanning ? (
+            <>
               <Button
                 type="submit"
                 size="sm"
+                form={`plan-form-${part.toolCallId}`}
                 disabled={!canRespond || !plan.trim()}
               >
-                Send
+                <Send aria-hidden className="h-3.5 w-3.5" />
+                Send to Robin
               </Button>
               <Button
                 type="button"
@@ -605,53 +692,162 @@ export function PublishPostsCard({
               >
                 Back
               </Button>
-            </div>
-          </form>
-        ) : (
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={!canRespond || going.length === 0}
-              onClick={() =>
-                onRespond(
-                  approvalId,
-                  true,
-                  encodeApprovalChoices({
-                    skip: rows
-                      .filter(r => !r.included)
-                      .map(r => r.entry.postId),
-                    change: []
-                  })
-                )
-              }
-            >
-              {now === going.length ? (
-                <Send aria-hidden className="h-3.5 w-3.5" />
-              ) : (
-                <CalendarClock aria-hidden className="h-3.5 w-3.5" />
+            </>
+          ) : (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canRespond || going.length === 0}
+                onClick={submit}
+              >
+                {allNow ? (
+                  <Send aria-hidden className="h-3.5 w-3.5" />
+                ) : (
+                  <CalendarClock aria-hidden className="h-3.5 w-3.5" />
+                )}
+                {label}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={!canRespond}
+                onClick={() => setReplanning(true)}
+              >
+                Change the plan
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={!canRespond}
+                onClick={() => onRespond(approvalId, false)}
+              >
+                Not now
+              </Button>
+            </>
+          )
+        }
+      >
+        <ul className="space-y-2.5">
+          {rows.map(({ entry, reasons, blocked, included }) => (
+            <li
+              key={entry.postId}
+              className={cn(
+                'bg-background/60 rounded-lg border transition-colors',
+                blocked
+                  ? TONES.danger.border
+                  : included
+                    ? 'border-brand/40'
+                    : 'border-border opacity-70'
               )}
-              {label}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={!canRespond}
-              onClick={() => setReplanning(true)}
             >
-              Change the plan
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={!canRespond}
-              onClick={() => onRespond(approvalId, false)}
+              <label
+                className={cn(
+                  'flex items-start gap-3 p-3 pb-0',
+                  blocked || !canRespond ? 'cursor-not-allowed' : 'cursor-pointer'
+                )}
+              >
+                <CheckBox
+                  checked={included}
+                  disabled={!canRespond || blocked}
+                  onChange={() =>
+                    setLeft(now =>
+                      now.includes(entry.postId)
+                        ? now.filter(id => id !== entry.postId)
+                        : [...now, entry.postId]
+                    )
+                  }
+                  label="Include this post"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    {entry.post && isPlatformId(entry.post.platformId) && (
+                      <PlatformMark
+                        platform={entry.post.platformId}
+                        className="h-4 w-4 shrink-0"
+                      />
+                    )}
+                    <span className="text-foreground text-[13px] font-semibold">
+                      {entry.post?.platform ?? 'Unknown'}
+                    </span>
+                    {entry.publish?.account.name && (
+                      <span className="text-muted min-w-0 truncate">
+                        as {entry.publish.account.name}
+                      </span>
+                    )}
+                    {entry.post && (
+                      <span className="text-muted ml-auto text-[11px]">
+                        {entry.post.format}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      'mt-1.5 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium',
+                      entry.publish?.now
+                        ? cn(TONES.brand.soft, TONES.brand.text)
+                        : entry.publish?.at
+                          ? 'bg-surface-hover text-foreground'
+                          : cn(TONES.danger.soft, TONES.danger.text)
+                    )}
+                  >
+                    {entry.publish?.now ? (
+                      <Zap aria-hidden className="h-3.5 w-3.5" />
+                    ) : (
+                      <CalendarClock aria-hidden className="h-3.5 w-3.5" />
+                    )}
+                    {entry.publish?.now
+                      ? 'Right away'
+                      : entry.publish?.at
+                        ? longTime(entry.publish.at)
+                        : 'A time that could not be read'}
+                  </span>
+                </span>
+              </label>
+              <div className="px-3 pb-3 pl-10">
+                {reasons.length > 0 && (
+                  <Callout tone="danger" icon={AlertCircle} className="mt-2">
+                    {reasons.map(reason => (
+                      <p key={reason}>{reason}</p>
+                    ))}
+                  </Callout>
+                )}
+                {entry.post && <PostBody post={entry.post} compact />}
+              </div>
+            </li>
+          ))}
+        </ul>
+        {replanning && (
+          <form
+            id={`plan-form-${part.toolCallId}`}
+            className="mt-3"
+            onSubmit={e => {
+              e.preventDefault()
+              const reason = plan.trim()
+              if (reason)
+                onRespond(approvalId, false, `Change the plan: ${reason}`)
+            }}
+          >
+            <label
+              htmlFor={`plan-${part.toolCallId}`}
+              className="text-foreground mb-1 block text-xs font-medium"
             >
-              Not now
-            </Button>
-          </div>
+              What should change in the plan?
+            </label>
+            <TextArea
+              id={`plan-${part.toolCallId}`}
+              autoFocus
+              rows={2}
+              maxRows={6}
+              maxLength={MAX_CHANGE_CHARS}
+              value={plan}
+              onChange={e => setPlan(e.target.value)}
+              placeholder="For example: the second one on Thursday at 10:00."
+              className="text-xs"
+            />
+          </form>
         )}
       </Card>
     )
@@ -703,7 +899,7 @@ export function PublishPostsCard({
                     href={postUrl}
                     target="_blank"
                     rel="noopener noreferrer nofollow"
-                    className="text-brand-strong inline-flex items-center gap-0.5 underline underline-offset-2"
+                    className={cn(LINK_CLASS, 'inline-flex items-center gap-0.5')}
                   >
                     See it <ExternalLink aria-hidden className="h-3 w-3" />
                   </a>
