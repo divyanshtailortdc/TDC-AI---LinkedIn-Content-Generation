@@ -826,7 +826,7 @@ describe('Robin agent', () => {
     )
     assert.match(
       String((result as { error?: string }).error),
-      /picked on a pick card/
+      /pick card/
     )
   })
 

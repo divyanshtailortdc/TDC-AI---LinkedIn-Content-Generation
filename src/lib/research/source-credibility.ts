@@ -59,6 +59,42 @@ export function fileSourcesOf(
   }
 }
 
+/** A fact an idea takes from a file, as the pick card shows it. */
+export interface FileFact {
+  claim: string
+  quote: string
+  file: string
+  page: number | null
+  checked: boolean
+}
+
+/** Most facts one idea shows on the pick card. */
+const MAX_FILE_FACTS = 8
+
+/** The facts an idea takes from files, with where each comes from. */
+export function fileFactsOf(
+  evidence:
+    | ReadonlyArray<{ claim?: string; quote?: string; file?: EvidenceFile }>
+    | null
+    | undefined
+): FileFact[] {
+  return (evidence ?? [])
+    .flatMap(e =>
+      e.file
+        ? [
+            {
+              claim: (e.claim ?? '').slice(0, 400),
+              quote: (e.quote ?? '').slice(0, 400),
+              file: e.file.name,
+              page: e.file.page ?? null,
+              checked: e.file.checked
+            }
+          ]
+        : []
+    )
+    .slice(0, MAX_FILE_FACTS)
+}
+
 export type SourceRating = {
   tier: SourceTier
   /** 0-100: how far the source can be trusted for a fact. */

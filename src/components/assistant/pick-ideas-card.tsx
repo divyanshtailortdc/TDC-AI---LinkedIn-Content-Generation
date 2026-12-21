@@ -1,7 +1,9 @@
 'use client'
 
 import {
+  assistantEditIdea,
   assistantIdeaChoices,
+  assistantRejectIdea,
   assistantRunProgress,
   stopAssistantRun
 } from '@/app/(app)/assistant-actions'
@@ -12,6 +14,7 @@ import {
 } from '@/app/(app)/runs/run-display'
 import { Button } from '@/components/button'
 import { ConfirmPopover } from '@/components/confirm-popover'
+import { TextArea, TextField } from '@/components/ui/field'
 import { ProgressBar } from '@/components/ui/meter'
 import { StatusChip } from '@/components/ui/status-chip'
 import { FOCUS_RING, TONES } from '@/components/ui/tone'
@@ -20,18 +23,22 @@ import { FORMATS, isFormatId } from '@/lib/formats'
 import {
   AlertTriangle,
   ArrowUpRight,
+  Ban,
   Check,
   ChevronDown,
   FileText,
   Lightbulb,
   Loader2,
   PenLine,
+  Quote,
+  Sparkles,
   Square,
   Target
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  Callout,
   Card,
   CheckBox,
   Line,
@@ -69,8 +76,11 @@ const STAGES = ['running', 'researching', 'ideating'].map(
 /**
  * "The user picks ideas in the chat": waits for the idea run Robin started
  * (or takes the ideas it named), then lists the ideas, best first, with the
- * formats to write them in. What the user ticks is the tool's result, and the
- * only ideas Robin may write posts for.
+ * formats to write them in. Nothing is ticked for the user. They can edit an
+ * idea's angle and hook, reject one (with a reason the app learns from), read
+ * the facts a file idea quotes, and tick skills Robin suggests. What they
+ * tick is the tool's result, recorded by the server, and the only pick
+ * writePosts may write (src/lib/assistant/content-tools.ts).
  */
 export function PickIdeasCard({
   part,
@@ -95,6 +105,13 @@ export function PickIdeasCard({
   const [picked, setPicked] = useState<string[]>([])
   const [formats, setFormats] = useState<string[]>([])
   const [opened, setOpened] = useState<string[]>([])
+  const [skills, setSkills] = useState<string[]>([])
+  const [edited, setEdited] = useState<string[]>([])
+  const [rejected, setRejected] = useState<string[]>([])
+  const [factsOpen, setFactsOpen] = useState<string[]>([])
+  const [editing, setEditing] = useState<string | null>(null)
+  const [rejecting, setRejecting] = useState<string | null>(null)
+  const suggestedSkills = strings(input.skillIds)
   const [stopping, setStopping] = useState(false)
   const [stopProblem, setStopProblem] = useState<string>()
   // The user stopped the run from this card: Robin is told it was them.
@@ -147,34 +164,14 @@ export function PickIdeasCard({
           setProblem(res.error)
           return
         }
+        // Nothing is ticked for the user: they pick the ideas and formats.
         setChoices(res)
-        setPicked(
-          res.ideas
-            .slice(0, Math.min(Math.max(count, 1), res.maxPicked))
-            .map(i => i.id)
-        )
-        const asked = formatsKey
-          .split(',')
-          .filter(f => res.formats.some(x => x.id === f))
-        setFormats(
-          asked.length ? asked : res.formats.slice(0, 1).map(f => f.id)
-        )
       })
       .catch(() => live && setProblem('The ideas could not be loaded.'))
     return () => {
       live = false
     }
-  }, [
-    open,
-    choices,
-    runDone,
-    runFailed,
-    identityId,
-    runId,
-    idsKey,
-    count,
-    formatsKey
-  ])
+  }, [open, choices, runDone, runFailed, identityId, runId, idsKey])
 
   // A run that failed, or nothing to pick: Robin is told, and says so.
   useEffect(() => {
@@ -209,11 +206,20 @@ export function PickIdeasCard({
       return <Line icon={Lightbulb}>{text(output.error)}</Line>
     const ids = strings(output.ideaIds)
     const chosen = strings(output.formats).map(formatName)
+    const changed = [
+      strings(output.edited).length > 0 &&
+        `edited ${plural(strings(output.edited).length, 'idea')}`,
+      strings(output.rejected).length > 0 &&
+        `rejected ${strings(output.rejected).length}`,
+      strings(output.skillIds).length > 0 &&
+        `with ${plural(strings(output.skillIds).length, 'extra skill')}`
+    ].filter(Boolean)
     return (
       <Line icon={ids.length ? Check : Lightbulb} tone={ids.length ? 'done' : undefined}>
         {ids.length === 0
           ? 'You picked none of these ideas'
           : `You picked ${plural(ids.length, 'idea')} to write as ${chosen.join(' and ')}`}
+        {changed.length > 0 && ` · ${changed.join(', ')}`}
       </Line>
     )
   }
@@ -394,10 +400,58 @@ export function PickIdeasCard({
     answered.current = true
     onOutput(part.toolCallId, 'pickIdeas', {
       ideaIds: ideaIdsPicked,
-      formats: formatsPicked
+      formats: formatsPicked,
+      ...(ideaIdsPicked.length > 0 && skills.length > 0 && { skillIds: skills }),
+      ...(edited.length > 0 && { edited }),
+      ...(rejected.length > 0 && { rejected })
     })
   }
   const writing = picked.length * Math.max(formats.length, 1)
+  const offeredSkills = choices.skills.onRequest.filter(sk =>
+    suggestedSkills.includes(sk.id)
+  )
+  const pickedIdeas = choices.ideas.filter(i => picked.includes(i.id))
+  const pickedGoals = [...new Set(pickedIdeas.flatMap(i => i.goals))]
+  const skillNames = [
+    ...choices.skills.alwaysOn,
+    ...offeredSkills.filter(sk => skills.includes(sk.id)).map(sk => sk.name)
+  ]
+  const askedFormats = formatsKey.split(',').filter(Boolean).map(formatName)
+  const asked =
+    typeof input.count === 'number' || askedFormats.length > 0
+      ? `You asked for ${typeof input.count === 'number' ? plural(input.count, 'post') : 'posts'}${askedFormats.length ? ` as ${askedFormats.join(' and ')}` : ''}.`
+      : null
+
+  // The idea saved or rejected on the server, then here.
+  const saveEdit = async (id: string, edit: { angle: string; hook: string }) => {
+    const res = await assistantEditIdea(identityId, id, {
+      angle: edit.angle,
+      hookConcept: edit.hook
+    }).catch(() => null)
+    if (!res?.success) return res?.error ?? 'The idea could not be saved.'
+    setChoices(now =>
+      now && {
+        ...now,
+        ideas: now.ideas.map(i =>
+          i.id === id
+            ? { ...i, angle: edit.angle.trim() || i.angle, hook: edit.hook.trim() || i.hook }
+            : i
+        )
+      }
+    )
+    setEdited(now => (now.includes(id) ? now : [...now, id]))
+    setEditing(null)
+    return null
+  }
+  const reject = async (id: string, reason: string) => {
+    const res = await assistantRejectIdea(identityId, id, reason).catch(() => null)
+    if (!res?.success) return res?.error ?? 'The idea could not be rejected.'
+    setChoices(now => now && { ...now, ideas: now.ideas.filter(i => i.id !== id) })
+    setPicked(now => now.filter(x => x !== id))
+    setRejected(now => [...now, id])
+    setRejecting(null)
+    return null
+  }
 
   return (
     <Card
@@ -439,11 +493,12 @@ export function PickIdeasCard({
         </>
       }
     >
+      {asked && <p className="text-muted mb-1.5 text-[11px]">{asked}</p>}
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-muted text-[11px]">
           {full
             ? `That is the most for one go (${choices.maxPicked}).`
-            : 'Tick the ones worth writing.'}
+            : 'Tick the ones worth writing. Nothing is ticked for you.'}
         </span>
         <span className="flex shrink-0 items-center gap-0.5">
           <TextButton
@@ -466,6 +521,8 @@ export function PickIdeasCard({
           const disabled = busy || (!checked && full)
           const long = (idea.hook?.length ?? 0) > LONG_HOOK
           const isOpen = opened.includes(idea.id)
+          const facts = idea.facts
+          const showFacts = factsOpen.includes(idea.id)
           return (
             <li key={idea.id}>
               <label
@@ -552,8 +609,67 @@ export function PickIdeasCard({
                         : `${idea.unchecked} facts were read from an image or a scan and could not be checked. Check their figures.`}
                     </span>
                   )}
+                  {edited.includes(idea.id) && (
+                    <span className="text-muted mt-1.5 block text-[11px]">
+                      Edited by you
+                    </span>
+                  )}
                 </span>
               </label>
+              <div className="mt-1 flex flex-wrap items-center gap-0.5 pl-9">
+                {facts.length > 0 && (
+                  <TextButton
+                    onClick={() =>
+                      setFactsOpen(now =>
+                        now.includes(idea.id)
+                          ? now.filter(x => x !== idea.id)
+                          : [...now, idea.id]
+                      )
+                    }
+                  >
+                    <Quote aria-hidden className="h-3 w-3" />
+                    {showFacts ? 'Hide facts' : `Facts (${facts.length})`}
+                  </TextButton>
+                )}
+                <TextButton
+                  disabled={busy}
+                  onClick={() => {
+                    setRejecting(null)
+                    setEditing(now => (now === idea.id ? null : idea.id))
+                  }}
+                >
+                  <PenLine aria-hidden className="h-3 w-3" />
+                  Edit
+                </TextButton>
+                <TextButton
+                  disabled={busy}
+                  onClick={() => {
+                    setEditing(null)
+                    setRejecting(now => (now === idea.id ? null : idea.id))
+                  }}
+                  className="text-rose-700 hover:bg-rose-500/10 dark:text-rose-300"
+                >
+                  <Ban aria-hidden className="h-3 w-3" />
+                  Reject
+                </TextButton>
+              </div>
+              {showFacts && <FactList facts={facts} />}
+              {editing === idea.id && (
+                <IdeaEditForm
+                  angle={idea.angle ?? ''}
+                  hook={idea.hook ?? ''}
+                  disabled={busy}
+                  onSave={edit => saveEdit(idea.id, edit)}
+                  onCancel={() => setEditing(null)}
+                />
+              )}
+              {rejecting === idea.id && (
+                <IdeaRejectForm
+                  disabled={busy}
+                  onReject={reason => reject(idea.id, reason)}
+                  onCancel={() => setRejecting(null)}
+                />
+              )}
             </li>
           )
         })}
@@ -574,8 +690,197 @@ export function PickIdeasCard({
             </ToggleChip>
           ))}
         </div>
+        {choices.formats.length === 0 && (
+          <p className="text-muted text-[11px]">
+            No format is turned on.{' '}
+            <Link href="/identity/preferences" className="text-brand-strong underline">
+              Turn one on
+            </Link>
+            .
+          </p>
+        )}
       </fieldset>
+      {offeredSkills.length > 0 && (
+        <fieldset className="mt-3.5">
+          <legend className="text-foreground mb-1.5 text-xs font-medium">
+            Also use these skills
+            <span className="text-muted ml-1.5 font-normal">Robin suggests them</span>
+          </legend>
+          <div className="flex flex-wrap gap-1.5">
+            {offeredSkills.map(sk => (
+              <ToggleChip
+                key={sk.id}
+                on={skills.includes(sk.id)}
+                disabled={busy}
+                onClick={() =>
+                  setSkills(now =>
+                    now.includes(sk.id) ? now.filter(x => x !== sk.id) : [...now, sk.id]
+                  )
+                }
+              >
+                {sk.name}
+              </ToggleChip>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {picked.length > 0 && formats.length > 0 && (
+        <Callout tone="neutral" icon={Sparkles} className="mt-3.5" title="What gets written">
+          <p className="text-muted">
+            {plural(picked.length, 'idea')} ×{' '}
+            {formats.map(formatName).join(', ')} = {plural(writing, 'post')}.
+            {' '}Goals: {pickedGoals.length ? pickedGoals.join(', ') : 'none'}.
+            {' '}Skills: {skillNames.length ? skillNames.join(', ') : 'none'}.
+          </p>
+        </Callout>
+      )}
     </Card>
+  )
+}
+
+/** The facts a file idea quotes, with the file, the page and whether they were checked. */
+function FactList({ facts }: { facts: Choices['ideas'][number]['facts'] }) {
+  return (
+    <ul className="border-border mt-1.5 ml-9 space-y-2 border-l-2 pl-3">
+      {facts.map((fact, i) => (
+        <li key={`${fact.file}-${i}`} className="leading-snug">
+          <span className="text-foreground block">“{fact.quote || fact.claim}”</span>
+          <span className="text-muted mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px]">
+            <FileText aria-hidden className="h-3 w-3" />
+            {fact.file}
+            {fact.page !== null && ` · page ${fact.page}`}
+            <span
+              className={cn(
+                'font-medium',
+                fact.checked ? TONES.success.text : TONES.warning.text
+              )}
+            >
+              · {fact.checked ? 'found in the file' : 'read by the AI, not checked'}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Edit an idea's angle and hook, as on the Ideas page. */
+function IdeaEditForm({
+  angle: startAngle,
+  hook: startHook,
+  disabled,
+  onSave,
+  onCancel
+}: {
+  angle: string
+  hook: string
+  disabled: boolean
+  /** Null when saved, else what went wrong. */
+  onSave: (edit: { angle: string; hook: string }) => Promise<string | null>
+  onCancel: () => void
+}) {
+  const [angle, setAngle] = useState(startAngle)
+  const [hook, setHook] = useState(startHook)
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const changed = angle.trim() !== startAngle.trim() || hook.trim() !== startHook.trim()
+  return (
+    <form
+      className="border-border bg-background/60 mt-1.5 ml-9 space-y-2 rounded-lg border p-2.5"
+      onSubmit={async e => {
+        e.preventDefault()
+        setSaving(true)
+        setProblem(await onSave({ angle, hook }))
+        setSaving(false)
+      }}
+    >
+      <label className="text-foreground block text-[11px] font-medium">
+        Angle
+        <TextArea
+          rows={2}
+          maxRows={5}
+          maxLength={600}
+          value={angle}
+          onChange={e => setAngle(e.target.value)}
+          className="mt-1 text-xs"
+        />
+      </label>
+      <label className="text-foreground block text-[11px] font-medium">
+        Hook
+        <TextArea
+          rows={2}
+          maxRows={5}
+          maxLength={600}
+          value={hook}
+          onChange={e => setHook(e.target.value)}
+          className="mt-1 text-xs"
+        />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" disabled={disabled || saving || !changed}>
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        {problem && <span className={cn('text-[11px]', TONES.danger.text)}>{problem}</span>}
+      </div>
+    </form>
+  )
+}
+
+/** Reject an idea, with a reason the app learns from (optional). */
+function IdeaRejectForm({
+  disabled,
+  onReject,
+  onCancel
+}: {
+  disabled: boolean
+  /** Null when rejected, else what went wrong. */
+  onReject: (reason: string) => Promise<string | null>
+  onCancel: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  return (
+    <form
+      className={cn(
+        'mt-1.5 ml-9 space-y-2 rounded-lg border p-2.5',
+        TONES.danger.border
+      )}
+      onSubmit={async e => {
+        e.preventDefault()
+        setSaving(true)
+        setProblem(await onReject(reason))
+        setSaving(false)
+      }}
+    >
+      <label className="text-foreground block text-[11px] font-medium">
+        Why? <span className="text-muted font-normal">Optional: the app learns from it</span>
+        <TextField
+          maxLength={600}
+          value={reason}
+          onChange={e => setReason(e.target.value)}
+          placeholder="For example: we said this last month."
+          className="mt-1 text-xs"
+        />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="submit"
+          size="sm"
+          disabled={disabled || saving}
+          className="bg-rose-600 text-white hover:bg-rose-700"
+        >
+          {saving ? 'Rejecting…' : 'Reject idea'}
+        </Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        {problem && <span className={cn('text-[11px]', TONES.danger.text)}>{problem}</span>}
+      </div>
+    </form>
   )
 }
 

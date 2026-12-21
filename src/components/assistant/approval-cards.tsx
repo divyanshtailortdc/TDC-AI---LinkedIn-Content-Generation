@@ -6,10 +6,14 @@ import {
 } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
 import { PlatformMark } from '@/components/platform-mark'
-import { TextArea } from '@/components/ui/field'
+import { FIELD_CLASS, TextArea } from '@/components/ui/field'
 import { StatusChip } from '@/components/ui/status-chip'
 import { FOCUS_RING, TONES } from '@/components/ui/tone'
-import { encodeApprovalChoices } from '@/lib/assistant/approval-choices'
+import {
+  encodeApprovalChoices,
+  encodeRewriteChoice,
+  MAX_REWRITE_CHARS
+} from '@/lib/assistant/approval-choices'
 import { MAX_CHANGE_CHARS } from '@/lib/assistant/tool-registry'
 import { cn } from '@/lib/cn'
 import { isPlatformId } from '@/lib/platforms'
@@ -38,6 +42,7 @@ import {
   LINK_CLASS,
   Line,
   TextButton,
+  ToggleChip,
   plural,
   record,
   strings,
@@ -60,6 +65,12 @@ export function browserTimeZone(): string {
   } catch {
     return 'UTC'
   }
+}
+
+/** A moment as a datetime-local field holds it: YYYY-MM-DDTHH:mm, in the browser's zone. */
+function localInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 const longTime = (iso: string) =>
@@ -590,6 +601,11 @@ export function PublishPostsCard({
     zone
   )
   const [left, setLeft] = useState<string[]>([])
+  // Times the user set on the card, by post: "now" or YYYY-MM-DDTHH:mm.
+  const [times, setTimes] = useState<Record<string, string>>({})
+  const [editing, setEditing] = useState<string | null>(null)
+  // When the card opened: times before it have passed (the server checks too).
+  const [openedAt] = useState(() => Date.now())
   const [replanning, setReplanning] = useState(false)
   const [plan, setPlan] = useState('')
   const canRespond = isNewest && !busy
@@ -612,26 +628,38 @@ export function PublishPostsCard({
 
     const approvalId = part.approval.id
     const rows = previews.posts.map(entry => {
+      const set = times[entry.postId]
+      // The user's time, else Robin's: right away, or a moment.
+      const isNow = set ? set === 'now' : Boolean(entry.publish?.now)
+      const at = set
+        ? set === 'now'
+          ? null
+          : new Date(set).toISOString()
+        : (entry.publish?.at ?? null)
+      const past = !isNow && at !== null && new Date(at).getTime() < openedAt
       const reasons = [
         entry.error,
         entry.post && entry.post.status !== 'approved'
           ? 'This post is not approved yet, so it cannot be published.'
           : null,
         entry.publish?.account.problem,
-        entry.publish?.badTime
-          ? 'Its time could not be read: ask Robin again with the date and time you want.'
-          : null
+        entry.publish?.badTime && !set
+          ? 'Its time could not be read: change the time below.'
+          : null,
+        past ? 'This time has passed: pick a later one.' : null
       ].filter((r): r is string => Boolean(r))
       const blocked = reasons.length > 0 || !entry.publish
       return {
         entry,
         reasons,
         blocked,
+        isNow,
+        at,
         included: !blocked && !left.includes(entry.postId)
       }
     })
     const going = rows.filter(r => r.included)
-    const now = going.filter(r => r.entry.publish?.now).length
+    const now = going.filter(r => r.isNow).length
     const label =
       going.length === 0
         ? 'Publish'
@@ -649,7 +677,11 @@ export function PublishPostsCard({
         true,
         encodeApprovalChoices({
           skip: rows.filter(r => !r.included).map(r => r.entry.postId),
-          change: []
+          change: [],
+          times: going.flatMap(r => {
+            const when = times[r.entry.postId]
+            return when ? [{ postId: r.entry.postId, when }] : []
+          })
         })
       )
 
@@ -659,12 +691,12 @@ export function PublishPostsCard({
         icon={allNow ? Send : CalendarClock}
         title={
           rows.length === 1
-            ? rows[0]!.entry.publish?.now
+            ? rows[0]!.isNow
               ? 'Publish this post now?'
               : 'Schedule this post?'
             : `Publish or schedule these ${rows.length} posts?`
         }
-        subtitle={`Through ${provider}. Untick a post to leave it out.`}
+        subtitle={`Through ${provider}. The times are Robin’s suggestions: change any, or untick a post to leave it out.`}
         status={
           rows.length > 1 ? (
             <StatusChip tone={going.length ? 'brand' : 'neutral'}>
@@ -731,7 +763,7 @@ export function PublishPostsCard({
         }
       >
         <ul className="space-y-2.5">
-          {rows.map(({ entry, reasons, blocked, included }) => (
+          {rows.map(({ entry, reasons, blocked, included, isNow, at }) => (
             <li
               key={entry.postId}
               className={cn(
@@ -786,27 +818,65 @@ export function PublishPostsCard({
                   <span
                     className={cn(
                       'mt-1.5 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium',
-                      entry.publish?.now
+                      isNow
                         ? cn(TONES.brand.soft, TONES.brand.text)
-                        : entry.publish?.at
+                        : at
                           ? 'bg-surface-hover text-foreground'
                           : cn(TONES.danger.soft, TONES.danger.text)
                     )}
                   >
-                    {entry.publish?.now ? (
+                    {isNow ? (
                       <Zap aria-hidden className="h-3.5 w-3.5" />
                     ) : (
                       <CalendarClock aria-hidden className="h-3.5 w-3.5" />
                     )}
-                    {entry.publish?.now
+                    {isNow
                       ? 'Right away'
-                      : entry.publish?.at
-                        ? longTime(entry.publish.at)
+                      : at
+                        ? longTime(at)
                         : 'A time that could not be read'}
                   </span>
                 </span>
               </label>
               <div className="px-3 pb-3 pl-10">
+                {entry.publish && (
+                  <TextButton
+                    disabled={!canRespond}
+                    onClick={() =>
+                      setEditing(now => (now === entry.postId ? null : entry.postId))
+                    }
+                    className="mt-1 -ml-1.5"
+                  >
+                    <CalendarClock aria-hidden className="h-3 w-3" />
+                    {editing === entry.postId ? 'Done' : 'Change time'}
+                  </TextButton>
+                )}
+                {editing === entry.postId && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <ToggleChip
+                      on={isNow}
+                      disabled={!canRespond}
+                      onClick={() =>
+                        setTimes(now => ({ ...now, [entry.postId]: 'now' }))
+                      }
+                    >
+                      Right away
+                    </ToggleChip>
+                    <input
+                      type="datetime-local"
+                      aria-label="Publish at"
+                      disabled={!canRespond}
+                      min={localInput(new Date(openedAt))}
+                      value={!isNow && at ? localInput(new Date(at)) : ''}
+                      onChange={e => {
+                        const value = e.target.value
+                        if (value)
+                          setTimes(now => ({ ...now, [entry.postId]: value }))
+                      }}
+                      className={cn(FIELD_CLASS, 'h-8 w-auto px-2 py-0 text-xs')}
+                    />
+                  </div>
+                )}
                 {reasons.length > 0 && (
                   <Callout tone="danger" icon={AlertCircle} className="mt-2">
                     {reasons.map(reason => (
@@ -923,5 +993,126 @@ export function PublishPostsCard({
         <Line icon={CircleSlash}>Left out {plural(skipped, 'post')}</Line>
       )}
     </div>
+  )
+}
+
+/**
+ * "User approves a rewrite asked for in the chat": the post as the server
+ * has it, and what will change, which the user can edit. Rewrite runs
+ * revisePost with their words (encodeRewriteChoice); Not now leaves the post
+ * as it is. A rewrite the user already said yes to on a card (Fix these,
+ * Change it) runs without this card (src/lib/assistant/rewrite-approvals.ts).
+ */
+export function RewriteApprovalCard({
+  part,
+  identityId,
+  isNewest,
+  busy,
+  onRespond
+}: ToolCardProps) {
+  const input = record(part.input)
+  const postId = text(input.postId)
+  const suggested = text(input.instruction).trim()
+  const asking = part.state === 'approval-requested'
+  const { previews, problem } = usePreviews(
+    identityId,
+    postId ? [{ postId }] : [],
+    asking && isNewest
+  )
+  const [instruction, setInstruction] = useState(suggested)
+  const canRespond = isNewest && !busy
+
+  if (part.state === 'approval-responded')
+    return part.approval.approved ? (
+      <Loading>Starting the rewrite…</Loading>
+    ) : (
+      <Line icon={CircleSlash}>Left the post as it is</Line>
+    )
+  if (part.state === 'output-denied')
+    return <Line icon={CircleSlash}>Left the post as it is</Line>
+  if (!asking) return null
+  if (!isNewest)
+    return <Line icon={CircleSlash}>Not answered: the post was not rewritten.</Line>
+  if (problem)
+    return (
+      <Line icon={AlertCircle} tone="error">
+        {problem}
+      </Line>
+    )
+  if (!previews) return <Loading>Loading the post…</Loading>
+
+  const entry = previews.posts[0]
+  const said = instruction.trim()
+  const approvalId = part.approval.id
+  const submit = () =>
+    onRespond(
+      approvalId,
+      true,
+      said === suggested ? undefined : encodeRewriteChoice(said)
+    )
+
+  return (
+    <Card
+      label="Approve a rewrite"
+      icon={PenLine}
+      title="Rewrite this post?"
+      subtitle="The app’s writer rewrites it as you say below, and checks it again. The old text stays in its versions."
+      footer={
+        <>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!canRespond || said.length < 3 || !entry?.post}
+            onClick={submit}
+          >
+            <PenLine aria-hidden className="h-3.5 w-3.5" />
+            Rewrite
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!canRespond}
+            onClick={() => onRespond(approvalId, false)}
+          >
+            Not now
+          </Button>
+          {said.length < 3 && (
+            <span className="text-muted text-[11px]">Say what to change first.</span>
+          )}
+        </>
+      }
+    >
+      {entry?.post ? (
+        <>
+          <PostHead post={entry.post}>
+            <ChecksChip post={entry.post} />
+          </PostHead>
+          <PostBody post={entry.post} compact />
+        </>
+      ) : (
+        <p className={cn('flex items-start gap-1.5', TONES.danger.text)}>
+          <AlertCircle aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+          {entry?.error ?? 'This post was not found.'}
+        </p>
+      )}
+      <label
+        htmlFor={`rewrite-${part.toolCallId}`}
+        className="text-foreground mt-3 mb-1 block text-xs font-medium"
+      >
+        What should change?
+      </label>
+      <TextArea
+        id={`rewrite-${part.toolCallId}`}
+        rows={2}
+        maxRows={6}
+        maxLength={MAX_REWRITE_CHARS}
+        value={instruction}
+        disabled={!canRespond}
+        onChange={e => setInstruction(e.target.value)}
+        placeholder="For example: shorter, and end with a question."
+        className="text-xs"
+      />
+    </Card>
   )
 }

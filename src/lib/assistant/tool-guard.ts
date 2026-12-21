@@ -14,7 +14,9 @@ import {
  *
  * 1. A tool whose skill is not loaded refuses (nothing is done or logged),
  *    so Robin plans with the skill's steps in front of it. A critical tool
- *    also refuses unless the user approved this very call in this turn.
+ *    also refuses unless the user approved this very call in this turn, on
+ *    its card or on an earlier card that already said yes to it (a rewrite
+ *    the user asked for with Fix these or Change it).
  * 2. A tool that changes something is recorded before it runs and its
  *    outcome after (./actions.ts); a call already recorded does not run
  *    again. A background tool's outcome is recorded by its own work.
@@ -30,6 +32,11 @@ export interface ToolGuard {
   actions: ActionLog
   /** The reason the user gave with each approval answered in this turn, by call id. */
   approvalReasons: ReadonlyMap<string, string | undefined>
+  /**
+   * A call the user approved on an earlier card in this turn: what they
+   * approved, for the log; undefined when they did not.
+   */
+  approvedEarlier?: (toolCallId: string) => string | undefined
 }
 
 /** The error a tool returned to the model, if any. */
@@ -71,7 +78,12 @@ export function guardTools(tools: ToolSet, guard: ToolGuard): ToolSet {
             // skill was loaded, so no card was asked for (approvalWhenLoaded
             // in ./agent.ts) and the SDK runs it straight after loadSkill.
             // Nothing is done or logged; the chat shows nothing for it.
-            if (risk === 'critical' && !guard.approvalReasons.has(toolCallId))
+            const answered = guard.approvalReasons.has(toolCallId)
+            const earlier =
+              risk === 'critical' && !answered
+                ? guard.approvedEarlier?.(toolCallId)
+                : undefined
+            if (risk === 'critical' && !answered && earlier === undefined)
               return spec.skill
                 ? { ...skillRefusal(spec.skill), error: NOT_APPROVED }
                 : { error: NOT_APPROVED }
@@ -83,7 +95,9 @@ export function guardTools(tools: ToolSet, guard: ToolGuard): ToolSet {
               ...(risk === 'critical'
                 ? {
                     approved: true,
-                    reason: guard.approvalReasons.get(toolCallId)
+                    reason: answered
+                      ? guard.approvalReasons.get(toolCallId)
+                      : earlier
                   }
                 : {})
             })

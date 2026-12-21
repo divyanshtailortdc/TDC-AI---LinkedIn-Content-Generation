@@ -1,7 +1,12 @@
 'use server'
 
 import { db } from '@/db'
-import { ideasTable, postDraftsTable } from '@/db/schema'
+import {
+  ideasTable,
+  knowledgeDocumentsTable,
+  knowledgeSourcesTable,
+  postDraftsTable
+} from '@/db/schema'
 import { revisionActions } from '@/lib/assistant/actions'
 import {
   CHAT_FILE_LIMITS,
@@ -38,10 +43,15 @@ import {
   createChatFileTarget,
   statStoredFile
 } from '@/lib/media/image-store'
+import {
+  GOAL_OBJECTIVES,
+  OBJECTIVE_LABELS,
+  type GoalObjective
+} from '@/lib/goal-objectives'
 import { findOwnedAccount } from '@/lib/ownership'
 import { getPlatform } from '@/lib/platforms'
 import { postFullText } from '@/lib/post-text'
-import { fileSourcesOf } from '@/lib/research/source-credibility'
+import { fileFactsOf, fileSourcesOf } from '@/lib/research/source-credibility'
 import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
 import {
   assertCanPublish,
@@ -51,13 +61,17 @@ import {
 import { PROVIDER_NAMES } from '@/lib/publishing/provider-settings'
 import { isValidTimeZone } from '@/lib/schedule-time'
 import type { ActorContext } from '@/lib/services/context'
+import { listIdentityGoals } from '@/lib/services/goals'
 import {
+  editIdeaForUser,
   fetchIdeaStatusesForIdentity,
-  listIdeasForIdentity
+  listIdeasForIdentity,
+  rejectIdeaForUser
 } from '@/lib/services/ideas'
 import { getPostDetailForActor } from '@/lib/services/posts'
 import { pollRunProgressForUser, stopRunForUser } from '@/lib/services/runs'
 import { requireUser } from '@/lib/session'
+import { listSkills } from '@/lib/skill-library/server'
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { after } from 'next/server'
 
@@ -239,12 +253,13 @@ export async function assistantIdeaChoices(
   const wanted = Array.isArray(from.ideaIds)
     ? from.ideaIds.filter(isUuid).slice(0, 12)
     : null
-  const [listed, channels] = await Promise.all([
+  const [listed, channels, skills] = await Promise.all([
     listIdeasForIdentity(identity.id, {
       runId: from.runId && isUuid(from.runId) ? from.runId : undefined,
       limit: 30
     }),
-    loadChannels(identity.id)
+    loadChannels(identity.id),
+    listSkills(identity.id)
   ])
   const ideas = listed.ideas
     .filter(i =>
@@ -285,11 +300,26 @@ export async function assistantIdeaChoices(
       score: i.score,
       status: i.status,
       goals: i.goalTitles,
-      ...fileSourcesOf(evidence.get(i.id))
+      ...fileSourcesOf(evidence.get(i.id)),
+      facts: fileFactsOf(evidence.get(i.id))
     })),
     formats: channels.enabledFormats
       .filter(f => CREATABLE_FORMATS.includes(f))
-      .map(f => ({ id: f, label: FORMATS[f].label })),
+      .map(f => ({
+        id: f,
+        label: FORMATS[f].label,
+        platform: getPlatform(FORMATS[f].platform).name
+      })),
+    // The skills the posts are written with: the always-on ones, and the
+    // others for the card to offer when Robin suggests them.
+    skills: {
+      alwaysOn: skills
+        .filter(s => s.active && s.mode === 'always')
+        .map(s => s.name),
+      onRequest: skills
+        .filter(s => s.active && s.mode !== 'always')
+        .map(s => ({ id: s.id, name: s.name }))
+    },
     maxPicked: MAX_PICKED_IDEAS
   }
 }
@@ -488,4 +518,201 @@ async function previewPost(
       account
     }
   }
+}
+
+/**
+ * What the find-ideas card offers (startIdeaRun, ideasFromFile): the
+ * identity's active goals, the platforms it writes for, and its skills, so
+ * the user ticks what the run or the file reading uses. Robin's suggestions
+ * come from the card's own call; nothing here is ticked for the user.
+ */
+export async function assistantRunSetup(identityId: string) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  const [goals, channels, skills] = await Promise.all([
+    listIdentityGoals(identity.id),
+    loadChannels(identity.id),
+    listSkills(identity.id)
+  ])
+  const platforms = [
+    ...new Set(
+      channels.enabledFormats
+        .filter(f => CREATABLE_FORMATS.includes(f))
+        .map(f => FORMATS[f].platform)
+    )
+  ]
+  const active = skills.filter(s => s.active)
+  return {
+    success: true as const,
+    goals: goals
+      .filter(g => g.isActive)
+      .map(g => ({
+        id: g.id,
+        title: g.title,
+        // "lead_gen" as the Goals page says it.
+        objective: isGoalObjective(g.objective)
+          ? OBJECTIVE_LABELS[g.objective]
+          : g.objective
+      })),
+    platforms: platforms.map(id => ({ id, label: getPlatform(id).name })),
+    skills: active
+      .filter(s => s.mode !== 'always')
+      .map(s => ({ id: s.id, name: s.name, description: s.description })),
+    alwaysOn: active.filter(s => s.mode === 'always').map(s => s.name)
+  }
+}
+
+const isGoalObjective = (value: unknown): value is GoalObjective =>
+  typeof value === 'string' &&
+  (GOAL_OBJECTIVES as readonly string[]).includes(value)
+
+const IDEA_EDIT_MAX = 600
+
+/**
+ * The user edits an idea on the pick card: its angle and its hook, as on
+ * the Ideas page. Only ideas not written yet.
+ */
+export async function assistantEditIdea(
+  identityId: string,
+  ideaId: string,
+  edit: { angle?: string; hookConcept?: string }
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(ideaId))
+    return { success: false as const, error: 'This idea was not found.' }
+  const clean = (value: unknown) =>
+    typeof value === 'string' && value.trim()
+      ? value.trim().slice(0, IDEA_EDIT_MAX)
+      : undefined
+  const angle = clean(edit.angle)
+  const hookConcept = clean(edit.hookConcept)
+  if (!angle && !hookConcept)
+    return { success: false as const, error: 'Write the angle or the hook first.' }
+  try {
+    await editIdeaForUser(
+      user.id,
+      ideaId,
+      { ...(angle && { angle }), ...(hookConcept && { hookConcept }) },
+      { accountId: identity.id }
+    )
+    return { success: true as const }
+  } catch (err) {
+    return {
+      success: false as const,
+      error: err instanceof Error ? err.message : 'The idea could not be saved.'
+    }
+  }
+}
+
+/**
+ * The user rejects an idea on the pick card, with an optional reason the
+ * app learns from, as on the Ideas page. Only ideas not written yet.
+ */
+export async function assistantRejectIdea(
+  identityId: string,
+  ideaId: string,
+  reason?: string
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(ideaId))
+    return { success: false as const, error: 'This idea was not found.' }
+  try {
+    await rejectIdeaForUser(
+      user.id,
+      ideaId,
+      typeof reason === 'string' ? reason.trim().slice(0, IDEA_EDIT_MAX) : undefined,
+      { accountId: identity.id }
+    )
+    return { success: true as const }
+  } catch (err) {
+    return {
+      success: false as const,
+      error: err instanceof Error ? err.message : 'The idea could not be rejected.'
+    }
+  }
+}
+
+/**
+ * What a website card asks the user to approve, from the server's own data
+ * (not from Robin's words): the website, the page, or the changes.
+ */
+export async function assistantWebsitePreview(
+  identityId: string,
+  request:
+    | { tool: 'addKnowledgeSource'; url: string; isOwn: boolean }
+    | { tool: 'updateKnowledgeSource'; sourceId: string }
+    | { tool: 'excludeKnowledgePage'; documentId: string }
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (request.tool === 'addKnowledgeSource') {
+    const url = typeof request.url === 'string' ? request.url.trim() : ''
+    const [existing] = url
+      ? await db
+          .select({ label: knowledgeSourcesTable.label })
+          .from(knowledgeSourcesTable)
+          .where(
+            and(
+              eq(knowledgeSourcesTable.accountId, identity.id),
+              eq(knowledgeSourcesTable.url, url)
+            )
+          )
+          .limit(1)
+      : []
+    return {
+      success: true as const,
+      url,
+      ...(existing && { already: existing.label })
+    }
+  }
+  if (request.tool === 'updateKnowledgeSource') {
+    if (!isUuid(request.sourceId))
+      return { success: false as const, error: 'This website was not found.' }
+    const [source] = await db
+      .select({
+        label: knowledgeSourcesTable.label,
+        url: knowledgeSourcesTable.url
+      })
+      .from(knowledgeSourcesTable)
+      .where(
+        and(
+          eq(knowledgeSourcesTable.accountId, identity.id),
+          eq(knowledgeSourcesTable.id, request.sourceId)
+        )
+      )
+      .limit(1)
+    if (!source)
+      return {
+        success: false as const,
+        error: "This website is not in this identity's knowledge base."
+      }
+    return { success: true as const, label: source.label, url: source.url }
+  }
+  if (!isUuid(request.documentId))
+    return { success: false as const, error: 'This page was not found.' }
+  const [page] = await db
+    .select({
+      title: knowledgeDocumentsTable.title,
+      url: knowledgeDocumentsTable.sourceUrl
+    })
+    .from(knowledgeDocumentsTable)
+    .where(
+      and(
+        eq(knowledgeDocumentsTable.accountId, identity.id),
+        eq(knowledgeDocumentsTable.id, request.documentId)
+      )
+    )
+    .limit(1)
+  if (!page)
+    return {
+      success: false as const,
+      error: "This page is not in this identity's knowledge base."
+    }
+  return { success: true as const, title: page.title, url: page.url }
 }

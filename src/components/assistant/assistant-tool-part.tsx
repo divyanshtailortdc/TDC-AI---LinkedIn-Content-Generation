@@ -40,10 +40,15 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { PostsApprovalCard, PublishPostsCard } from './approval-cards'
+import {
+  PostsApprovalCard,
+  PublishPostsCard,
+  RewriteApprovalCard
+} from './approval-cards'
 import { DraftProgressCard } from './draft-progress-card'
 import { PickIdeasCard } from './pick-ideas-card'
 import { RevisionProgressCard } from './revision-progress-card'
+import { RunSetupCard } from './run-setup-card'
 import {
   Callout,
   Card,
@@ -57,6 +62,7 @@ import {
   type Part,
   type ToolCardProps
 } from './tool-line'
+import { isWebsiteChangeTool, WebsiteApprovalCard } from './website-cards'
 
 type Hit = { title?: string; url?: string | null }
 
@@ -114,6 +120,17 @@ export function AssistantToolPart(props: ToolCardProps) {
   if (name === 'waitForRevisions') return <RevisionProgressCard {...props} />
   if (name === 'approvePosts') return <PostsApprovalCard {...props} />
   if (name === 'publishPosts') return <PublishPostsCard {...props} />
+  // Asking the user, or just answered: the tool's own approval card.
+  if (
+    part.state === 'approval-requested' ||
+    part.state === 'approval-responded' ||
+    part.state === 'output-denied'
+  ) {
+    if (name === 'startIdeaRun' || name === 'ideasFromFile')
+      return <RunSetupCard {...props} />
+    if (name === 'revisePost') return <RewriteApprovalCard {...props} />
+    if (isWebsiteChangeTool(name)) return <WebsiteApprovalCard {...props} />
+  }
 
   const label = toolSpec(name)?.label ?? { running: 'Working', done: 'Done' }
   const icon = ICONS[name as AssistantToolName] ?? Check
@@ -251,7 +268,11 @@ export function AssistantToolPart(props: ToolCardProps) {
   if (name === 'startIdeaRun')
     return (
       <Line icon={icon} tone="done">
-        Started an idea run.{' '}
+        Started an idea run
+        {strings(output.goalIds).length > 0
+          ? ` for ${strings(output.goalIds).length} ${strings(output.goalIds).length === 1 ? 'goal' : 'goals'}`
+          : ''}
+        .{' '}
         <Link
           href={`/runs/${text(output.runId)}`}
           className={cn(LINK_CLASS, 'inline-flex items-center gap-0.5')}
@@ -288,12 +309,33 @@ export function AssistantToolPart(props: ToolCardProps) {
 
   if (name === 'revisePost')
     return (
+      <LineDetails
+        icon={icon}
+        summary={
+          <>
+            Rewriting{' '}
+            <Link href={`/posts/${text(input.postId)}`} className={LINK_CLASS}>
+              the post
+            </Link>{' '}
+            in the background
+          </>
+        }
+      >
+        {text(output.instruction) && (
+          <p className="text-muted leading-relaxed">
+            What changes: {text(output.instruction)}
+          </p>
+        )}
+      </LineDetails>
+    )
+
+  if (name === 'excludeKnowledgePage')
+    return (
       <Line icon={icon} tone="done">
-        Rewriting{' '}
-        <Link href={`/posts/${text(input.postId)}`} className={LINK_CLASS}>
-          the post
-        </Link>{' '}
-        in the background
+        Left the page out.{' '}
+        <Link href={WEBSITE_KNOWLEDGE_PATH} className={LINK_CLASS}>
+          See websites
+        </Link>
       </Line>
     )
 

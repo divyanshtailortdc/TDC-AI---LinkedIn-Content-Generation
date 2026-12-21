@@ -34,11 +34,13 @@ import {
   cleanAssistantMessages,
   compactToolOutputs,
   mergeAnswer,
+  newCardAnswers,
   savableAnswer,
   trimAssistantHistory,
   withChatFiles
 } from '@/lib/assistant/history'
 import { describePage, parsePagePath } from '@/lib/assistant/page-context'
+import { postsToFix, rewriteApprovals } from '@/lib/assistant/rewrite-approvals'
 import { loadedSkillsFrom, pickedIdeaIdsFrom } from '@/lib/assistant/skills'
 import { updateChatSummary } from '@/lib/assistant/summary'
 import {
@@ -166,6 +168,8 @@ export async function POST(request: Request) {
     )
     const pickedIdeaIds = new Set<string>(chat.pickedIdeaIds)
     const approvalReasons = new Map<string, string | undefined>()
+    // Rewrites the user says yes to on a card this turn (Fix these, Change it).
+    const rewrites = rewriteApprovals()
     const actions = databaseActionLog({ ...actor, threadId: chatId })
     // The files attached in the messages this turn sees, once they are read:
     // only this chat's, under its own prefix in the bucket.
@@ -186,6 +190,7 @@ export async function POST(request: Request) {
       actions,
       approvalReasons,
       chatFiles,
+      rewrites,
       onQueued: () => {
         queued = true
       }
@@ -237,14 +242,33 @@ export async function POST(request: Request) {
       const answers = approvalAnswers(merged)
       for (const [id, reason] of answers.approved)
         approvalReasons.set(id, reason)
+      // What the user picked or decided on a card in this request: recorded
+      // before Robin goes on (writePosts reads the pick back from the log),
+      // and the posts they chose to fix need no second card.
+      const cardAnswers = newCardAnswers(newest.message, merged)
+      for (const answer of cardAnswers)
+        if (
+          answer.toolName === 'waitForPosts' ||
+          answer.toolName === 'waitForRevisions'
+        )
+          for (const postId of postsToFix(answer.output))
+            rewrites.allow({ postId, instruction: null })
       history = [...earlier.slice(0, -1), merged]
       persist = async () => {
         await replaceNewestMessage({ chatId, message: merged })
-        await Promise.all(
-          answers.declined.map(answer =>
+        await Promise.all([
+          ...answers.declined.map(answer =>
             actions.declined({ ...answer, risk: 'critical' })
+          ),
+          ...cardAnswers.map(answer =>
+            actions.choice({
+              toolName: answer.toolName,
+              toolCallId: answer.toolCallId,
+              input: answer.input,
+              result: answer.output
+            })
           )
-        )
+        ])
       }
     }
 
@@ -272,6 +296,7 @@ export async function POST(request: Request) {
       actor,
       tools,
       loadedSkills,
+      rewrites,
       identity: {
         name: identity.name,
         company: identity.company,

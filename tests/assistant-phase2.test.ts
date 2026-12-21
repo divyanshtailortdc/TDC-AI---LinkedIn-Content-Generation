@@ -70,9 +70,15 @@ describe('Robin tool registry', () => {
         name
       )
     assert.deepEqual(ASSISTANT_TOOL_NAMES.filter(needsApproval).sort(), [
+      'addKnowledgeSource',
       'approvePosts',
+      'excludeKnowledgePage',
+      'ideasFromFile',
       'publishPosts',
-      'removeKnowledgeSource'
+      'removeKnowledgeSource',
+      'revisePost',
+      'startIdeaRun',
+      'updateKnowledgeSource'
     ])
   })
 
@@ -172,7 +178,10 @@ describe('Robin tool guard', () => {
     const tools = guardTools(base, {
       loadedSkills: new Set(['create-posts']),
       actions,
-      approvalReasons: new Map([['a1', 'choices:{}']])
+      approvalReasons: new Map([
+        ['a1', 'choices:{}'],
+        ['r1', undefined]
+      ])
     })
     await call(tools, 'writePosts', 'w1')
     assert.equal(actions.rows.get('w1')?.status, 'done')
@@ -204,7 +213,9 @@ describe('Robin tool guard', () => {
       actions: {
         start: async () => ({ ok: false, error: 'down' }),
         finish: async () => undefined,
-        declined: async () => undefined
+        declined: async () => undefined,
+        choice: async () => true,
+        picks: async () => []
       },
       approvalReasons: new Map()
     })
@@ -245,7 +256,8 @@ describe('Robin batch card choices', () => {
     })
     assert.deepEqual(decodeApprovalChoices(reason), {
       skip: [POST_B],
-      change: [{ postId: POST_C, request: 'Shorter' }]
+      change: [{ postId: POST_C, request: 'Shorter' }],
+      times: []
     })
     assert.deepEqual(decodeApprovalChoices(undefined), NO_CHOICES)
     assert.deepEqual(decodeApprovalChoices(''), NO_CHOICES)

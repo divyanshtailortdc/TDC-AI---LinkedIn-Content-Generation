@@ -46,8 +46,8 @@ export interface FileIdeasRequest {
   files: ChatFileRef[]
   read: (fileId: string) => Promise<ReadChatFile>
   count: number
-  /** Only these goals; absent, every active goal, and each idea picks its own or none. */
-  goalIds?: string[]
+  /** The goals the user ticked, which each idea may serve; empty: no goal. */
+  goalIds: string[]
   platform?: PlatformId
   /** What the user asked for, in their words. */
   request: string
@@ -114,11 +114,13 @@ export async function ideasFromChatFiles(
       error: 'These files are too large to read together. Use one or two at a time.'
     }
 
-  const ctx = await loadGenerationContext(accountId, {
-    ...(input.goalIds?.length ? { goalIds: input.goalIds } : {}),
+  const loaded = await loadGenerationContext(accountId, {
+    ...(input.goalIds.length ? { goalIds: input.goalIds } : {}),
     skills: input.skills
   })
-  if (input.goalIds?.length && ctx.selectedGoals.length === 0)
+  // No goal ticked: the ideas serve none, rather than goals the AI picks.
+  const ctx = input.goalIds.length ? loaded : { ...loaded, selectedGoals: [] }
+  if (input.goalIds.length && ctx.selectedGoals.length === 0)
     return { error: 'Those goals were not found. Call listGoals for their ids.' }
 
   const carouselPossible = formats.some(

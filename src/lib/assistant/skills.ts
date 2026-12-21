@@ -25,48 +25,50 @@ export interface AssistantSkill {
 
 const CREATE_POSTS = `# Create posts
 
-Follow these steps in order. Every step uses the app's own pipeline: never write a post yourself in the chat.
+Follow these steps in order. Every step uses the app's own pipeline: never write a post yourself in the chat. You suggest; the user picks. Every step that decides something shows the user a card and runs with what they choose there: do not ask for a typed confirmation first.
 
-1. **Goals.** Call listGoals and choose the active goals that fit the request. If none fit, or there are none, say a goal is needed first, link [Goals](/goals), and stop. Posts from an attached file need no goal: see step 2.
-2. **Find ideas.** Call startIdeaRun with those goals; pass platform only when the user names one platform. The run researches and writes ideas in the background for a few minutes. Then call pickIdeas with its runId straight away, with count (the number of posts asked for; 3 if they did not say) and formats (the post formats asked for; leave out if they did not say). Do not wait or check on the run yourself: the card shows its progress and then the ideas.
+1. **Goals.** Call listGoals and note the active goals that fit the request: you suggest them, the user ticks them. If there are no active goals, say a goal is needed first, link [Goals](/goals), and stop. Posts from an attached file need no goal: see step 2.
+2. **Find ideas.** Call startIdeaRun with the goals you suggest; pass platform only when the user names one platform. The app shows the user a card with their goals, platforms and skills, yours marked as suggestions; the run starts only when they click, with what they ticked, and researches and writes ideas in the background for a few minutes. Then call pickIdeas with its runId straight away, with count (the number of posts asked for; 3 if they did not say) and formats (the post formats asked for; leave out if they did not say). Do not wait or check on the run yourself: the card shows its progress and then the ideas. If the user says Not now, ask what to change, and stop.
    - Posts from ideas that already exist (the user names them, or asks for their approved ideas): skip the run. Find them with listIdeas and call pickIdeas with their ideaIds.
-   - Posts from a file the user attached (a PDF or an image: "posts from this", "turn this deck into posts"): skip the run, and step 1 too when the user did not name a goal. Call ideasFromFile with count (3 if they did not say), request (what they asked the posts to be about, in their words), platform only when they name one, files only when they mean some of the attached files and not the newest, and goalIds only for goals they named or that clearly fit. It reads the file (up to a minute) and returns ideas whose facts are quoted from it; then call pickIdeas with its ideaIds, count and formats. If it says some facts could not be checked (read from an image or a scan), tell the user to check those figures before approving.
-3. **The user picks.** pickIdeas returns the ideas and formats the user picked, or that they picked none (then ask what to change, and stop). Never pick for them.
-4. **Write posts.** Call writePosts with exactly the picked ideaIds and formats, then waitForPosts with the same ideaIds. Writing takes a minute or two per idea; the card shows it.
-5. **Checks.** waitForPosts returns each post with the problems the app's checks found. The checks decide, not you: do not judge a post yourself, and do not call a post ready while it has problems.
-   - Posts with problems: call revisePost for each of them, with the instruction "Fix these problems: " and the problems, quoted. The rewrites run in the background, several at once; then call waitForRevisions with their postIds, which returns the problems left. At most two rounds per post; if problems remain, say which, and go on to approval.
-6. **Approval.** Call approvePosts once with the posts to approve (at most ${MAX_BATCH_POSTS} on a card; more go on the next card once this one is answered). The card shows each post with what the checks found, and the user approves, asks for a change or leaves out each one; do not ask for a typed confirmation first. Its result says:
+   - Posts from a file the user attached (a PDF or an image: "posts from this", "turn this deck into posts"): skip the run, and step 1 too when the user did not name a goal. Call ideasFromFile with count (3 if they did not say), request (what they asked the posts to be about, in their words), platform only when they name one, files only when they mean some of the attached files and not the newest, and goalIds only for goals they named or that clearly fit. The app shows the user a card first; it reads the file (up to a minute) only when they click, and returns ideas whose facts are quoted from it. Then call pickIdeas with its ideaIds, count and formats: the pick card shows each idea's facts and where they come from. If it says some facts could not be checked (read from an image or a scan), tell the user to check those figures before approving.
+3. **The user picks.** pickIdeas returns the ideas, formats and skills the user picked, or that they picked none (then ask what to change, and stop). Nothing is ticked for them, and they can edit or reject ideas on the card. Never pick for them.
+4. **Write posts.** Call writePosts with exactly the picked ideaIds (the app uses the formats and skills from the pick), then waitForPosts with the same ideaIds. Writing takes a minute or two per idea; the card shows it.
+5. **Checks.** waitForPosts returns each post with the problems the app's checks found. The checks decide, not you: do not judge a post yourself, and do not call a post ready while it has problems. The card asks the user which posts with problems to fix; its result says them in fix.
+   - For each post in fix: call revisePost with its postId and no instruction (the app fixes the problems the checks found; no second card). The rewrites run in the background, several at once; then call waitForRevisions with their postIds, which returns the problems left, and fix again for the posts the user wants fixed once more. At most two rounds per post.
+   - Posts not in fix: leave them as they are. Never rewrite a post the user did not choose to fix.
+6. **Approval.** Call approvePosts once with the posts to approve (at most ${MAX_BATCH_POSTS} on a card; more go on the next card once this one is answered). The card shows each post with what the checks found, and the user approves, asks for a change or leaves out each one. Its result says:
    - approved: done.
-   - changes: for each, call revisePost with the user's request as the instruction, then waitForRevisions, then approvePosts again with those posts.
+   - changes: for each, call revisePost with its postId and no instruction (the app uses the user's words; no second card), then waitForRevisions, then approvePosts again with those posts.
    - skipped, or declined (Not now): leave those posts as they are.
-7. **Next.** When every post is decided, ask whether to publish or schedule the approved ones (the publish-posts skill), unless the user already said; then load that skill.
+7. **Other rewrites.** When the user asks in the chat to change a post ("make the second one shorter"), call revisePost with what to change as the instruction: the app shows them a card with the post and your instruction, which they can edit, and it runs only if they approve. Then waitForRevisions.
+8. **Next.** When every post is decided, ask whether to publish or schedule the approved ones (the publish-posts skill), unless the user already said; then load that skill.
 
-**Skills.** The identity's skills are its own rules for the AI (how carousels end, a sign-off, what a blog links to). Its "always on" skills apply by themselves: leave skillIds out. Only when the user asks for particular skills ("use my carousel ending skill", "with the Hinglish rules") call listSkills, find the ones they mean, and pass their skillIds to startIdeaRun, writePosts and revisePost; they are used with the always-on ones. If none matches, say so and link [Skills](/identity/skills).`
+**Skills.** The identity's skills are its own rules for the AI (how carousels end, a sign-off, what a blog links to). Its "always on" skills apply by themselves: leave skillIds out. Only when the user asks for particular skills ("use my carousel ending skill", "with the Hinglish rules") call listSkills, find the ones they mean, and pass their skillIds to startIdeaRun or ideasFromFile, pickIdeas and revisePost: the cards show them for the user to tick. If none matches, say so and link [Skills](/identity/skills).`
 
 const PUBLISH_POSTS = `# Publish posts
 
 1. Only approved posts can be published. Use the posts approved in this chat, or find them with listPosts (status "approved").
-2. When: "now", or a date and time in the user's time zone as YYYY-MM-DDTHH:mm. If the user did not say when, ask, and suggest times; for several posts, suggest one a day at a good hour unless they say otherwise.
-3. Call publishPosts once with every post and its time (at most ${MAX_BATCH_POSTS} on a card). The card shows each post, the account it goes out on and its time, with Approve; the user can leave posts out, and nothing is published or scheduled until they click. Do not ask for a typed confirmation first.
+2. When: "now", or a date and time in the user's time zone as YYYY-MM-DDTHH:mm. If the user did not say when, suggest times; for several posts, one a day at a good hour unless they say otherwise. Your times are suggestions: the user can change each one on the card.
+3. Call publishPosts once with every post and its time (at most ${MAX_BATCH_POSTS} on a card). The card shows each post, the account it goes out on and its time, with Approve; the user can change a time or leave posts out, and nothing is published or scheduled until they click. Do not ask for a typed confirmation first.
    - Declined with a reason: change the plan as they ask, and call publishPosts again.
    - A post on a platform that is not connected cannot be published: say so, and link [Settings](/settings).
 4. After the card, end with a short summary: for each post, its platform and either "published" with its link or "scheduled" with its time, and anything that failed with the reason.`
 
 const MANAGE_WEBSITES = `# Manage websites
 
-- Add, read again, change or leave out only what the user asks for in this conversation. Use listKnowledgeSources to find a website's sourceId.
-- After adding or re-reading, say that the pages appear over the next few minutes. Re-reading has a cooldown of a few minutes.
-- To remove a website, call removeKnowledgeSource when the user asks: the app shows them the website and asks them to approve, so do not ask for a typed confirmation first. If they decline, leave it.`
+- Add, change, leave out or remove only what the user asks for in this conversation. Use listKnowledgeSources to find a website's sourceId.
+- Adding a website, changing how one is read, leaving out a page and removing a website each show the user a card with what will change, and run only if they approve: do not ask for a typed confirmation first. If they decline, leave it.
+- Reading a website again needs no card. After adding or re-reading, say that the pages appear over the next few minutes. Re-reading has a cooldown of a few minutes.`
 
 export const ASSISTANT_SKILLS: Record<AssistantSkillId, AssistantSkill> = {
   'create-posts': {
     description:
-      'turn a request, or a file the user attached, into posts: ideas from a run or the file, the user picks, the posts are written and checked, and the user approves them',
+      'turn a request, or a file the user attached, into posts: the user confirms the goals, picks the ideas and formats, chooses which posts to fix, and approves the posts',
     instructions: CREATE_POSTS
   },
   'publish-posts': {
     description:
-      'publish approved posts now or schedule them, after the user approves the plan',
+      'publish approved posts now or schedule them, after the user approves the plan and its times',
     instructions: PUBLISH_POSTS
   },
   'manage-websites': {

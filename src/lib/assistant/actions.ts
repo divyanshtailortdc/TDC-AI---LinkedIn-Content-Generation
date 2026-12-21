@@ -6,8 +6,9 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { RevisionAction } from './progress'
 
 /**
- * What Robin did: every call to a tool that changes something, and every
- * approval the user declined, in agent_actions. Written by the server as the
+ * What Robin did: every call to a tool that changes something, every
+ * approval the user declined, and what the user picked or decided on a card
+ * (risk "choice"), in agent_actions. Written by the server as the
  * tools run, so it is the record of who approved what, whatever the browser's
  * copy of the chat says.
  *
@@ -34,6 +35,22 @@ export interface ActionOutcome {
   error?: string
 }
 
+/** What the user answered on a card the browser answers (pickIdeas, waitForPosts). */
+export interface CardChoice {
+  toolName: string
+  toolCallId: string
+  input: unknown
+  /** The card's answer, as the browser sent it. */
+  result: unknown
+}
+
+/** Ideas the user picked on a pick card, with the formats and skills to write them in. */
+export interface IdeaPick {
+  ideaIds: string[]
+  formats: string[]
+  skillIds: string[]
+}
+
 export interface ActionLog {
   /** Records a call before it runs; refused when it ran before or cannot be recorded. */
   start(call: ActionCall): Promise<ActionStart>
@@ -41,6 +58,10 @@ export interface ActionLog {
   finish(toolCallId: string, outcome: ActionOutcome): Promise<void>
   /** The user declined the call's approval card. */
   declined(call: Omit<ActionCall, 'approved'>): Promise<void>
+  /** Records what the user picked or decided on a card; false if it could not be. */
+  choice(answer: CardChoice): Promise<boolean>
+  /** The picks made on this chat's pick cards, newest first. */
+  picks(): Promise<IdeaPick[]>
 }
 
 export const ALREADY_RAN =
@@ -143,8 +164,74 @@ export function databaseActionLog(scope: {
       } catch (err) {
         console.error(`Robin could not record a declined ${call.toolName}:`, err)
       }
+    },
+
+    async choice(answer) {
+      try {
+        await db
+          .insert(agentActionsTable)
+          .values({
+            threadId: scope.threadId,
+            userId: scope.userId,
+            accountId: scope.accountId,
+            toolCallId: answer.toolCallId,
+            toolName: answer.toolName,
+            risk: 'choice',
+            input: boundedResult(answer.input),
+            status: 'done',
+            approved: true,
+            result: boundedResult(answer.result),
+            finishedAt: new Date()
+          })
+          .onConflictDoNothing({
+            target: [agentActionsTable.accountId, agentActionsTable.toolCallId]
+          })
+        return true
+      } catch (err) {
+        console.error(`Robin could not record a ${answer.toolName} answer:`, err)
+        return false
+      }
+    },
+
+    async picks() {
+      const rows = await db
+        .select({ result: agentActionsTable.result })
+        .from(agentActionsTable)
+        .where(
+          and(
+            eq(agentActionsTable.accountId, scope.accountId),
+            eq(agentActionsTable.userId, scope.userId),
+            eq(agentActionsTable.threadId, scope.threadId),
+            eq(agentActionsTable.toolName, 'pickIdeas'),
+            eq(agentActionsTable.risk, 'choice')
+          )
+        )
+        .orderBy(desc(agentActionsTable.createdAt))
+        .limit(MAX_PICKS_READ)
+      return rows.flatMap(row => {
+        const pick = pickOf(row.result)
+        return pick ? [pick] : []
+      })
     }
   }
+}
+
+/** The newest pick cards writePosts looks through. */
+const MAX_PICKS_READ = 20
+
+const idList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === 'string')
+    : []
+
+/** A pick card's answer as a pick; null for "None of these" or an error. */
+export function pickOf(result: unknown): IdeaPick | null {
+  if (!result || typeof result !== 'object') return null
+  const r = result as Record<string, unknown>
+  const ideaIds = idList(r.ideaIds)
+  const formats = idList(r.formats)
+  if (ideaIds.length === 0 || formats.length === 0) return null
+  return { ideaIds, formats, skillIds: idList(r.skillIds) }
 }
 
 /** The revisePost calls in one chat for these posts, newest first. */

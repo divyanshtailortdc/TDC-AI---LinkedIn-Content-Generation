@@ -7,7 +7,13 @@
  * - read: looks something up.
  * - write: changes something. Logged in agent_actions (./actions.ts).
  * - critical: changes something only after the user approves it on a card
- *   (signed by the server, ./agent.ts). Logged, with the user's answer.
+ *   (signed by the server, ./agent.ts), and runs with what the user chose
+ *   there (./approval-choices.ts). Logged, with the user's answer.
+ *
+ * Every step that decides something for the user is critical or a card the
+ * user answers: starting an idea run or reading a file (goals), rewriting a
+ * post, approving, publishing, and adding, changing, leaving out or removing
+ * a website. Robin suggests; the user picks.
  */
 
 /** The skills Robin loads before a task (./skills.ts). */
@@ -65,7 +71,7 @@ const TOOLS = {
     }
   },
   addKnowledgeSource: {
-    risk: 'write',
+    risk: 'critical',
     skill: 'manage-websites',
     label: { running: 'Adding a website', done: 'Added' }
   },
@@ -75,7 +81,7 @@ const TOOLS = {
     label: { running: 'Asking for a new read', done: 'Queued a new read' }
   },
   updateKnowledgeSource: {
-    risk: 'write',
+    risk: 'critical',
     skill: 'manage-websites',
     label: {
       running: 'Changing how a website is read',
@@ -83,7 +89,7 @@ const TOOLS = {
     }
   },
   excludeKnowledgePage: {
-    risk: 'write',
+    risk: 'critical',
     skill: 'manage-websites',
     label: { running: 'Leaving a page out', done: 'Left a page out' }
   },
@@ -117,12 +123,12 @@ const TOOLS = {
     label: { running: 'Reading the post', done: 'Read the post' }
   },
   startIdeaRun: {
-    risk: 'write',
+    risk: 'critical',
     skill: 'create-posts',
     label: { running: 'Starting an idea run', done: 'Started an idea run' }
   },
   ideasFromFile: {
-    risk: 'write',
+    risk: 'critical',
     skill: 'create-posts',
     label: {
       running: 'Reading the file for ideas',
@@ -146,7 +152,7 @@ const TOOLS = {
     label: { running: 'Following the writing', done: 'Posts written' }
   },
   revisePost: {
-    risk: 'write',
+    risk: 'critical',
     skill: 'create-posts',
     background: true,
     label: { running: 'Starting a rewrite', done: 'Rewriting the post' }

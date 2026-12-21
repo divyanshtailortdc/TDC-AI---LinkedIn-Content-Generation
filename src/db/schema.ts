@@ -3219,7 +3219,12 @@ export const agentMessagesTable = pgTable(
   ]
 )
 
-export const AGENT_ACTION_RISKS = ['write', 'critical'] as const
+/**
+ * write: Robin changed something; critical: it ran after the user approved
+ * it on a card; choice: what the user picked or decided on a card (ideas and
+ * formats to write, posts to fix), recorded when the browser answers.
+ */
+export const AGENT_ACTION_RISKS = ['write', 'critical', 'choice'] as const
 export type AgentActionRisk = (typeof AGENT_ACTION_RISKS)[number]
 
 /**
@@ -3236,7 +3241,7 @@ export type AgentActionStatus = (typeof AGENT_ACTION_STATUSES)[number]
 
 /**
  * One thing Robin did, or was refused by the user: a call to a tool that
- * changes something. Written by the server, never from the browser's copy of
+ * changes something, or the user's answer on a card. Written by the server, never from the browser's copy of
  * the chat, so it is the record of who approved what. A tool call runs at
  * most once (the unique call id), so an approval sent again cannot repeat it.
  */

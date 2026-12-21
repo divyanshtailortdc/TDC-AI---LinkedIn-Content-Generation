@@ -5,6 +5,7 @@ import { ProgressBar } from '@/components/ui/meter'
 import { StatusChip } from '@/components/ui/status-chip'
 import { AlertCircle, Check, FileText, Loader2, PenLine } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { FixChoice, fixSummary } from './fix-choice'
 import { draftIdeaSettled, draftProgressSettled } from '@/lib/assistant/progress'
 import {
   Card,
@@ -25,9 +26,35 @@ type WrittenPost = {
   problems: string[]
 }
 
+type Progress = Extract<
+  Awaited<ReturnType<typeof assistantDraftProgress>>,
+  { success: true }
+>
+
+/** waitForPosts' result: the posts, the ideas not written, and the posts to fix. */
+function writingResult(progress: Progress, idsKey: string, fix: string[]) {
+  const found = new Map(progress.ideas.map(idea => [idea.id, idea]))
+  return {
+    posts: progress.posts.slice(0, 40),
+    failed: idsKey
+      .split(',')
+      .filter(Boolean)
+      .filter(id => !progress.posts.some(p => p.ideaId === id))
+      .map(id => ({
+        ideaId: id,
+        error:
+          found.get(id)?.error ??
+          (found.has(id) ? 'It could not be written.' : 'This idea was not found.')
+      })),
+    fix
+  }
+}
+
 /**
  * Follows the posts writePosts started. It waits until each idea has a post
- * or a reported failure, then gives the results to Robin to review.
+ * or a reported failure. Then, if the checks found problems, the user ticks
+ * the posts Robin should fix (nothing is ticked for them); the results, with
+ * those posts as `fix`, go to Robin. With no problems they go at once.
  */
 export function DraftProgressCard({
   part,
@@ -75,25 +102,20 @@ export function DraftProgressCard({
   const done =
     progress !== undefined && draftProgressSettled(progress.ideas)
 
+  const written = progress?.posts.slice(0, 40) ?? []
+  const flagged = written.filter(p => p.problems.length > 0)
+  const answer = (fix: string[]) => {
+    if (!progress || answered.current) return
+    answered.current = true
+    onOutput(part.toolCallId, 'waitForPosts', writingResult(progress, idsKey, fix))
+  }
+
+  // Nothing to decide: every post passed the checks, or none was written.
   useEffect(() => {
     if (!open || busy || !done || answered.current || !progress) return
+    if (progress.posts.slice(0, 40).some(p => p.problems.length > 0)) return
     answered.current = true
-    const found = new Map(progress.ideas.map(idea => [idea.id, idea]))
-    onOutput(part.toolCallId, 'waitForPosts', {
-      posts: progress.posts.slice(0, 40),
-      failed: idsKey
-        .split(',')
-        .filter(Boolean)
-        .filter(id => !progress.posts.some(p => p.ideaId === id))
-        .map(id => ({
-          ideaId: id,
-          error:
-            found.get(id)?.error ??
-            (found.has(id)
-              ? 'It could not be written.'
-              : 'This idea was not found.')
-        }))
-    })
+    onOutput(part.toolCallId, 'waitForPosts', writingResult(progress, idsKey, []))
   }, [open, busy, done, progress, idsKey, onOutput, part.toolCallId])
 
   if (part.state === 'input-streaming')
@@ -109,6 +131,7 @@ export function DraftProgressCard({
       p => record(p) as unknown as WrittenPost
     )
     const failed = Array.isArray(output.failed) ? output.failed.length : 0
+    const fixing = fixSummary(strings(output.fix))
     return (
       <div>
         <Line
@@ -118,6 +141,7 @@ export function DraftProgressCard({
           {posts.length === 0
             ? 'No post could be written.'
             : `${plural(posts.length, 'post')} written${failed ? `; ${plural(failed, 'idea')} could not be written` : ''}`}
+          {fixing && ` · ${fixing}`}
         </Line>
         <PostLinks
           posts={posts.map(p => {
@@ -141,6 +165,21 @@ export function DraftProgressCard({
       <Line icon={AlertCircle} tone="error">
         {problem}
       </Line>
+    )
+
+  if (done && flagged.length > 0)
+    return (
+      <FixChoice
+        title={`${plural(written.length, 'post')} written`}
+        posts={flagged.map(p => ({
+          postId: p.postId,
+          label: `${p.format}: ${p.opening}`,
+          problems: p.problems
+        }))}
+        passing={written.length - flagged.length}
+        busy={busy}
+        onAnswer={answer}
+      />
     )
 
   const finished = progress

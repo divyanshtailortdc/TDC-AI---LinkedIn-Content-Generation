@@ -2,7 +2,7 @@ import 'server-only'
 
 import { db } from '@/db'
 import { runsTable } from '@/db/schema'
-import { FORMAT_IDS, formatOf, FORMATS } from '@/lib/formats'
+import { FORMAT_IDS, formatOf, FORMATS, isFormatId } from '@/lib/formats'
 import { PLATFORM_IDS } from '@/lib/platforms'
 import { postFullText } from '@/lib/post-text'
 import { publicErrorMessage } from '@/lib/public-error'
@@ -33,13 +33,20 @@ import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import { RunInProgressError } from '~/jobs/run-guard'
 import type { ActionLog } from './actions'
-import { choosePosts, decodeApprovalChoices } from './approval-choices'
+import {
+  choosePosts,
+  chosenTime,
+  decodeApprovalChoices,
+  decodeRewriteChoice,
+  decodeRunChoices
+} from './approval-choices'
 import { CHAT_FILE_LIMITS } from './chat-files'
 import {
   chooseChatFiles,
   ideasFromChatFiles,
   type ChatFileAccess
 } from './file-ideas'
+import type { RewriteApprovals } from './rewrite-approvals'
 import { loadedSkill } from './skills'
 import {
   ASSISTANT_SKILL_IDS,
@@ -60,11 +67,19 @@ import { localDateTime } from './when'
  *   tools the browser answers (pickIdeas, waitForPosts, waitForRevisions)
  *   show its progress as a card and hand back what the user picked, or the
  *   finished posts.
- * - writePosts writes only ideas the user picked on a pick card.
+ * - Robin suggests; the user picks. startIdeaRun and ideasFromFile run only
+ *   after the user approves them on the find-ideas card, with the goals,
+ *   platform and skills ticked there, not the ones Robin suggested.
+ * - writePosts writes only a pick the user made on a pick card: those ideas,
+ *   in those formats, with those skills (read back from the action log).
+ * - revisePost runs only after the user approves it: on its own card, or on
+ *   an earlier one (Fix these, Change it; ./rewrite-approvals.ts), and then
+ *   with what the user approved, not with Robin's words.
  * - approvePosts and publishPosts run only after the user approves them in
  *   the chat (toolApproval in ./agent.ts); the card shows the posts from the
  *   server, not from anything the model wrote, and the user can leave posts
- *   out of what runs (./approval-choices.ts), never add any.
+ *   out of what runs or change their times (./approval-choices.ts), never
+ *   add any.
  */
 
 export interface ContentToolContext {
@@ -83,6 +98,8 @@ export interface ContentToolContext {
   approvalReasons: ReadonlyMap<string, string | undefined>
   /** The files attached in this chat; absent outside a chat. */
   chatFiles?: ChatFileAccess
+  /** Rewrites the user already said yes to on a card this turn. */
+  rewrites?: RewriteApprovals
 }
 
 const uuid = z.string().uuid()
@@ -215,6 +232,30 @@ const UNREADABLE_CHOICES =
   'The choices on the card could not be read, so nothing was done. Ask again.'
 
 const uniquePosts = (ids: string[]) => new Set(ids).size === ids.length
+
+/** The goals the user ticked that are this identity's active goals. */
+async function ownActiveGoals(accountId: string, ids: string[]) {
+  if (ids.length === 0) return []
+  const active = new Set(
+    (await listIdentityGoals(accountId)).filter(g => g.isActive).map(g => g.id)
+  )
+  return [...new Set(ids)].filter(id => active.has(id))
+}
+
+/** The rewriter's limit on an instruction (regeneratePostForActor). */
+const MAX_INSTRUCTION_CHARS = 1000
+
+/** "Fix these problems", from what the checks find now, not from Robin. */
+export function fixInstruction(problems: string[]): string {
+  const said = `Fix these problems: ${problems.map(p => `"${p}"`).join('; ')}`
+  return said.length > MAX_INSTRUCTION_CHARS
+    ? `${said.slice(0, MAX_INSTRUCTION_CHARS - 1)}…`
+    : said
+}
+
+/** Skills the user ticked on a card, added to the always-on ones; none: the default. */
+const tickedSkills = (accountId: string, ids: string[]) =>
+  skillChoiceOf(accountId, ids.length > 0 ? ids : undefined)
 
 export function contentTools(ctx: ContentToolContext): ToolSet {
   const { actor } = ctx
@@ -353,27 +394,45 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
 
     startIdeaRun: tool({
       description:
-        'Start an idea run: research and idea writing for the chosen goals, in the background for a few minutes. Then call pickIdeas with its runId.',
+        'Start an idea run: research and idea writing, in the background for a few minutes. The app first shows the user a card with their goals, platforms and skills, with yours marked as suggestions; they tick what to use, and it starts only when they click. Then call pickIdeas with its runId.',
       inputSchema: z.object({
-        goalIds: z.array(uuid).min(1).max(5),
+        goalIds: z
+          .array(uuid)
+          .max(5)
+          .optional()
+          .describe(
+            'Goals from listGoals that fit the request, suggested on the card. The user ticks the goals to use.'
+          ),
         platform: z
           .enum(PLATFORM_IDS)
           .optional()
           .describe('Only when the user names one platform'),
         skillIds: skillIdsInput
       }),
-      execute: safely('startIdeaRun', async ({ goalIds, platform, skillIds }) => {
+      execute: safely('startIdeaRun', async (_input, { toolCallId }) => {
+        // What the user ticked on the card, not what Robin suggested.
+        const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
+        if (!choices) return { error: UNREADABLE_CHOICES }
+        const goalIds = await ownActiveGoals(accountId, choices.goalIds)
+        if (goalIds.length === 0)
+          return {
+            error:
+              'None of the goals ticked is an active goal, so no run was started.'
+          }
         try {
           const run = await startRunForIdentity(
             { accountId },
             goalIds,
-            platform ?? null,
+            choices.platform,
             ctx.schedule,
-            await skillChoiceOf(accountId, skillIds)
+            await tickedSkills(accountId, choices.skillIds)
           )
           return {
             runId: run.id,
-            status: 'Started. The pick card shows its progress.'
+            goalIds,
+            platform: choices.platform ?? 'every platform',
+            status:
+              'Started with what the user ticked. The pick card shows its progress.'
           }
         } catch (err) {
           if (!(err instanceof RunInProgressError)) throw err
@@ -388,7 +447,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
 
     ideasFromFile: tool({
       description:
-        'Make ideas for posts from files the user attached in this chat (PDFs, images): it reads them and saves ideas whose facts are quoted from them. Takes up to a minute. Then call pickIdeas with the ideaIds it returns.',
+        'Make ideas for posts from files the user attached in this chat (PDFs, images): it reads them and saves ideas whose facts are quoted from them. The app first shows the user a card with the files, their goals and platforms (yours marked as suggestions) and how many ideas; it reads only when they click, with what they ticked. Takes up to a minute. Then call pickIdeas with the ideaIds it returns: the pick card shows each idea\'s facts.',
       inputSchema: z.object({
         files: z
           .array(z.string().min(1).max(200))
@@ -411,7 +470,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .max(5)
           .optional()
           .describe(
-            'Only goals from listGoals that fit the request. Leave out when none fits or the user did not say: each idea then serves the goal it fits, or none.'
+            'Goals from listGoals that fit the request, suggested on the card. Leave out when none fits. The user ticks the goals, or none.'
           ),
         platform: z
           .enum(PLATFORM_IDS)
@@ -428,20 +487,28 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       }),
       execute: safely(
         'ideasFromFile',
-        async ({ files, count, goalIds, platform, request, skillIds }) => {
+        async ({ files, count, request }, { toolCallId }) => {
+          // What the user ticked on the card, not what Robin suggested.
+          const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
+          if (!choices) return { error: UNREADABLE_CHOICES }
           if (!ctx.chatFiles)
             return { error: 'Files can only be read in a chat.' }
           const chosen = chooseChatFiles(ctx.chatFiles, files)
           if ('error' in chosen) return chosen
+          const goalIds = await ownActiveGoals(accountId, choices.goalIds)
+          if (choices.goalIds.length > 0 && goalIds.length === 0)
+            return {
+              error: 'None of the goals ticked is an active goal, so the file was not read.'
+            }
           const result = await ideasFromChatFiles({
             actor,
             files: chosen,
             read: ctx.chatFiles.read,
-            count,
+            count: choices.count ?? count,
             goalIds,
-            platform,
+            platform: choices.platform ?? undefined,
             request,
-            skills: await skillChoiceOf(accountId, skillIds)
+            skills: await tickedSkills(accountId, choices.skillIds)
           })
           if ('error' in result) return result
           const unchecked = result.ideas.some(i => i.unchecked > 0)
@@ -469,7 +536,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     // ticks the ideas and formats to write.
     pickIdeas: tool({
       description:
-        'Show the user ideas to pick from, as a card in the chat; they tick the ideas to write and the formats. Give runId (the card waits for the run to finish) or ideaIds (existing ideas). Returns what they picked. Never pick for them.',
+        'Show the user ideas to pick from, as a card in the chat. Nothing is ticked for them: they tick the ideas, the formats and any skills you suggest, and can edit or reject an idea. Give runId (the card waits for the run to finish) or ideaIds (existing ideas). Returns what they picked. Never pick for them.',
       inputSchema: z
         .object({
           runId: uuid.optional(),
@@ -485,7 +552,14 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             .array(formatId)
             .max(6)
             .optional()
-            .describe('The post formats the user asked for')
+            .describe('The post formats the user asked for'),
+          skillIds: z
+            .array(uuid)
+            .max(30)
+            .optional()
+            .describe(
+              'Only when the user asked for particular skills: their skillIds from listSkills, shown on the card for the user to tick. The always-on skills apply anyway.'
+            )
         })
         .refine(
           v => Boolean(v.runId) !== Boolean(v.ideaIds),
@@ -494,7 +568,12 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       outputSchema: z.union([
         z.object({
           ideaIds: z.array(uuid).max(MAX_PICKED_IDEAS),
-          formats: z.array(formatId).max(6)
+          formats: z.array(formatId).max(6),
+          /** Skills the user ticked, besides the always-on ones. */
+          skillIds: z.array(uuid).max(30).optional(),
+          /** Ideas the user edited or rejected on the card. */
+          edited: z.array(uuid).max(12).optional(),
+          rejected: z.array(uuid).max(12).optional()
         }),
         z.object({ error: z.string().max(500) })
       ])
@@ -502,19 +581,27 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
 
     writePosts: tool({
       description:
-        'Write posts for the ideas the user picked on the pick card, in the formats they picked. Runs in the background; then call waitForPosts.',
+        'Write posts for the ideas the user picked on a pick card: the app writes them in the formats and with the skills the user picked there. Runs in the background; then call waitForPosts.',
       inputSchema: z.object({
-        ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS),
-        formats: z.array(formatId).min(1).max(6),
-        skillIds: skillIdsInput
+        ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS)
       }),
-      execute: safely('writePosts', async ({ ideaIds, formats, skillIds }) => {
-        if (ideaIds.some(id => !ctx.pickedIdeaIds.has(id))) {
+      execute: safely('writePosts', async ({ ideaIds }) => {
+        // The user's pick, as the server recorded it: Robin cannot change
+        // the formats or skills, or add an idea.
+        const pick = ideaIds.every(id => ctx.pickedIdeaIds.has(id))
+          ? (await ctx.actions.picks()).find(p =>
+              ideaIds.every(id => p.ideaIds.includes(id))
+            )
+          : undefined
+        if (!pick) {
           return {
             error:
-              'Posts are written only for ideas the user picked on a pick card. Call pickIdeas first.'
+              'Posts are written only for ideas the user picked together on a pick card. Call pickIdeas first.'
           }
         }
+        const formats = pick.formats.filter(isFormatId)
+        if (formats.length === 0)
+          return { error: 'No format was picked. Call pickIdeas again.' }
         // Proposed ideas become approved, as on the run's page; drafted
         // ones (a new format for an idea with posts) are left as they are.
         await approveManyIdeasForIdentity(accountId, ideaIds)
@@ -523,9 +610,9 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           {
             ideaIds,
             formats,
-            // Absent: each idea keeps its own skills (its run's).
-            ...(skillIds !== undefined && {
-              skillIds: await skillChoiceOf(accountId, skillIds)
+            // None ticked: each idea keeps its own skills (its run's).
+            ...(pick.skillIds.length > 0 && {
+              skillIds: await skillChoiceOf(accountId, pick.skillIds)
             }),
             strictAccountScope: true
           },
@@ -534,6 +621,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         if (!result.success) return { error: result.error }
         return {
           writing: result.queuedIds,
+          formats: formats.map(formatLabel),
           ...(result.note ? { note: result.note } : {})
         }
       })
@@ -543,7 +631,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     // posts with what the checks found.
     waitForPosts: tool({
       description:
-        'Wait for the posts writePosts started, as a card showing their progress. Returns each post with the problems the checks found, and any idea that could not be written.',
+        'Wait for the posts writePosts started, as a card showing their progress. Returns each post with the problems the checks found, any idea that could not be written, and fix: the posts the user chose to have fixed.',
       inputSchema: z.object({
         ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS)
       }),
@@ -561,23 +649,54 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .max(40),
         failed: z
           .array(z.object({ ideaId: uuid, error: z.string().max(500) }))
-          .max(MAX_PICKED_IDEAS)
+          .max(MAX_PICKED_IDEAS),
+        /** Posts the user chose to have fixed: call revisePost for each. */
+        fix: z.array(uuid).max(40).optional()
       })
     }),
 
     revisePost: tool({
       description:
-        "Rewrite a post with the app's writer, saying what to change: the checks' problems, or the user's words. Runs in the background; call it for every post to rewrite, then waitForRevisions with their postIds. The post goes back to review.",
+        "Rewrite a post with the app's writer. For a post the user chose to fix (fix, on the writing or rewriting card) or asked to change on the approve card, leave instruction out: the app uses what they approved, with no second card. Any other rewrite shows the user a card with the post and your instruction, which they can edit, and runs only if they approve. Runs in the background; call it for every post to rewrite, then waitForRevisions with their postIds. The post goes back to review.",
       inputSchema: z.object({
         postId: uuid,
-        instruction: z.string().min(3).max(1000),
+        instruction: z
+          .string()
+          .min(3)
+          .max(MAX_INSTRUCTION_CHARS)
+          .optional()
+          .describe(
+            'What to change, for a rewrite the user asked for in the chat. Leave out for posts they chose to fix or change on a card.'
+          ),
         skillIds: skillIdsInput
       }),
       execute: safely(
         'revisePost',
-        async ({ postId, instruction, skillIds }, { toolCallId }) => {
-          if (!(await getPostDetailForActor(actor, postId)))
-            return { error: 'Post not found.' }
+        async ({ postId, instruction: suggested, skillIds }, { toolCallId }) => {
+          const post = await getPostDetailForActor(actor, postId)
+          if (!post) return { error: 'Post not found.' }
+          // What the user approved, not Robin's words: the change they typed
+          // or "fix the problems" from an earlier card, else this call's
+          // card, as they left it.
+          let instruction: string
+          const earlier = ctx.rewrites?.forCall(toolCallId)
+          if (earlier) {
+            const problems = problemsOf(post.lintFindings)
+            if (!earlier.instruction && problems.length === 0)
+              return {
+                error:
+                  'The checks find no problems left in this post, so it was not rewritten.'
+              }
+            instruction = earlier.instruction ?? fixInstruction(problems)
+          } else {
+            const choice = decodeRewriteChoice(
+              ctx.approvalReasons.get(toolCallId)
+            )
+            if (!choice) return { error: UNREADABLE_CHOICES }
+            const chosen = choice.instruction ?? suggested
+            if (!chosen) return { error: 'Say what to change in the post.' }
+            instruction = chosen
+          }
           const skills = await skillChoiceOf(accountId, skillIds)
           ctx.schedule(async () => {
             try {
@@ -599,6 +718,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           })
           return {
             postId,
+            instruction,
             status:
               'Rewriting in the background. Call waitForRevisions with the postIds.'
           }
@@ -610,7 +730,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     // posts with what the checks still find.
     waitForRevisions: tool({
       description:
-        'Wait for the rewrites revisePost started, as a card showing their progress. Returns each post with the problems the checks still find, and any rewrite that failed.',
+        'Wait for the rewrites revisePost started, as a card showing their progress. Returns each post with the problems the checks still find, any rewrite that failed, and fix: the posts the user chose to have fixed again.',
       inputSchema: z.object({
         postIds: z.array(uuid).min(1).max(MAX_BATCH_POSTS)
       }),
@@ -626,12 +746,14 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .max(MAX_BATCH_POSTS),
         failed: z
           .array(z.object({ postId: uuid, error: z.string().max(500) }))
-          .max(MAX_BATCH_POSTS)
+          .max(MAX_BATCH_POSTS),
+        /** Posts the user chose to have fixed again: call revisePost for each. */
+        fix: z.array(uuid).max(MAX_BATCH_POSTS).optional()
       })
     }),
 
     approvePosts: tool({
-      description: `Ask the user to approve posts, on one card (at most ${MAX_BATCH_POSTS}). The app shows each post and what the checks found; the user approves, asks for a change or leaves out each one, and it runs only when they click. Returns the posts approved, the changes asked for, and the posts left out.`,
+      description: `Ask the user to approve posts, on one card (at most ${MAX_BATCH_POSTS}). The app shows each post and what the checks found; the user approves, asks for a change or leaves out each one, and it runs only when they click. Returns the posts approved, the changes asked for (call revisePost for each, without an instruction: the app uses the user's words), and the posts left out.`,
       inputSchema: z.object({
         postIds: z
           .array(uuid)
@@ -643,6 +765,10 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         const choices = choicesFor(ctx, toolCallId)
         if (!choices) return { error: UNREADABLE_CHOICES }
         const { run, skipped, changes } = choosePosts(postIds, choices)
+        // The changes typed on this card are rewrites the user asked for:
+        // revisePost runs them with their words, with no second card.
+        for (const change of changes)
+          ctx.rewrites?.allow({ postId: change.postId, instruction: change.request })
         const approved: string[] = []
         const failed: Array<{ postId: string; error: string }> = []
         for (const postId of run) {
@@ -663,7 +789,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     }),
 
     publishPosts: tool({
-      description: `Publish approved posts now, or schedule them, through the identity's publishing service, on one card (at most ${MAX_BATCH_POSTS}). The app shows each post, the account it goes out on and its time, with Approve; the user can leave posts out, and it runs only when they click. Returns what happened to each post.`,
+      description: `Publish approved posts now, or schedule them, through the identity's publishing service, on one card (at most ${MAX_BATCH_POSTS}). The app shows each post, the account it goes out on and your time as a suggestion, with Approve; the user can change a time or leave posts out, and it runs only when they click, with their times. Returns what happened to each post.`,
       inputSchema: z.object({
         posts: z
           .array(
@@ -694,7 +820,10 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         const results = []
         for (const { postId, when } of posts) {
           if (!run.includes(postId)) continue
-          results.push({ postId, ...(await publishOne(postId, when)) })
+          results.push({
+            postId,
+            ...(await publishOne(postId, chosenTime(postId, when, choices)))
+          })
         }
         return { results, skipped }
       })

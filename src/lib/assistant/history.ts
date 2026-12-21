@@ -276,6 +276,41 @@ export function mergeAnswer(stored: UIMessage, incoming: UIMessage): UIMessage {
   }
 }
 
+/**
+ * The cards the browser answered in this request (pickIdeas, waitForPosts,
+ * waitForRevisions): calls the saved answer still waited on that the merged
+ * one has a result for. Answers from earlier requests are not repeated.
+ */
+export function newCardAnswers(
+  stored: UIMessage,
+  merged: UIMessage
+): Array<{ toolName: string; toolCallId: string; input: unknown; output: unknown }> {
+  const waiting = new Set(
+    stored.parts
+      .filter(
+        p =>
+          isToolUIPart(p) &&
+          p.state === 'input-available' &&
+          isClientTool(getToolName(p))
+      )
+      .map(p => (isToolUIPart(p) ? p.toolCallId : ''))
+  )
+  return merged.parts.flatMap(part =>
+    isToolUIPart(part) &&
+    part.state === 'output-available' &&
+    waiting.has(part.toolCallId)
+      ? [
+          {
+            toolName: getToolName(part),
+            toolCallId: part.toolCallId,
+            input: part.input,
+            output: part.output
+          }
+        ]
+      : []
+  )
+}
+
 export interface ApprovalAnswer {
   toolName: string
   toolCallId: string

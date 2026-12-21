@@ -22,8 +22,8 @@ import { KNOWLEDGE_LIMITS, PAGE_TYPES } from './types'
 /**
  * The knowledge base as agent tools (docs/KNOWLEDGE_BASE_RAG.md §9), for
  * Robin (src/lib/assistant/agent.ts). What each one risks, the skill that
- * unlocks the ones that change sources (manage-websites) and the approval
- * removing one needs are in Robin's tool registry
+ * unlocks the ones that change sources (manage-websites) and the approvals
+ * adding, changing, leaving out and removing need are in Robin's tool registry
  * (src/lib/assistant/tool-registry.ts), and enforced around every tool by
  * src/lib/assistant/tool-guard.ts.
  *
@@ -189,7 +189,7 @@ export function knowledgeTools(
     }),
     addKnowledgeSource: tool({
       description:
-        'Add a website to the knowledge base and start reading it. Only when the user asked for it in this conversation.',
+        'Add a website to the knowledge base and start reading it, when the user asks for it. The app asks the user to approve it on a card; it runs only if they do.',
       inputSchema: z.object({
         url: z
           .string()
@@ -243,7 +243,7 @@ export function knowledgeTools(
     }),
     updateKnowledgeSource: tool({
       description:
-        'Change how a website is read: which sections, how often, how many pages, or pause it. Only what the user asked to change.',
+        'Change how a website is read: which sections, how often, how many pages, or pause it. Only what the user asked to change. The app shows the user the changes on a card; it runs only if they approve.',
       inputSchema: z.object({
         sourceId: uuid,
         includePaths: z
@@ -283,7 +283,7 @@ export function knowledgeTools(
     }),
     excludeKnowledgePage: tool({
       description:
-        'Stop using one website page (documentId): it is no longer read or searched. The user can put it back.',
+        'Stop using one website page (documentId): it is no longer read or searched. The user can put it back. The app asks the user to approve it on a card; it runs only if they do.',
       inputSchema: z.object({ documentId: uuid }),
       execute: ({ documentId }) =>
         run(actor, async scope => {

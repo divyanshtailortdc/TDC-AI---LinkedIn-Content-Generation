@@ -1,0 +1,2 @@
+ALTER TABLE "agent_actions" DROP CONSTRAINT "agent_actions_risk_check";--> statement-breakpoint
+ALTER TABLE "agent_actions" ADD CONSTRAINT "agent_actions_risk_check" CHECK ("agent_actions"."risk" in ('write', 'critical', 'choice'));

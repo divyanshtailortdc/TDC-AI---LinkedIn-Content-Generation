@@ -6,6 +6,7 @@ import { ProgressBar } from '@/components/ui/meter'
 import { StatusChip } from '@/components/ui/status-chip'
 import { AlertCircle, Check, Loader2, PenLine, RefreshCw } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { FixChoice, fixSummary } from './fix-choice'
 import {
   Card,
   Line,
@@ -21,10 +22,26 @@ import { usePoll } from './use-poll'
 const stillRunning = (posts: RevisionState[]) =>
   posts.some(post => post.state === 'running')
 
+/** waitForRevisions' result: the posts rewritten, the rewrites that failed, and the posts to fix again. */
+function rewriteResult(posts: RevisionState[], fix: string[]) {
+  return {
+    posts: posts.flatMap(p =>
+      p.state === 'done'
+        ? [{ postId: p.postId, opening: p.opening, problems: p.problems }]
+        : []
+    ),
+    failed: posts.flatMap(p =>
+      p.state === 'failed' ? [{ postId: p.postId, error: p.error }] : []
+    ),
+    fix
+  }
+}
+
 /**
  * Follows the rewrites revisePost started in the background. Once none is
  * still running, the posts with what the checks still find in each, and the
- * rewrites that failed, are the tool's result.
+ * rewrites that failed, are the tool's result. If problems are left, the
+ * user ticks the posts to fix again first (nothing is ticked for them).
  */
 export function RevisionProgressCard({
   part,
@@ -54,19 +71,22 @@ export function RevisionProgressCard({
   })
   const done = progress !== undefined && !stillRunning(progress.posts)
 
+  const flagged = (progress?.posts ?? []).flatMap(p =>
+    p.state === 'done' && p.problems.length > 0 ? [p] : []
+  )
+  const answer = (fix: string[]) => {
+    if (!progress || answered.current) return
+    answered.current = true
+    onOutput(part.toolCallId, 'waitForRevisions', rewriteResult(progress.posts, fix))
+  }
+
+  // Nothing to decide: no problems left in any post rewritten.
   useEffect(() => {
     if (!open || busy || !done || answered.current || !progress) return
+    if (progress.posts.some(p => p.state === 'done' && p.problems.length > 0))
+      return
     answered.current = true
-    onOutput(part.toolCallId, 'waitForRevisions', {
-      posts: progress.posts.flatMap(p =>
-        p.state === 'done'
-          ? [{ postId: p.postId, opening: p.opening, problems: p.problems }]
-          : []
-      ),
-      failed: progress.posts.flatMap(p =>
-        p.state === 'failed' ? [{ postId: p.postId, error: p.error }] : []
-      )
-    })
+    onOutput(part.toolCallId, 'waitForRevisions', rewriteResult(progress.posts, []))
   }, [open, busy, done, progress, onOutput, part.toolCallId])
 
   if (part.state === 'input-streaming')
@@ -80,6 +100,7 @@ export function RevisionProgressCard({
     const output = record(part.output)
     const posts = Array.isArray(output.posts) ? output.posts.map(record) : []
     const failed = Array.isArray(output.failed) ? output.failed.length : 0
+    const fixing = fixSummary(strings(output.fix))
     return (
       <div>
         <Line
@@ -89,6 +110,7 @@ export function RevisionProgressCard({
           {posts.length === 0
             ? 'No post could be rewritten.'
             : `Rewrote ${plural(posts.length, 'post')}${failed ? `; ${failed} could not be rewritten` : ''}`}
+          {fixing && ` · ${fixing} again`}
         </Line>
         <PostLinks
           posts={posts.map(p => {
@@ -114,6 +136,21 @@ export function RevisionProgressCard({
       <Line icon={AlertCircle} tone="error">
         {problem}
       </Line>
+    )
+
+  if (done && flagged.length > 0)
+    return (
+      <FixChoice
+        title={postIds.length === 1 ? 'Post rewritten' : `${plural(postIds.length, 'post')} rewritten`}
+        posts={flagged.map(p => ({
+          postId: p.postId,
+          label: p.opening || 'The post',
+          problems: p.problems
+        }))}
+        passing={progress.posts.filter(p => p.state === 'done').length - flagged.length}
+        busy={busy}
+        onAnswer={answer}
+      />
     )
 
   const finished = progress

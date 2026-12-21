@@ -19,6 +19,7 @@ import { knowledgeTools } from '../knowledge/agent-tools'
 import type { ActionLog } from './actions'
 import { contentTools } from './content-tools'
 import type { ChatFileAccess } from './file-ideas'
+import type { RewriteApprovals } from './rewrite-approvals'
 import { ASSISTANT_SKILLS, skillCatalog } from './skills'
 import { guardTools } from './tool-guard'
 import {
@@ -81,7 +82,7 @@ ${facts.join(' ')}
 - Plan before you act. For a task, first call loadSkill with the skill it needs, then follow the skill's steps in order. A loaded skill stays loaded for the whole chat. The skills:
 ${skillCatalog()}
 - Questions about the company, its goals, skills, ideas or posts need no skill: use searchKnowledge, listGoals, listSkills, listIdeas, listPosts or getPost.
-- The user decides, and the app's checks judge the posts. Posts are written only for ideas the user picked; approving, publishing and removing show the user a card and run only when they click.
+- The user decides, and the app's checks judge the posts. You suggest; the user picks. Starting an idea run, reading a file for ideas, rewriting a post, approving, publishing, and adding, changing, leaving out or removing a website each show the user a card, and run only when they click, with what they chose on it. Posts are written only for the ideas, formats and skills the user picked. Never pick goals, ideas, formats or times for the user, and never ask for a typed confirmation first: the card asks.
 - Long work (an idea run, writing posts) runs in the background, and the cards in the chat show its progress. Never say something is done before a tool says so.
 - When a tool returns an error, say in plain words what happened and what the user can do.
 - Keep messages short: a few sentences or a short list. Use **bold**, lists and links; no headings, tables or code blocks. Link app pages with relative links, such as [the post](/posts/POST_ID), [Ideas](/ideas), [Goals](/goals), [Schedule](/schedule).
@@ -120,21 +121,36 @@ function approvalSecret(actor: ActorContext): Uint8Array {
 /**
  * Approval cards only once the tool's skill is loaded. Before that the tool
  * runs straight away and refuses (a card for a call that cannot run would
- * ask the user for nothing).
+ * ask the user for nothing). A rewrite the user already said yes to on a
+ * card this turn (./rewrite-approvals.ts) is approved for them, once, with
+ * no second card; the guard (./tool-guard.ts) checks the same.
  */
-function approvalWhenLoaded(loadedSkills: ReadonlySet<AssistantSkillId>) {
+export function approvalWhenLoaded(
+  loadedSkills: ReadonlySet<AssistantSkillId>,
+  rewrites?: RewriteApprovals
+) {
   return Object.fromEntries(
     ASSISTANT_TOOL_NAMES.filter(needsApproval).map(name => [
       name,
-      (): ToolApprovalStatus => {
+      (
+        input: unknown,
+        { toolCallId }: { toolCallId: string }
+      ): ToolApprovalStatus => {
         const skill = skillOfTool(name)
-        return !skill || loadedSkills.has(skill)
-          ? 'user-approval'
-          : 'not-applicable'
+        if (skill && !loadedSkills.has(skill)) return 'not-applicable'
+        if (name === 'revisePost' && rewrites) {
+          const postId = (input as { postId?: unknown } | null)?.postId
+          if (typeof postId === 'string' && rewrites.claim(postId, toolCallId))
+            return { type: 'approved', reason: EARLIER_CARD }
+        }
+        return 'user-approval'
       }
     ])
   )
 }
+
+/** Why a rewrite ran without its own card. */
+const EARLIER_CARD = 'Approved on an earlier card'
 
 /** What one turn knows besides the messages it sends. */
 export interface AssistantTurnContext {
@@ -187,6 +203,8 @@ export interface AssistantToolParams {
   approvalReasons?: ReadonlyMap<string, string | undefined>
   /** The files attached in this chat (ideasFromFile). */
   chatFiles?: ChatFileAccess
+  /** Rewrites the user already said yes to on a card this turn. */
+  rewrites?: RewriteApprovals
   /** A tool queued a website crawl. */
   onQueued?: () => void
 }
@@ -205,13 +223,21 @@ export function createAssistantTools(params: AssistantToolParams): ToolSet {
         schedule: params.schedule,
         actions: params.actions,
         approvalReasons,
-        chatFiles: params.chatFiles
+        chatFiles: params.chatFiles,
+        rewrites: params.rewrites
       })
     },
     {
       loadedSkills: params.loadedSkills,
       actions: params.actions,
-      approvalReasons
+      approvalReasons,
+      approvedEarlier: toolCallId => {
+        const rewrite = params.rewrites?.forCall(toolCallId)
+        if (!rewrite) return undefined
+        return rewrite.instruction
+          ? `${EARLIER_CARD}: ${rewrite.instruction}`
+          : `${EARLIER_CARD}: fix the problems the checks found`
+      }
     }
   )
 }
@@ -223,6 +249,8 @@ export function createAssistant(params: {
   tools: ToolSet
   /** The same set the tools were made with. */
   loadedSkills: ReadonlySet<AssistantSkillId>
+  /** The same rewrites the tools were made with. */
+  rewrites?: RewriteApprovals
   identity: AssistantIdentity
   /** The user's IANA time zone (checked by the caller). */
   timezone: string
@@ -250,7 +278,7 @@ export function createAssistant(params: {
         ]
       : [main, extra].filter(Boolean).join('\n\n'),
     tools: params.tools,
-    toolApproval: approvalWhenLoaded(params.loadedSkills),
+    toolApproval: approvalWhenLoaded(params.loadedSkills, params.rewrites),
     experimental_toolApprovalSecret: approvalSecret(params.actor),
     stopWhen: stepCountIs(MAX_STEPS),
     maxOutputTokens: MAX_OUTPUT_TOKENS,
