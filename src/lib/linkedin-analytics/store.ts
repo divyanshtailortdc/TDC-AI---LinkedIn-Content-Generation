@@ -10,7 +10,7 @@ import { and, desc, eq, isNotNull } from 'drizzle-orm'
 import type { PgDatabase } from 'drizzle-orm/pg-core'
 import type { PostgresJsQueryResultHKT } from 'drizzle-orm/postgres-js'
 import { getLinkedInInsightsRow } from '@/lib/linkedin-insights/store'
-import { sanitizeMetricValue } from './metrics'
+import { hasAnyEngagementMetric, sanitizeMetricValue } from './metrics'
 import { analyzeLinkedInContent } from './analyze'
 import type {
   LinkedInAnalyticsDraftInput,
@@ -61,13 +61,14 @@ export async function upsertManualLinkedInMetrics(
   if (!pub) {
     throw new Error('Published LinkedIn post not found for this identity.')
   }
+  const draftId = input.draftId ?? pub.draftId ?? null
 
   const [row] = await database
     .insert(postMetricsTable)
     .values({
       accountId: input.accountId,
       publicationId: pub.id,
-      draftId: input.draftId ?? pub.draftId ?? null,
+      draftId,
       platform: 'linkedin',
       source: 'manual',
       impressions,
@@ -78,10 +79,22 @@ export async function upsertManualLinkedInMetrics(
       recordedAt: now,
       updatedAt: now
     })
+    // One row per post and source (post_metrics_draft_source_uq): a post
+    // published again keeps its row. A publication whose post was deleted
+    // has no post, so its own row. The index predicate goes in targetWhere:
+    // Postgres matches a partial unique index only with it.
     .onConflictDoUpdate({
-      target: [postMetricsTable.publicationId, postMetricsTable.source],
-      where: isNotNull(postMetricsTable.publicationId),
+      ...(draftId
+        ? {
+            target: [postMetricsTable.draftId, postMetricsTable.source],
+            targetWhere: isNotNull(postMetricsTable.draftId)
+          }
+        : {
+            target: [postMetricsTable.publicationId, postMetricsTable.source],
+            targetWhere: isNotNull(postMetricsTable.publicationId)
+          }),
       set: {
+        publicationId: pub.id,
         impressions,
         reactions,
         comments,
@@ -171,19 +184,26 @@ export async function loadAndAnalyzeLinkedIn(
   const pubByDraft = new Map(
     pubRows.filter(p => p.draftId).map(p => [p.draftId!, p])
   )
+  // Rows are kept per post (post_metrics_draft_source_uq) and, for a post
+  // since deleted, per publication. Automatic numbers win when they hold
+  // any; a row recording that Buffer refused holds none.
   const metricByPub = new Map<string, PostMetricRow>()
-  // Prefer automatic metrics if both exist, otherwise manual.
+  const metricByDraft = new Map<string, PostMetricRow>()
+  const better = (existing: PostMetricRow | undefined, m: PostMetricRow) =>
+    hasAnyEngagementMetric(m) &&
+    (!existing || !hasAnyEngagementMetric(existing) || (existing.source === 'manual' && m.source === 'automatic'))
   for (const m of metricRows) {
-    if (!m.publicationId) continue
-    const existing = metricByPub.get(m.publicationId)
-    if (!existing || (existing.source === 'manual' && m.source === 'automatic')) {
+    if (m.publicationId && better(metricByPub.get(m.publicationId), m)) {
       metricByPub.set(m.publicationId, m)
+    }
+    if (m.draftId && better(metricByDraft.get(m.draftId), m)) {
+      metricByDraft.set(m.draftId, m)
     }
   }
 
   const drafts: LinkedInAnalyticsDraftInput[] = draftRows.map(d => {
     const pub = pubByDraft.get(d.id)
-    const metricRow = pub ? metricByPub.get(pub.id) : undefined
+    const metricRow = metricByDraft.get(d.id) ?? (pub ? metricByPub.get(pub.id) : undefined)
     const metrics: PostMetricEntry | null = metricRow
       ? {
           publicationId: metricRow.publicationId,

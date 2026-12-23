@@ -56,6 +56,7 @@ import { postContentTypes, renderSkillsBlock } from '@/lib/skill-library'
 import type { VariantDraft } from './schema'
 import { GOAL_HEADING } from '../post-drafting/prompt'
 import { renderLearnedBlock } from '@/lib/learning/render'
+import { renderPerformanceForPosts } from '@/lib/performance/render'
 import { renderPostVariety } from '../../variety'
 
 /**
@@ -377,6 +378,8 @@ export function buildFormatPrompt(
       : ''
   // What the author taught about this platform alone; the rest is shared.
   const learned = renderLearnedBlock(ctx.learning, 'posts', spec.platform, { scopedOnly: true })
+  // What this platform's results taught (src/lib/performance).
+  const performed = renderPerformanceForPosts(ctx.performance, spec.platform)
 
   const fromVersions = options.fromVersions === true
   const recentHooks = fromVersions
@@ -458,6 +461,7 @@ export function buildFormatPrompt(
       : []),
     ...(brief ? ['', brief] : []),
     ...(learned ? ['', learned] : []),
+    ...(performed ? ['', performed] : []),
     ...(exemplars ? ['', exemplars] : []),
     '',
     renderProduceList(ctx, spec, media, Boolean(profile))

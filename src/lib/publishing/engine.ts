@@ -673,6 +673,26 @@ async function connectionFor(
   return rows.length === 1 ? rows[0]! : null
 }
 
+/**
+ * What reading a published post back needs (its results, src/lib/publishing/
+ * metrics-sync.ts): the provider it went out through, and a context with a
+ * working credential for the connection that published it. Null when that
+ * connection is gone or not connected. May refresh the connection's token.
+ */
+export async function readerFor(
+  deps: PublishDeps,
+  publication: Pick<Publication, 'accountId' | 'userId' | 'platform' | 'publishingProvider'>
+): Promise<{
+  provider: ReturnType<typeof providerFor>
+  connection: PlatformConnection
+  ctx: ProviderContext
+} | null> {
+  const connection = await connectionFor(deps.database, publication)
+  if (!connection || connection.status !== 'connected') return null
+  const provider = providerFor(publication.platform, publication.publishingProvider)
+  return { provider, connection, ctx: await contextFor(deps, connection) }
+}
+
 /** Calls off a publication that has not started. Null when there is none to cancel. */
 export async function cancelPublication(
   database: PublishingDb,

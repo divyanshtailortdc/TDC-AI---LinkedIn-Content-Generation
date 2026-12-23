@@ -4,6 +4,7 @@ import {
   check,
   customType,
   date,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -68,6 +69,14 @@ import {
   type LinkedInResearchSource,
   type PlannedLinkedInQuery
 } from '../lib/linkedin-insights/types'
+import {
+  PERFORMANCE_STATUSES,
+  type DismissedLesson,
+  type PerformanceLesson,
+  type PerformanceStats,
+  type PerformanceStatus,
+  type RankedPost
+} from '../lib/performance/types'
 import type { IdeaScorecard } from '../lib/idea-scorecard'
 import {
   VISUAL_EXAMPLE_SOURCES,
@@ -2703,7 +2712,23 @@ export const postMetricsTable = pgTable(
     reactions: integer('reactions'),
     comments: integer('comments'),
     shares: integer('shares'),
+    // More of what Buffer reports (src/lib/performance): unique people
+    // reached, saves, reposts (retweets, reblogs), video views, link clicks,
+    // and the network's own engagement rate in percent. Null when not reported.
+    reach: integer('reach'),
+    saves: integer('saves'),
+    reposts: integer('reposts'),
+    views: integer('views'),
+    clicks: integer('clicks'),
+    engagementRate: doublePrecision('engagement_rate'),
+    // Anything else the network reported, by Buffer's metric type.
+    extra: jsonb('extra').$type<Record<string, number>>().default({}).notNull(),
+    // When the network's numbers were last read by Buffer (automatic only).
+    platformUpdatedAt: commonFieldDefs.date('platform_updated_at'),
+    // Why automatic results could not be read the last time (no values then).
+    error: text('error'),
     notes: text('notes'),
+    // When the numbers were entered, or last read from Buffer.
     recordedAt: commonFieldDefs.date('recorded_at').defaultNow().notNull(),
     ...commonFieldDefs.dates
   },
@@ -2711,6 +2736,11 @@ export const postMetricsTable = pgTable(
     uniqueIndex('post_metrics_publication_source_uq')
       .on(table.publicationId, table.source)
       .where(sql`${table.publicationId} is not null`),
+    // One row per post and source: a post published again keeps its row,
+    // which then follows the newest publication.
+    uniqueIndex('post_metrics_draft_source_uq')
+      .on(table.draftId, table.source)
+      .where(sql`${table.draftId} is not null`),
     index('post_metrics_account_platform_idx').on(
       table.accountId,
       table.platform,
@@ -2719,6 +2749,53 @@ export const postMetricsTable = pgTable(
     check(
       'post_metrics_source_check',
       sql`${table.source} in (${sqlList(POST_METRICS_SOURCES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 26a-3. Performance Insights — what each platform's results taught
+// ---------------------------------------------------------------------------
+
+// One row per identity and platform (src/lib/performance): the posts with
+// results ranked against the platform's usual, comparisons measured in code
+// (post type, length, opening, day, time), and lessons the model drew from
+// the best and weakest posts, each resting on posts that show it. Lessons
+// the author turned off are kept in `dismissed` and never come back.
+export const performanceInsightsTable = pgTable(
+  'performance_insights',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    platform: varchar('platform', { length: 30 }).$type<PlatformId>().notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<PerformanceStatus>()
+      .default('not_enough')
+      .notNull(),
+    postsWithResults: integer('posts_with_results').default(0).notNull(),
+    stats: jsonb('stats').$type<PerformanceStats | null>(),
+    ranking: jsonb('ranking').$type<RankedPost[]>().default([]).notNull(),
+    summary: text('summary'),
+    lessons: jsonb('lessons').$type<PerformanceLesson[]>().default([]).notNull(),
+    dismissed: jsonb('dismissed').$type<DismissedLesson[]>().default([]).notNull(),
+    // SHA-256 of what the lessons were drawn from: unchanged results are not
+    // sent to the model again.
+    inputHash: varchar('input_hash', { length: 64 }),
+    modelUsed: text('model_used'),
+    error: text('error'),
+    learnedAt: commonFieldDefs.date('learned_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('performance_insights_account_platform_uq').on(
+      table.accountId,
+      table.platform
+    ),
+    check(
+      'performance_insights_status_check',
+      sql`${table.status} in (${sqlList(PERFORMANCE_STATUSES)})`
     )
   ]
 )
@@ -3427,6 +3504,7 @@ export type Publication = typeof publicationsTable.$inferSelect
 export type PlatformInsightRow = typeof platformInsightsTable.$inferSelect
 export type LinkedInInsightRow = typeof linkedinInsightsTable.$inferSelect
 export type PostMetricRow = typeof postMetricsTable.$inferSelect
+export type PerformanceInsightRow = typeof performanceInsightsTable.$inferSelect
 export type NewPostMetricRow = typeof postMetricsTable.$inferInsert
 export type AiUsageRow = typeof aiUsageTable.$inferSelect
 export type Blog = typeof blogsTable.$inferSelect

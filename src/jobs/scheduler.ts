@@ -7,6 +7,7 @@ import { dueSlot, WEEKDAY_NAMES } from '@/lib/schedule-time'
 import { and, desc, eq } from 'drizzle-orm'
 import { runKnowledgeJobs } from './knowledge'
 import { runLearningPass } from '~/lib/learning/pass'
+import { runPerformancePass } from '~/lib/performance/pass'
 import { runPublishing } from './publishing'
 import { runVideoFinishing } from './videos'
 import { runMailExtraction } from './mail-extraction'
@@ -199,7 +200,17 @@ export function startScheduler() {
     },
     { missedExecutionTolerance: 60_000 }
   )
+  // Every hour, at :23: published posts' results read from Buffer, and what
+  // they teach (src/lib/performance/pass.ts). Buffer reads networks once a
+  // day; each post is read at most once every 20 hours.
+  cron.schedule(
+    '23 * * * *',
+    () => {
+      void runPerformancePass()
+    },
+    { missedExecutionTolerance: 60_000 }
+  )
   console.info(
-    'Scheduler started: checking schedules every 5 minutes, learning every 10, and the inbox, publishing and knowledge base every minute.'
+    'Scheduler started: checking schedules every 5 minutes, learning every 10, post results hourly, and the inbox, publishing and knowledge base every minute.'
   )
 }

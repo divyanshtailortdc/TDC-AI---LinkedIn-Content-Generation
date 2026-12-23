@@ -561,3 +561,61 @@ export async function listSentPosts(
   })
   return posts.sort((a, b) => (b.sentAt?.getTime() ?? 0) - (a.sentAt?.getTime() ?? 0))
 }
+
+// ---------------------------------------------------------------------------
+// A sent post's results, for learning what works (src/lib/performance)
+// ---------------------------------------------------------------------------
+
+/** One number Buffer reports for a sent post (its PostMetric). */
+export type BufferPostMetric = {
+  /** Buffer's PostMetricType: reactions, comments, shares, impressions, reach, … */
+  type: string
+  value: number
+  /** 'count', or 'percentage' (engagementRate, 0–100). */
+  unit: string
+}
+
+export type BufferPostMetrics = {
+  /** Null while Buffer has none yet (it reads networks daily; ~24 h after sending). */
+  metrics: BufferPostMetric[] | null
+  /** When Buffer last read the network's numbers. */
+  updatedAt: Date | null
+}
+
+type PostMetricsNode = {
+  id: string
+  metrics?: Array<{ type?: string | null; value?: number | null; unit?: string | null }> | null
+  metricsUpdatedAt?: string | null
+}
+
+/**
+ * The numbers Buffer holds for a sent post (https://developers.buffer.com/
+ * guides/post-metrics.html). Buffer serves them to personal API keys only:
+ * an OAuth grant cannot ask for insights, so it is refused
+ * (missing_permission or reauth_required) and results are entered by hand.
+ */
+export async function getPostMetrics(
+  ctx: BufferContext,
+  postId: string
+): Promise<BufferPostMetrics> {
+  const data = await graphql<{ post: PostMetricsNode | null }>(
+    ctx,
+    `query PostMetrics($input: PostInput!) {
+      post(input: $input) { id metrics { type value unit } metricsUpdatedAt }
+    }`,
+    { input: { id: postId } },
+    'read'
+  )
+  const node = data.post
+  const updatedAt = node?.metricsUpdatedAt ? new Date(node.metricsUpdatedAt) : null
+  return {
+    metrics: Array.isArray(node?.metrics)
+      ? node.metrics.flatMap(m =>
+          typeof m?.type === 'string' && typeof m.value === 'number' && Number.isFinite(m.value)
+            ? [{ type: m.type, value: m.value, unit: m.unit ?? 'count' }]
+            : []
+        )
+      : null,
+    updatedAt: updatedAt && !Number.isNaN(updatedAt.getTime()) ? updatedAt : null
+  }
+}

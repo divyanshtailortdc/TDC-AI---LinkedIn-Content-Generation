@@ -72,6 +72,7 @@ export type AIStage =
   | 'assistant'
   | 'assistant_summary'
   | 'learning'
+  | 'performance'
 
 /**
  * Effort is the first quality/cost lever. Ideation and drafting carry the
@@ -183,7 +184,13 @@ const STAGE_SETTINGS: Record<AIStage, { model: string; effort: Effort }> = {
   // what is general and what was about one piece, on a few thousand tokens,
   // a few times a day per identity at most. What is followed is decided in
   // code, so a weak answer cannot make a rule on its own.
-  learning: { model: learningModel, effort: 'low' }
+  learning: { model: learningModel, effort: 'low' },
+  // Compares an identity's best and weakest posts on a platform and says
+  // what sets them apart (src/lib/performance/learn.ts): judgment over a
+  // dozen posts, at most once a day per platform, only when results changed.
+  // The default model: a wrong lesson steers every later post. Which lessons
+  // stand is checked in code against the ranking.
+  performance: { model: defaultModel, effort: 'low' }
 }
 
 /** The model and effort a stage runs at. */

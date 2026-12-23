@@ -7,6 +7,7 @@ import {
 } from '@/lib/ai/context-blocks'
 import { goalServes } from '@/lib/formats'
 import { renderAnalyticsForPrompt } from '@/lib/linkedin-analytics/analyze'
+import { renderPerformanceForIdeas } from '@/lib/performance/render'
 import type { LinkedInAnalyticsReport } from '@/lib/linkedin-analytics/types'
 import { selectHookFormulasForGoal } from '@/lib/linkedin-hooks/formulas'
 import { renderResearchBriefForPrompt } from '@/lib/linkedin-insights/render'
@@ -50,6 +51,8 @@ export interface BuildLinkedInIdeationPromptInput {
 
 export function buildPrompt(input: BuildLinkedInIdeationPromptInput): string {
   const { ctx, researchBrief, analyticsReport, recentTopics, recentFormulaIds, targetCount } = input
+  // What the results of its LinkedIn posts taught (src/lib/performance); empty without results.
+  const performed = renderPerformanceForIdeas(ctx.performance, ['linkedin'])
   const linkedinGoals = ctx.selectedGoals.filter(g => goalServes(g, 'linkedin'))
   const goalsForRun = linkedinGoals.length > 0 ? linkedinGoals : ctx.selectedGoals
   const primaryObjective = goalsForRun[0]?.objective ?? 'thought_leadership'
@@ -89,7 +92,7 @@ ${formulaList}
 </recommended_hook_formulas>
 
 <analytics_insights>
-${renderAnalyticsForPrompt(analyticsReport) || '(No analytics report available.)'}
+${renderAnalyticsForPrompt(analyticsReport) || '(No analytics report available.)'}${performed ? `\n\n${performed}` : ''}
 </analytics_insights>
 
 <research_brief>

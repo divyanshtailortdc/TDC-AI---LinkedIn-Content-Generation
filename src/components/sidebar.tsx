@@ -18,6 +18,7 @@ import { GOALS_PATH, IDENTITY_PATH, LEARNING_PATH } from '@/lib/identity-path'
 import { useIdeasToReview } from '@/lib/ideas-badge'
 import { INBOX_PATH } from '@/lib/inbox-path'
 import { NEWSLETTERS_PATH } from '@/lib/newsletters-path'
+import { PERFORMANCE_PATH } from '@/lib/performance/path'
 import { PUBLISHED_PATH } from '@/lib/published-content'
 import { SIDEBAR_COLLAPSED_COOKIE } from '@/lib/sidebar-pref'
 import {
@@ -38,6 +39,7 @@ import {
   Send,
   Settings,
   Target,
+  TrendingUp,
   UserRound,
   X
 } from 'lucide-react'
@@ -117,7 +119,8 @@ const contentNavItems: Array<{
 ]
 
 // Publishing is where and when content goes out, whatever its type: the
-// schedule of posts, everything already out, and the newsletters that come in.
+// schedule of posts, everything already out and how it did, and the
+// newsletters that come in.
 const publishingNavItems: Array<{
   href: string
   label: string
@@ -126,6 +129,7 @@ const publishingNavItems: Array<{
 }> = [
   { href: '/schedule', label: 'Schedule', icon: CalendarDays },
   { href: PUBLISHED_PATH, label: 'Published Content', icon: Send },
+  { href: PERFORMANCE_PATH, label: 'Performance', icon: TrendingUp },
   // NEWSLETTER_DISABLED: uncomment the block below to re-enable the newsletter nav
   // {
   //   href: NEWSLETTERS_PATH,

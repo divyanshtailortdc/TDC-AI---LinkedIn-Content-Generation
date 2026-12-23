@@ -15,6 +15,7 @@ import {
   NEW_IDENTITY_PATH
 } from '@/lib/identity-path'
 import { pathAfterSwitch } from '@/lib/identity-switch-path'
+import { PERFORMANCE_PATH } from '@/lib/performance/path'
 import { PUBLISHED_PATH } from '@/lib/published-content'
 import {
   INTEGRATIONS_SETTINGS_PATH,
@@ -46,6 +47,7 @@ import {
   SquarePen,
   Sun,
   SunMoon,
+  TrendingUp,
   Users,
   WandSparkles
 } from 'lucide-react'
@@ -224,6 +226,7 @@ function useCommands({
       ['Blogs & Articles', '/blogs', BookOpenText],
       ['Schedule', '/schedule', CalendarDays, 'calendar plan'],
       ['Published Content', PUBLISHED_PATH, Send, 'posted live'],
+      ['Performance', PERFORMANCE_PATH, TrendingUp, 'results analytics engagement insights what works'],
       ['Run Details', '/runs', WandSparkles, 'runs history cost']
     ]
     for (const [label, href, icon, keywords] of pages) {

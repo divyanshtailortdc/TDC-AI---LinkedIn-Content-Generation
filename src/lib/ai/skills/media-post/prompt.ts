@@ -22,6 +22,7 @@ import {
   type GenerationContext
 } from '../../context'
 import { renderLearnedBlock } from '~/lib/learning/render'
+import { renderPerformanceForPosts } from '~/lib/performance/render'
 import { renderMediaVariety } from '../../variety'
 import { renderExemplars } from '../post-drafting/prompt'
 import { findabilityRules } from '../shared/findability'
@@ -668,6 +669,8 @@ export function renderPlatformBlock(
     ...rules.map(rule => `- ${rule}`),
     // The author's rules for this platform alone; the rest are in the instructions.
     renderLearnedBlock(ctx.learning, 'posts', platform, { scopedOnly: true }) || null,
+    // What this platform's results taught (src/lib/performance).
+    renderPerformanceForPosts(ctx.performance, platform) || null,
     options.variety === false ? null : renderMediaVariety(formatCtx, options.except) || null
   ]
   return lines.filter(Boolean).join('\n')

@@ -40,6 +40,8 @@ import { parseHashtagPolicy, type HashtagRange } from './hashtags'
 import { recurringMotifs, type Motif } from './recurring-motifs'
 import { renderLearnedBlock } from '@/lib/learning/render'
 import type { LearningContext, LearningSurface } from '@/lib/learning/types'
+import { renderPerformanceForIdeas, renderPerformanceForPosts } from '@/lib/performance/render'
+import type { PerformanceContext } from '@/lib/performance/types'
 
 export { parseHashtagPolicy }
 
@@ -257,6 +259,12 @@ export interface GenerationContext {
    * raw reviewer feedback they always did (renderReviewerFeedbackBlock).
    */
   learning?: LearningContext
+  /**
+   * What the results of its published posts taught, per platform
+   * (src/lib/performance): lessons, measured comparisons and the best posts'
+   * openings. Absent when nothing was learned: prompts read as before.
+   */
+  performance?: PerformanceContext
   /**
    * The identity's skills this generation uses (src/lib/skill-library): its
    * "always on" ones, or those picked for the work. Each prompt keeps those
@@ -1028,6 +1036,8 @@ export function renderIdeationHistoryBlock(
     )
   }
   if (learned) sections.push(learned)
+  const performed = renderPerformanceForIdeas(ctx.performance)
+  if (performed) sections.push(performed)
   return sections.join('\n\n')
 }
 
@@ -1072,12 +1082,16 @@ export function renderFeedbackSection(
   platform: string | null,
   heading: string
 ): string {
+  // What this platform's results taught, after the author's own feedback.
+  const performed =
+    surface === 'posts' ? renderPerformanceForPosts(ctx.performance, platform) : ''
+  const tail = performed ? `\n${performed}\n` : ''
   if (learningOn(ctx)) {
     const learned = renderLearnedBlock(ctx.learning, surface, platform)
-    return learned ? `\n${learned}\n` : ''
+    return (learned ? `\n${learned}\n` : '') + tail
   }
   const feedback = renderReviewerFeedbackBlock(ctx)
-  return feedback ? `\n${heading}\n${feedback}\n` : ''
+  return (feedback ? `\n${heading}\n${feedback}\n` : '') + tail
 }
 
 /**
