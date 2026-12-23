@@ -84,13 +84,22 @@ const OpportunitySchema = z.object({
   sourceRefs: SourceRefs
 })
 
-export const CompetitorBriefSchema = z.object({
+/**
+ * The brief is asked for in two calls that run at once: as one schema it
+ * exceeds Anthropic's (undocumented) compiled-grammar size limit, and the
+ * request is rejected with "The compiled grammar is too large". Each half
+ * compiles on its own (probed live 2026-12-23). Probe before adding fields.
+ */
+export const CompetitorProfilesSchema = z.object({
+  competitors: z.array(CompetitorSchema).max(8)
+})
+
+export const CompetitorLandscapeSchema = z.object({
   summary: z
     .string()
     .describe(
       'Two to four sentences: the competitive content landscape and where this identity can stand apart.'
     ),
-  competitors: z.array(CompetitorSchema).max(8),
   topThemes: z
     .array(FindingSchema)
     .max(6)
@@ -119,5 +128,10 @@ export const CompetitorBriefSchema = z.object({
     .max(5)
     .describe('Content angles for this identity that do not copy competitors.')
 })
+
+/** The two halves merged. Never sent to the model as one schema. */
+export const CompetitorBriefSchema = CompetitorLandscapeSchema.extend(
+  CompetitorProfilesSchema.shape
+)
 
 export type CompetitorBriefOutput = z.infer<typeof CompetitorBriefSchema>

@@ -1,12 +1,19 @@
 import 'server-only'
 
+import type { z } from 'zod'
+
 import { runSkill } from '@/lib/ai/run-skill'
 import {
   buildPrompt,
   INSTRUCTIONS,
-  type BuildCompetitorPromptInput
+  type BuildCompetitorPromptInput,
+  type CompetitorBriefPart
 } from './prompt'
-import { CompetitorBriefSchema, type CompetitorBriefOutput } from './schema'
+import {
+  CompetitorLandscapeSchema,
+  CompetitorProfilesSchema,
+  type CompetitorBriefOutput
+} from './schema'
 
 export type {
   BuildCompetitorPromptInput,
@@ -26,18 +33,33 @@ const SYNTHESIS_TIMEOUT_MS = 150_000
 export async function synthesizeCompetitorBrief(
   input: BuildCompetitorPromptInput & { abortSignal?: AbortSignal }
 ): Promise<{ output: CompetitorBriefOutput; modelUsed: string }> {
-  const result = await runSkill({
-    stage: 'research',
-    instructions: INSTRUCTIONS,
-    prompt: buildPrompt(input),
-    schema: CompetitorBriefSchema,
-    timeoutMs: SYNTHESIS_TIMEOUT_MS,
-    maxRetries: 1,
-    abortSignal: input.abortSignal,
-    recordAs: 'competitor_research'
-  })
+  // Two calls at once (one schema is over the grammar size limit, see
+  // schema.ts). Either failing fails the brief, and stops the other.
+  const sibling = new AbortController()
+  const abortSignal = input.abortSignal
+    ? AbortSignal.any([input.abortSignal, sibling.signal])
+    : sibling.signal
+  const run = <S extends z.ZodType>(part: CompetitorBriefPart, schema: S) =>
+    runSkill({
+      stage: 'research',
+      instructions: INSTRUCTIONS,
+      prompt: buildPrompt(input, part),
+      schema,
+      timeoutMs: SYNTHESIS_TIMEOUT_MS,
+      maxRetries: 1,
+      abortSignal,
+      recordAs: 'competitor_research'
+    }).catch((error: unknown) => {
+      sibling.abort()
+      throw error
+    })
+
+  const [profiles, landscape] = await Promise.all([
+    run('profiles', CompetitorProfilesSchema),
+    run('landscape', CompetitorLandscapeSchema)
+  ])
   return {
-    output: result.output,
-    modelUsed: `${result.providerName} (${result.modelId})`
+    output: { ...landscape.output, competitors: profiles.output.competitors },
+    modelUsed: `${landscape.providerName} (${landscape.modelId})`
   }
 }
