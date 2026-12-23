@@ -40,7 +40,7 @@ import { IntentLink } from '@/components/intent-link'
 import { Suspense, type ReactNode } from 'react'
 import { env } from '~/env'
 import { loadDashboard, type RecentRun } from './dashboard-data'
-import { AskRobinAction, UpNextList } from './dashboard-parts'
+import { AskAssistantAction, UpNextList } from './dashboard-parts'
 import { runStatusDisplay, triggerLabel } from './runs/run-display'
 
 // Written out: the (app) layout's title template does not apply to a page in
@@ -407,7 +407,7 @@ function QuickActions({ aiCapable }: { aiCapable: boolean }) {
         ))}
         {aiCapable && (
           <li>
-            <AskRobinAction className={ACTION_ROW} />
+            <AskAssistantAction className={ACTION_ROW} />
           </li>
         )}
       </ul>

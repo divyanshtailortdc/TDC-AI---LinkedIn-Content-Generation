@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { switchIdentity } from '@/app/(app)/identity/actions'
 import { SETUP_STEPS } from '@/components/account-setup/steps'
 import { openAssistant } from '@/components/assistant/open-assistant'
@@ -106,7 +107,7 @@ export function CommandPalette({
 }: {
   identities: PaletteIdentity[]
   activeIdentityId: string | null
-  /** AI keys are set: Generate ideas and Robin are offered. */
+  /** AI keys are set: Generate ideas and Kavi are offered. */
   aiCapable: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -208,11 +209,11 @@ function useCommands({
     )
     if (aiCapable && hasIdentity) {
       commands.push({
-        id: 'ask-robin',
-        label: 'Ask Robin',
+        id: 'ask-assistant',
+        label: `Ask ${ASSISTANT_NAME}`,
         group: 'Create',
         icon: Sparkles,
-        keywords: 'assistant chat help ai',
+        keywords: 'assistant chat help ai robin',
         run: openAssistant
       })
     }

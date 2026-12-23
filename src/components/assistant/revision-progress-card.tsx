@@ -17,7 +17,7 @@ import {
   text,
   type ToolCardProps
 } from './tool-line'
-import { usePoll } from './use-poll'
+import { FAST_POLL_MS, usePoll } from './use-poll'
 
 const stillRunning = (posts: RevisionState[]) =>
   posts.some(post => post.state === 'running')
@@ -56,7 +56,7 @@ export function RevisionProgressCard({
   const open = part.state === 'input-available' && isNewest
   const answered = useRef(false)
   const { value: progress, problem } = usePoll({
-    // Only once the reply has finished: Robin can call the work and this
+    // Only once the reply has finished: Kavi can call the work and this
     // card in one step, and a check made before the work has started
     // would read it as already over.
     active: open && !busy,
@@ -67,7 +67,8 @@ export function RevisionProgressCard({
         chatId,
         idsKey.split(',').filter(Boolean)
       ),
-    done: res => !stillRunning(res.posts)
+    done: res => !stillRunning(res.posts),
+    everyMs: FAST_POLL_MS
   })
   const done = progress !== undefined && !stillRunning(progress.posts)
 

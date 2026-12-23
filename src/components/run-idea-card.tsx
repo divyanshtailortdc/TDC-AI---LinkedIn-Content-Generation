@@ -671,7 +671,7 @@ export function RunIdeaCard({
                     >
                       <NotebookPen className="h-3.5 w-3.5" />
                       {/* Narrow cards (phones, two columns) drop "Write a". */}
-                      <span className="max-sm:hidden lg:max-xl:hidden">Write a</span>
+                      <span className="max-sm:hidden lg:max-xl:hidden docked-tight:hidden">Write a</span>
                       blog
                     </Link>
                   )}
@@ -744,7 +744,7 @@ export function RunIdeaCard({
                       ) : (
                         <>
                           {/* Narrow cards (phones, two columns) drop "Generate". */}
-                          <span className="max-sm:hidden lg:max-xl:hidden">
+                          <span className="max-sm:hidden lg:max-xl:hidden docked-tight:hidden">
                             Generate
                           </span>
                           Post

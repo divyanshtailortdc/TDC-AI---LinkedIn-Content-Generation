@@ -178,9 +178,9 @@ export const DOCS_NAV: DocNavSection[] = [
           'Long-form, SEO-ready pieces for your website, researched and cited.'
       },
       {
-        title: 'Robin',
+        title: 'Kavi',
         icon: 'sparkles',
-        slug: 'publishing/robin',
+        slug: 'publishing/assistant',
         description:
           'The content assistant: from a request to published posts, with your approval at each step.'
       }

@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { Button } from '@/components/button'
 import { StatusChip } from '@/components/ui/status-chip'
 import { cn } from '@/lib/cn'
@@ -16,9 +17,9 @@ export interface FixablePost {
 }
 
 /**
- * The user decides which posts with problems Robin fixes: nothing is ticked
+ * The user decides which posts with problems Kavi fixes: nothing is ticked
  * for them. Fix sends the ticked posts as the card's `fix`; the server lets
- * Robin rewrite exactly those, once each, with the problems the checks find
+ * Kavi rewrite exactly those, once each, with the problems the checks find
  * (src/lib/assistant/rewrite-approvals.ts). Keep as they are fixes none.
  */
 export function FixChoice({
@@ -49,7 +50,7 @@ export function FixChoice({
       icon={Wrench}
       tone="warning"
       title={title}
-      subtitle={`The checks found problems in ${plural(posts.length, 'post')}${passing ? `; ${plural(passing, 'post')} passed` : ''}. Tick the ones Robin should fix.`}
+      subtitle={`The checks found problems in ${plural(posts.length, 'post')}${passing ? `; ${plural(passing, 'post')} passed` : ''}. Tick the ones ${ASSISTANT_NAME} should fix.`}
       status={
         <StatusChip tone={ticked.length ? 'brand' : 'neutral'}>
           {ticked.length} of {posts.length} to fix

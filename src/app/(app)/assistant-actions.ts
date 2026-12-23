@@ -7,7 +7,7 @@ import {
   knowledgeSourcesTable,
   postDraftsTable
 } from '@/db/schema'
-import { revisionActions } from '@/lib/assistant/actions'
+import { revisionActions, writingCalls } from '@/lib/assistant/actions'
 import {
   CHAT_FILE_LIMITS,
   chatFileIdOf,
@@ -25,8 +25,10 @@ import {
 import { problemsOf } from '@/lib/assistant/content-tools'
 import {
   ASSISTANT_RUN_WAIT_MS,
+  draftStages,
   revisionProgress,
-  runWait
+  runWait,
+  type DraftStage
 } from '@/lib/assistant/progress'
 import {
   MAX_BATCH_POSTS,
@@ -70,13 +72,14 @@ import {
 } from '@/lib/services/ideas'
 import { getPostDetailForActor } from '@/lib/services/posts'
 import { pollRunProgressForUser, stopRunForUser } from '@/lib/services/runs'
+import { isNoIdeasRunError } from '@/lib/run-status'
 import { requireUser } from '@/lib/session'
 import { listSkills } from '@/lib/skill-library/server'
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { after } from 'next/server'
 
 /**
- * What Robin's chat cards read (src/components/assistant): saved chats, an
+ * What Kavi's chat cards read (src/components/assistant): saved chats, an
  * idea run's progress, the ideas to pick from, the posts being written or
  * rewritten, and posts with their account before the user approves them;
  * and where a file attached to a message goes, and links to view it.
@@ -218,6 +221,10 @@ export async function assistantRunProgress(identityId: string, runId: string) {
     status: run.status,
     running: wait.running,
     timedOut: wait.timedOut,
+    // Failed only because none of its ideas passed the checks: the card
+    // says so calmly and offers what to try, rather than an error.
+    noIdeas:
+      !wait.timedOut && run.status === 'failed' && isNoIdeasRunError(run.error),
     error: wait.timedOut ? RUN_TOO_LONG : run.error
   }
 }
@@ -225,7 +232,7 @@ export async function assistantRunProgress(identityId: string, runId: string) {
 /**
  * Stops the idea run a pick card is waiting on, when the user clicks Stop on
  * it. Only a run of this identity; the card then reads it as stopped and
- * tells Robin.
+ * tells Kavi.
  */
 export async function stopAssistantRun(identityId: string, runId: string) {
   const user = await requireUser()
@@ -268,7 +275,7 @@ export async function assistantIdeaChoices(
         : i.status === 'proposed' || i.status === 'approved'
     )
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-  // Ideas made from a file Robin read: which file, and facts nothing checked.
+  // Ideas made from a file Kavi read: which file, and facts nothing checked.
   const evidence = new Map(
     ideas.length === 0
       ? []
@@ -311,7 +318,7 @@ export async function assistantIdeaChoices(
         platform: getPlatform(FORMATS[f].platform).name
       })),
     // The skills the posts are written with: the always-on ones, and the
-    // others for the card to offer when Robin suggests them.
+    // others for the card to offer when Kavi suggests them.
     skills: {
       alwaysOn: skills
         .filter(s => s.active && s.mode === 'always')
@@ -324,10 +331,14 @@ export async function assistantIdeaChoices(
   }
 }
 
-/** Where the posts for these ideas stand, with what the checks found in each. */
+/**
+ * Where the posts for these ideas stand, with what the checks found in each,
+ * and, while some are still being written in `chatId`, the stage each is at.
+ */
 export async function assistantDraftProgress(
   identityId: string,
-  ideaIds: string[]
+  ideaIds: string[],
+  chatId?: string
 ) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
@@ -359,8 +370,20 @@ export async function assistantDraftProgress(
             )
           )
           .orderBy(desc(postDraftsTable.createdAt))
+  const writing: DraftStage[] =
+    isUuid(chatId) && statuses.some(s => s.status === 'drafting')
+      ? draftStages(
+          await writingCalls({
+            userId: user.id,
+            accountId: identity.id,
+            threadId: chatId
+          }),
+          new Set(posts.map(p => p.id))
+        ).slice(0, 40)
+      : []
   return {
     success: true as const,
+    writing,
     ideas: statuses.map(s => ({
       id: s.id,
       status: s.status,
@@ -377,7 +400,7 @@ export async function assistantDraftProgress(
 }
 
 /**
- * Where the rewrites Robin started in this chat stand, for the rewrite card:
+ * Where the rewrites Kavi started in this chat stand, for the rewrite card:
  * from the action log, where each rewrite records how it ended.
  */
 export async function assistantRevisionProgress(
@@ -523,7 +546,7 @@ async function previewPost(
 /**
  * What the find-ideas card offers (startIdeaRun, ideasFromFile): the
  * identity's active goals, the platforms it writes for, and its skills, so
- * the user ticks what the run or the file reading uses. Robin's suggestions
+ * the user ticks what the run or the file reading uses. Kavi's suggestions
  * come from the card's own call; nothing here is ticked for the user.
  */
 export async function assistantRunSetup(identityId: string) {
@@ -639,7 +662,7 @@ export async function assistantRejectIdea(
 
 /**
  * What a website card asks the user to approve, from the server's own data
- * (not from Robin's words): the website, the page, or the changes.
+ * (not from Kavi's words): the website, the page, or the changes.
  */
 export async function assistantWebsitePreview(
   identityId: string,

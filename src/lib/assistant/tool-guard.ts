@@ -9,11 +9,11 @@ import {
 } from './tool-registry'
 
 /**
- * The one wrapper every tool of Robin's runs through, driven by the tool
+ * The one wrapper every tool of Kavi's runs through, driven by the tool
  * registry (./tool-registry.ts):
  *
  * 1. A tool whose skill is not loaded refuses (nothing is done or logged),
- *    so Robin plans with the skill's steps in front of it. A critical tool
+ *    so Kavi plans with the skill's steps in front of it. A critical tool
  *    also refuses unless the user approved this very call in this turn, on
  *    its card or on an earlier card that already said yes to it (a rewrite
  *    the user asked for with Fix these or Change it).
@@ -56,7 +56,7 @@ export function guardTools(tools: ToolSet, guard: ToolGuard): ToolSet {
   return Object.fromEntries(
     Object.entries(tools).map(([name, t]) => {
       const spec = toolSpec(name)
-      if (!spec) throw new Error(`Robin's tool ${name} is not in the registry.`)
+      if (!spec) throw new Error(`Kavi's tool ${name} is not in the registry.`)
       const execute = t.execute
       if (!execute) return [name, t]
       const risk = spec.risk
@@ -105,7 +105,7 @@ export function guardTools(tools: ToolSet, guard: ToolGuard): ToolSet {
             try {
               const output: unknown = await execute(input, options)
               if (isAsyncIterable(output))
-                throw new Error(`Robin's tool ${name} must not stream.`)
+                throw new Error(`Kavi's tool ${name} must not stream.`)
               const error = errorOf(output)
               if (error) await guard.actions.finish(toolCallId, { error })
               else if (!spec.background)

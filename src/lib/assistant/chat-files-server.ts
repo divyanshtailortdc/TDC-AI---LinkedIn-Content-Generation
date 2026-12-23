@@ -1,3 +1,4 @@
+import { ASSISTANT_NAME } from './name'
 import 'server-only'
 
 import {
@@ -51,7 +52,75 @@ export async function loadChatFile(
     : file
 }
 
+type ReadFile = Extract<ReadChatFile, { ok: true }>
+
+/**
+ * Files read lately, by identity, chat and file. A chat file never changes
+ * (each upload gets a new id), and the newest questions' files go to the
+ * model on every turn, so each turn read the same file from the bucket
+ * again: about a quarter of a second, more when cold, before the model could
+ * start, and again when ideas are found in it. Kept in this process only,
+ * for a while after their last use, within a size budget, oldest use
+ * dropped first. Only files that read correctly are kept.
+ */
+const RECENT_FILE_TTL_MS = 10 * 60_000
+const RECENT_FILES_MAX_BYTES = 64 * 1024 * 1024
+
+declare global {
+  var __recentChatFiles:
+    | { files: Map<string, { file: ReadFile; usedAt: number }>; bytes: number }
+    | undefined
+}
+
+const recentFiles = () =>
+  (globalThis.__recentChatFiles ??= { files: new Map(), bytes: 0 })
+
+function forgetFile(key: string) {
+  const recent = recentFiles()
+  const entry = recent.files.get(key)
+  if (!entry) return
+  recent.files.delete(key)
+  recent.bytes -= entry.file.bytes.byteLength
+}
+
+function recentFile(key: string, now = Date.now()): ReadFile | null {
+  const entry = recentFiles().files.get(key)
+  if (!entry) return null
+  forgetFile(key)
+  if (now - entry.usedAt > RECENT_FILE_TTL_MS) return null
+  // Back in as the latest used.
+  rememberFile(key, entry.file, now)
+  return entry.file
+}
+
+function rememberFile(key: string, file: ReadFile, now = Date.now()) {
+  const recent = recentFiles()
+  forgetFile(key)
+  recent.files.set(key, { file, usedAt: now })
+  recent.bytes += file.bytes.byteLength
+  for (const old of recent.files.keys()) {
+    if (recent.bytes <= RECENT_FILES_MAX_BYTES) break
+    forgetFile(old)
+  }
+}
+
+/**
+ * The file, checked, as the model reads it. Callers share the bytes of a
+ * file read lately: read them, do not change them.
+ */
 export async function readChatFile(
+  scope: { accountId: string; chatId: string },
+  fileId: string
+): Promise<ReadChatFile> {
+  const key = `${scope.accountId}/${scope.chatId}/${fileId}`
+  const known = recentFile(key)
+  if (known) return known
+  const file = await readStoredChatFile(scope, fileId)
+  if (file.ok) rememberFile(key, file)
+  return file
+}
+
+async function readStoredChatFile(
   scope: { accountId: string; chatId: string },
   fileId: string
 ): Promise<ReadChatFile> {
@@ -73,7 +142,7 @@ export async function readChatFile(
     const image = await smallerImage(bytes, type.mediaType)
     return { ok: true, type, mediaType: image.mediaType, bytes: image.buffer }
   } catch (err) {
-    console.error(`Robin could not read chat file ${fileId}:`, err)
+    console.error(`Kavi could not read chat file ${fileId}:`, err)
     return { ok: false, error: UNREADABLE }
   }
 }
@@ -119,7 +188,7 @@ export async function pdfProblem(bytes: Uint8Array): Promise<string | null> {
   if (encrypted)
     return 'The PDF is protected (encrypted). Save or print it as a new PDF without protection, and attach that.'
   if (pages > CHAT_FILE_LIMITS.maxPdfPages)
-    return `The PDF has ${pages} pages; Robin reads at most ${CHAT_FILE_LIMITS.maxPdfPages}. Attach the part you need.`
+    return `The PDF has ${pages} pages; ${ASSISTANT_NAME} reads at most ${CHAT_FILE_LIMITS.maxPdfPages}. Attach the part you need.`
   return null
 }
 

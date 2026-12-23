@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { assistantRunSetup } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
 import { StatusChip } from '@/components/ui/status-chip'
@@ -26,6 +27,7 @@ import {
   CheckBox,
   LINK_CLASS,
   Line,
+  TextButton,
   ToggleChip,
   plural,
   record,
@@ -39,7 +41,7 @@ type Setup = Extract<
   { success: true }
 >
 
-/** Robin's suggestion, marked; never ticked for the user. */
+/** Kavi's suggestion, marked; never ticked for the user. */
 function Suggested() {
   return (
     <StatusChip tone="brand" size="xs">
@@ -51,17 +53,23 @@ function Suggested() {
 function Section({
   title,
   hint,
+  action,
   children
 }: {
   title: string
   hint?: string
+  /** A small button at the end of the title row. */
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
     <fieldset className="mt-3.5 first:mt-0">
-      <legend className="text-foreground mb-1.5 text-xs font-medium">
-        {title}
-        {hint && <span className="text-muted ml-1.5 font-normal">{hint}</span>}
+      <legend className="text-foreground mb-1.5 flex min-h-5.5 w-full items-center justify-between gap-2 text-xs font-medium">
+        <span>
+          {title}
+          {hint && <span className="text-muted ml-1.5 font-normal">{hint}</span>}
+        </span>
+        {action}
       </legend>
       {children}
     </fieldset>
@@ -71,9 +79,9 @@ function Section({
 /**
  * "The user confirms what an idea run (or reading a file) uses": the
  * identity's active goals, its platforms and its skills, from the server,
- * with Robin's suggestions marked but not ticked. Start answers the approval
+ * with Kavi's suggestions marked but not ticked. Start answers the approval
  * with what the user ticked (encodeRunChoices); the server runs with that,
- * not with Robin's suggestions. Not now starts nothing.
+ * not with Kavi's suggestions. Not now starts nothing.
  */
 export function RunSetupCard({
   part,
@@ -156,13 +164,16 @@ export function RunSetupCard({
   const approvalId = part.approval.id
   const toggle = (list: string[], id: string) =>
     list.includes(id) ? list.filter(x => x !== id) : [...list, id]
-  // Robin's suggestions first, then the rest, as the server lists them.
+  // Kavi's suggestions first, then the rest, as the server lists them.
   const byFirst = <T extends { id: string }>(items: T[], first: string[]) => [
     ...items.filter(i => first.includes(i.id)),
     ...items.filter(i => !first.includes(i.id))
   ]
   const goalList = byFirst(setup.goals, suggestedGoals)
   const skillList = byFirst(setup.skills, suggestedSkills)
+  const suggestedLeft = setup.goals
+    .map(g => g.id)
+    .filter(id => suggestedGoals.includes(id) && !goals.includes(id))
   const needsGoal = !fromFile
   const blocked = needsGoal && goals.length === 0
   const start = () =>
@@ -190,8 +201,8 @@ export function RunSetupCard({
       }
       subtitle={
         fromFile
-          ? 'Robin reads the file and writes ideas whose facts are quoted from it. Tick what to use; Robin’s suggestions are marked.'
-          : 'The run researches and writes ideas for a few minutes. Tick what it uses; Robin’s suggestions are marked.'
+          ? `${ASSISTANT_NAME} reads the file and writes ideas whose facts are quoted from it. Tick what to use; ${ASSISTANT_NAME}’s suggestions are marked.`
+          : `The run researches and writes ideas for a few minutes. Tick what it uses; ${ASSISTANT_NAME}’s suggestions are marked.`
       }
       footer={
         <>
@@ -244,6 +255,16 @@ export function RunSetupCard({
       <Section
         title="Goals"
         hint={fromFile ? 'Optional: ideas can serve no goal' : 'Tick at least one'}
+        action={
+          suggestedLeft.length > 0 && (
+            <TextButton
+              disabled={!canRespond}
+              onClick={() => setGoals(now => [...now, ...suggestedLeft])}
+            >
+              Tick {suggestedLeft.length} suggested
+            </TextButton>
+          )
+        }
       >
         {setup.goals.length === 0 ? (
           <Callout tone={fromFile ? 'neutral' : 'warning'} icon={Target}>

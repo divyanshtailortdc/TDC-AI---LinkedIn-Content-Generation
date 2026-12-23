@@ -8,7 +8,7 @@ import {
 } from './tool-registry'
 
 /**
- * What Robin's model sees of a chat, and what the browser may change in it.
+ * What Kavi's model sees of a chat, and what the browser may change in it.
  * The server keeps the conversation (./chats.ts); the browser sends only its
  * newest message: a question, or the last answer with a card answered.
  * User messages are text and attached files, nothing claims to be the system, old tool
@@ -26,7 +26,9 @@ export const ASSISTANT_HISTORY_LIMITS = {
   /** Characters of one user message; longer ones are cut. */
   maxUserChars: 4_000,
   /** Reading tools' results from before this many questions are left out. */
-  fullResultTurns: 2
+  fullResultTurns: 2,
+  /** ...that line moving this many questions at a time (compactToolOutputs). */
+  leftOutStep: 3
 } as const
 
 type Part = UIMessage['parts'][number]
@@ -142,6 +144,20 @@ export async function withChatFiles(
       ? questions[questions.length - limits.turns]!
       : 0
   const out = messages.map(m => ({ ...m, parts: [...m.parts] }))
+  // The files that may be shown, read at once rather than one after another;
+  // the loop below still gives the newest the room.
+  const reads = new Map<string, ReturnType<ChatFileLoader>>()
+  for (const message of out.slice(cutoff)) {
+    if (message.role !== 'user') continue
+    for (const part of message.parts) {
+      const file = chatFileOf(part)
+      if (!file || reads.has(file.fileId)) continue
+      const read = load(file.fileId)
+      // One left unread for lack of room must not fail unseen.
+      read.catch(() => undefined)
+      reads.set(file.fileId, read)
+    }
+  }
   let chars = 0
   // Newest first, one at a time: the newest files get the room.
   for (let m = out.length - 1; m >= 0; m -= 1) {
@@ -159,7 +175,7 @@ export async function withChatFiles(
         message.parts[p] = leftOut
         continue
       }
-      const loaded = await load(file.fileId)
+      const loaded = await (reads.get(file.fileId) ?? load(file.fileId))
       if (!loaded.ok) {
         message.parts[p] = {
           type: 'text',
@@ -194,14 +210,22 @@ export const LEFT_OUT_RESULT = {
  * `turns` questions, left out: they are the bulk of a long chat, and the
  * model can look again. Kept: what changed something, what the user chose
  * on a card, and loadSkill's steps.
+ *
+ * With a `step`, the line moves that many questions at a time: the last
+ * `turns` to `turns + step - 1` questions keep their results. Leaving a
+ * result out changes the conversation from there on, so the model's cache
+ * of it ends there and the rest is sent again at the price of a cache write;
+ * moved every turn, every turn paid that for its last few turns.
  */
 export function compactToolOutputs(
   messages: UIMessage[],
-  turns: number = ASSISTANT_HISTORY_LIMITS.fullResultTurns
+  turns: number = ASSISTANT_HISTORY_LIMITS.fullResultTurns,
+  step = 1
 ): UIMessage[] {
   const questions = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []))
-  const cutoff =
-    questions.length > turns ? questions[questions.length - turns]! : 0
+  const older = Math.max(0, questions.length - turns)
+  const leftOut = older - (older % Math.max(1, step))
+  const cutoff = leftOut > 0 ? questions[leftOut]! : 0
   return messages.map((message, index) => {
     if (index >= cutoff || message.role !== 'assistant') return message
     return {

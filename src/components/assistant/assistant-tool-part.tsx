@@ -46,7 +46,7 @@ import {
   RewriteApprovalCard
 } from './approval-cards'
 import { DraftProgressCard } from './draft-progress-card'
-import { PickIdeasCard } from './pick-ideas-card'
+import { NoIdeasCard, PickIdeasCard } from './pick-ideas-card'
 import { RevisionProgressCard } from './revision-progress-card'
 import { RunSetupCard } from './run-setup-card'
 import {
@@ -111,7 +111,7 @@ export function AssistantToolPart(props: ToolCardProps) {
   const { part, isNewest, busy, onRespond } = props
   const canRespond = isNewest && !busy
   const name = getToolName(part)
-  // Called before its skill was loaded: nothing was done, and Robin loads the
+  // Called before its skill was loaded: nothing was done, and Kavi loads the
   // skill and calls it again, so there is nothing to show.
   if (part.state === 'output-available' && isSkillRefusal(part.output))
     return null
@@ -284,6 +284,8 @@ export function AssistantToolPart(props: ToolCardProps) {
     )
 
   if (name === 'ideasFromFile') {
+    if (text(output.noIdeas))
+      return <NoIdeasCard reason={text(output.noIdeas)} knowledge={false} />
     const ideas = Array.isArray(output.ideas) ? output.ideas.map(record) : []
     const files = [...new Set(ideas.flatMap(i => strings(i.files)))]
     return (

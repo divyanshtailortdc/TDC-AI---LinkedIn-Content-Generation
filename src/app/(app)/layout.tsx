@@ -99,7 +99,13 @@ export default async function AppLayout({
             })
           }}
         >
-          <div className="flex h-dvh flex-col">
+          {/* On a wide screen the open assistant gets a column of its own: the
+            page narrows beside it instead of being covered (the docked
+            variant in globals.css). */}
+          <div
+            data-app-shell
+            className="flex h-dvh flex-col 2xl:has-[>[data-assistant-panel]:not([hidden])]:pr-120"
+          >
             <div className="flex min-h-0 flex-1">
               <Sidebar
                 hasIdentity={Boolean(identity)}
@@ -132,7 +138,7 @@ export default async function AppLayout({
             <AppFooter />
             <ToastContainer />
             <HelpButton assistant={Boolean(identity) && isAICapable} />
-            {/* Robin, the content assistant, opened from the help button;
+            {/* Kavi, the content assistant, opened from the help button;
               keyed so switching identity opens the other identity's chats. */}
             {identity && isAICapable ? (
               <AssistantDrawer

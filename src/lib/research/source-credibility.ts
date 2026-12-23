@@ -34,7 +34,7 @@ export type SourceTier = (typeof SOURCE_TIERS)[number]
 export type SignalKind = 'background' | 'news' | 'trend' | 'conversation'
 
 /**
- * Where a fact from a file the user attached in Robin comes from
+ * Where a fact from a file the user attached in Kavi comes from
  * (src/lib/ai/skills/file-ideation): kept on the idea's evidence.
  */
 export type EvidenceFile = {

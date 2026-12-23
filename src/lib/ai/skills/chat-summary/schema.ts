@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-/** The running notes on a long Robin chat. */
+/** The running notes on a long Kavi chat. */
 export const ChatSummarySchema = z.object({
   notes: z
     .string()

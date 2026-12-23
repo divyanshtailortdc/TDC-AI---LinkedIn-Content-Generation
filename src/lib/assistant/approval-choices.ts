@@ -1,5 +1,6 @@
 import { PLATFORM_IDS } from '@/lib/platforms'
 import { z } from 'zod'
+import { modelIdSchema } from '@/lib/ids'
 import {
   MAX_BATCH_POSTS,
   MAX_CHANGE_CHARS,
@@ -9,7 +10,7 @@ import {
 /**
  * What the user chose on an approval card besides Approve. The card sends it
  * as the approval's reason; the server reads it back when the approved call
- * runs, and runs what the user chose, not what Robin asked for.
+ * runs, and runs what the user chose, not what Kavi asked for.
  *
  * - Batch cards (approvePosts, publishPosts): posts left out, changes asked
  *   for, and new times. The signed input is the most that can run: these
@@ -24,7 +25,7 @@ import {
 
 const PREFIX = 'choices:'
 
-const uuid = z.string().uuid()
+const uuid = modelIdSchema()
 
 /** A time on the publish card: "now", or YYYY-MM-DDTHH:mm in the user's zone. */
 const whenSchema = z
@@ -109,7 +110,7 @@ export function choosePosts(
   }
 }
 
-/** A post's time as the user left it on the publish card, else as Robin planned it. */
+/** A post's time as the user left it on the publish card, else as Kavi planned it. */
 export function chosenTime(
   postId: string,
   planned: string,
@@ -169,7 +170,7 @@ export function encodeRewriteChoice(instruction: string): string {
 
 /**
  * The instruction a rewrite approved on its card runs with: the user's
- * edit, or Robin's own (undefined) when they approved it as shown. Null when
+ * edit, or Kavi's own (undefined) when they approved it as shown. Null when
  * the reason cannot be read, so nothing runs.
  */
 export function decodeRewriteChoice(

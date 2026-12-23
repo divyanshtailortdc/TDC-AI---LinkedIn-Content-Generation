@@ -124,7 +124,7 @@ export interface EvidenceSource {
   sourceUrl?: string
   isFresh?: boolean
   verified?: boolean
-  /** From a file the user attached in Robin. */
+  /** From a file the user attached in Kavi. */
   file?: EvidenceFile
 }
 

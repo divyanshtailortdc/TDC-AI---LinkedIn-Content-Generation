@@ -31,6 +31,7 @@ import { listSkills } from '@/lib/skill-library/server'
 import { tool, type ToolSet } from 'ai'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
+import { modelIdSchema } from '@/lib/ids'
 import { RunInProgressError } from '~/jobs/run-guard'
 import type { ActionLog } from './actions'
 import {
@@ -57,7 +58,7 @@ import {
 import { localDateTime } from './when'
 
 /**
- * Robin's tools for the content pipeline (the steps are in ./skills.ts).
+ * Kavi's tools for the content pipeline (the steps are in ./skills.ts).
  * Each calls the same service the app's pages call (src/lib/services), for
  * the identity the chat was opened for; no tool takes an identity id. The
  * skill gate and the action log are around every tool (./tool-guard.ts).
@@ -67,14 +68,14 @@ import { localDateTime } from './when'
  *   tools the browser answers (pickIdeas, waitForPosts, waitForRevisions)
  *   show its progress as a card and hand back what the user picked, or the
  *   finished posts.
- * - Robin suggests; the user picks. startIdeaRun and ideasFromFile run only
+ * - Kavi suggests; the user picks. startIdeaRun and ideasFromFile run only
  *   after the user approves them on the find-ideas card, with the goals,
- *   platform and skills ticked there, not the ones Robin suggested.
+ *   platform and skills ticked there, not the ones Kavi suggested.
  * - writePosts writes only a pick the user made on a pick card: those ideas,
  *   in those formats, with those skills (read back from the action log).
  * - revisePost runs only after the user approves it: on its own card, or on
  *   an earlier one (Fix these, Change it; ./rewrite-approvals.ts), and then
- *   with what the user approved, not with Robin's words.
+ *   with what the user approved, not with Kavi's words.
  * - approvePosts and publishPosts run only after the user approves them in
  *   the chat (toolApproval in ./agent.ts); the card shows the posts from the
  *   server, not from anything the model wrote, and the user can leave posts
@@ -102,7 +103,7 @@ export interface ContentToolContext {
   rewrites?: RewriteApprovals
 }
 
-const uuid = z.string().uuid()
+const uuid = modelIdSchema()
 const formatId = z.enum(FORMAT_IDS)
 
 /**
@@ -163,7 +164,7 @@ export function problemsOf(findings: Finding[]): string[] {
 function problemOf(toolName: string, err: unknown): string {
   const message = publicErrorMessage(err, PROBLEM_FALLBACK)
   if (message === PROBLEM_FALLBACK)
-    console.error(`Robin's ${toolName} failed:`, err)
+    console.error(`Kavi's ${toolName} failed:`, err)
   return message
 }
 
@@ -231,6 +232,10 @@ const choicesFor = (ctx: ContentToolContext, toolCallId: string) =>
 const UNREADABLE_CHOICES =
   'The choices on the card could not be read, so nothing was done. Ask again.'
 
+/** What the model does when a file gave no ideas: offer, not apologise. */
+const NO_IDEAS_NEXT =
+  'Not an error. Do not call pickIdeas. Say in one sentence why no ideas came out, then offer what to try: another file, or what the posts should be about.'
+
 const uniquePosts = (ids: string[]) => new Set(ids).size === ids.length
 
 /** The goals the user ticked that are this identity's active goals. */
@@ -245,7 +250,7 @@ async function ownActiveGoals(accountId: string, ids: string[]) {
 /** The rewriter's limit on an instruction (regeneratePostForActor). */
 const MAX_INSTRUCTION_CHARS = 1000
 
-/** "Fix these problems", from what the checks find now, not from Robin. */
+/** "Fix these problems", from what the checks find now, not from Kavi. */
 export function fixInstruction(problems: string[]): string {
   const said = `Fix these problems: ${problems.map(p => `"${p}"`).join('; ')}`
   return said.length > MAX_INSTRUCTION_CHARS
@@ -410,7 +415,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         skillIds: skillIdsInput
       }),
       execute: safely('startIdeaRun', async (_input, { toolCallId }) => {
-        // What the user ticked on the card, not what Robin suggested.
+        // What the user ticked on the card, not what Kavi suggested.
         const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
         if (!choices) return { error: UNREADABLE_CHOICES }
         const goalIds = await ownActiveGoals(accountId, choices.goalIds)
@@ -488,7 +493,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       execute: safely(
         'ideasFromFile',
         async ({ files, count, request }, { toolCallId }) => {
-          // What the user ticked on the card, not what Robin suggested.
+          // What the user ticked on the card, not what Kavi suggested.
           const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
           if (!choices) return { error: UNREADABLE_CHOICES }
           if (!ctx.chatFiles)
@@ -511,6 +516,8 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             skills: await tickedSkills(accountId, choices.skillIds)
           })
           if ('error' in result) return result
+          if ('noIdeas' in result)
+            return { noIdeas: result.noIdeas, next: NO_IDEAS_NEXT }
           const unchecked = result.ideas.some(i => i.unchecked > 0)
           return {
             ideaIds: result.ideas.map(i => i.ideaId),
@@ -536,7 +543,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     // ticks the ideas and formats to write.
     pickIdeas: tool({
       description:
-        'Show the user ideas to pick from, as a card in the chat. Nothing is ticked for them: they tick the ideas, the formats and any skills you suggest, and can edit or reject an idea. Give runId (the card waits for the run to finish) or ideaIds (existing ideas). Returns what they picked. Never pick for them.',
+        'Show the user ideas to pick from, as a card in the chat. Nothing is ticked for them: they tick the ideas, the formats and any skills you suggest, and can edit or reject an idea. Give runId (the card waits for the run to finish) or ideaIds (existing ideas). Returns what they picked, or noIdeas when there was nothing to pick (not an error). Never pick for them.',
       inputSchema: z
         .object({
           runId: uuid.optional(),
@@ -575,6 +582,8 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           edited: z.array(uuid).max(12).optional(),
           rejected: z.array(uuid).max(12).optional()
         }),
+        /** Nothing to pick (the run's ideas all failed the checks): not an error. */
+        z.object({ noIdeas: z.string().max(500) }),
         z.object({ error: z.string().max(500) })
       ])
     }),
@@ -586,7 +595,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS)
       }),
       execute: safely('writePosts', async ({ ideaIds }) => {
-        // The user's pick, as the server recorded it: Robin cannot change
+        // The user's pick, as the server recorded it: Kavi cannot change
         // the formats or skills, or add an idea.
         const pick = ideaIds.every(id => ctx.pickedIdeaIds.has(id))
           ? (await ctx.actions.picks()).find(p =>
@@ -675,7 +684,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         async ({ postId, instruction: suggested, skillIds }, { toolCallId }) => {
           const post = await getPostDetailForActor(actor, postId)
           if (!post) return { error: 'Post not found.' }
-          // What the user approved, not Robin's words: the change they typed
+          // What the user approved, not Kavi's words: the change they typed
           // or "fix the problems" from an earlier card, else this call's
           // card, as they left it.
           let instruction: string

@@ -6,7 +6,7 @@ import {
 } from '@/lib/schedule-time'
 
 /**
- * Times in Robin's chat are the user's wall-clock times: the model writes
+ * Times in Kavi's chat are the user's wall-clock times: the model writes
  * "2026-12-08T09:00" and the server reads it in the user's time zone, so the
  * model never does time-zone arithmetic.
  */

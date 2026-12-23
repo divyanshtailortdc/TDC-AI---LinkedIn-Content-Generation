@@ -14,7 +14,7 @@ export interface MemoryAction {
 }
 
 /**
- * Robin's action log kept in memory, as databaseActionLog keeps it in
+ * Kavi's action log kept in memory, as databaseActionLog keeps it in
  * agent_actions: one row per call id, so a call recorded once is refused.
  */
 export function memoryActionLog(): ActionLog & {

@@ -18,3 +18,15 @@ const anyId = idSchema()
 export function isUuid(value: unknown): value is string {
   return anyId.safeParse(value).success
 }
+
+/**
+ * An id in a schema the model reads (a Kavi tool's input or result).
+ * Checked as isUuid checks it, as a refinement: a format check would put
+ * the uuid pattern, about 180 characters, into the JSON schema of every id
+ * field of every tool, which the model reads on every step.
+ */
+export function modelIdSchema() {
+  return z
+    .string()
+    .refine(isUuid, 'Not an id: use one exactly as a tool result gave it.')
+}

@@ -1253,7 +1253,7 @@ export function GoalsClient({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 docked-tight:grid-cols-2">
                 {pageGoals.map(g => {
                   const isSelected = selectedGoalIds.includes(g.id)
                   const busy = actionId === g.id

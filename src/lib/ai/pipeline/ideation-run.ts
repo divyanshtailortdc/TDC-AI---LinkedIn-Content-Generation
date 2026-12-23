@@ -9,7 +9,11 @@ import {
   type Run
 } from '@/db/schema'
 import { and, eq, inArray } from 'drizzle-orm'
-import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
+import {
+  ACTIVE_RUN_STATUSES,
+  NO_IDEAS_RUN_ERROR,
+  NO_IDEAS_RUN_REASON
+} from '@/lib/run-status'
 import { env } from '~/env'
 import { FUNCTION_MAX_DURATION_S, onVercel } from '~/lib/function-limit'
 import { EMPTY_USAGE, getLanguageModel, type CallUsage } from '~/lib/ai'
@@ -1054,16 +1058,12 @@ async function researchAndIdeate(
         .set({
           ...ideationOutcome,
           status: 'failed',
-          error:
-            modelError || 'No idea survived grounding and novelty checks'
+          error: modelError || NO_IDEAS_RUN_REASON
         })
         .where(eq(runStepsTable.id, ideationStep.id))
     }
     // The caller fails the run with this message and settles its totals.
-    throw new Error(
-      modelError ||
-        'No idea survived grounding and novelty checks. Add knowledge base sources or relax the research policy, then run again.'
-    )
+    throw new Error(modelError || NO_IDEAS_RUN_ERROR)
   }
 
   // One transaction: inserting ideas row by row meant a failure part-way

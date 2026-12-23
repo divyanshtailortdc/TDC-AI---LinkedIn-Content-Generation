@@ -2,7 +2,7 @@ import type { AgentActionStatus } from '@/db/schema'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 
 /**
- * How Robin's cards decide that background work is over (the pick card's
+ * How Kavi's cards decide that background work is over (the pick card's
  * idea run, the rewrite card's rewrites), including work that never will be:
  * a server stopped mid-run leaves it "in progress" until something gives up
  * on it. Pure, so the server actions behind the cards stay thin.
@@ -49,7 +49,7 @@ export interface DraftIdeaProgress {
 /**
  * An approved idea without an error may have just been handed back between
  * a failed attempt and its error being reported. Keep polling in that state
- * for a while; otherwise the card can tell Robin drafting failed while a
+ * for a while; otherwise the card can tell Kavi drafting failed while a
  * retry is still about to start. Past DRAFT_HANDBACK_WAIT_MS it counts as
  * not written, so the card never waits forever.
  */
@@ -146,4 +146,74 @@ export function revisionProgress(
       error: error.length > 500 ? `${error.slice(0, 499)}…` : error
     }
   })
+}
+
+/** Where a post still being written is: its text, the checks, its picture. */
+export type DraftStage = 'writing' | 'checking' | 'picture'
+
+/** A model call made while writing a post, as ai_usage records it. */
+export interface DraftCall {
+  draftId: string
+  stage: string
+  createdAt: Date
+}
+
+/**
+ * A call is recorded when it ends, so no gap between a post's calls is longer
+ * than a picture and its retry. A post whose last call is older than this
+ * failed or was stopped.
+ */
+export const DRAFT_CALL_STALE_MS = 4 * 60_000
+
+const pictureStage = (stage: string) =>
+  stage.startsWith('image') || stage.startsWith('media') || stage.startsWith('video')
+
+/**
+ * Where a post stands after the calls it has made, oldest first. The text is
+ * written first ('drafting'); then it is checked and, when that finds
+ * problems, revised ('linting'); a carousel's slide text is written next
+ * (another 'drafting'), then the picture is made and reviewed. Calls that say
+ * nothing about the stage (embeddings for the checks) are passed over.
+ */
+export function draftStageOf(stages: readonly string[]): DraftStage {
+  let stage: DraftStage = 'writing'
+  let checked = false
+  for (const s of stages) {
+    if (pictureStage(s)) return 'picture'
+    if (s === 'linting') {
+      checked = true
+      stage = 'checking'
+    } else if (s === 'drafting') {
+      // The slide text, after the checks: the picture is next.
+      stage = checked ? 'picture' : 'checking'
+    }
+  }
+  return stage
+}
+
+/**
+ * The posts still being written, each at its stage: the calls grouped by the
+ * post they are for, leaving out posts already saved and ones that went quiet
+ * (DRAFT_CALL_STALE_MS).
+ */
+export function draftStages(
+  calls: readonly DraftCall[],
+  savedIds: ReadonlySet<string>,
+  now: number = Date.now()
+): DraftStage[] {
+  const byDraft = new Map<string, DraftCall[]>()
+  for (const call of calls) {
+    if (savedIds.has(call.draftId)) continue
+    const list = byDraft.get(call.draftId) ?? []
+    list.push(call)
+    byDraft.set(call.draftId, list)
+  }
+  const stages: DraftStage[] = []
+  for (const list of byDraft.values()) {
+    list.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+    if (now - list[list.length - 1]!.createdAt.getTime() > DRAFT_CALL_STALE_MS)
+      continue
+    stages.push(draftStageOf(list.map(c => c.stage)))
+  }
+  return stages
 }
