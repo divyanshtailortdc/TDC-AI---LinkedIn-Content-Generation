@@ -64,14 +64,20 @@ const nextConfig: NextConfig = {
     // A blog from a video: its frames and its sound, with ffmpeg alone.
     '/api/blogs/video': [`${packageDir('ffmpeg-static')}/ffmpeg`]
   },
-  // Inbox became a tab of Newsletters, and the Library moved into the
-  // Knowledge base (/newsletters/library redirects there); keep old links working.
+  // Inbox became a tab of Newsletters, the Library moved into the
+  // Knowledge base (/newsletters/library redirects there), and the
+  // assistant's help page lost its old name (Robin); keep old links working.
   async redirects() {
     return [
       { source: '/inbox', destination: '/newsletters/inbox', permanent: true },
       {
         source: '/library',
         destination: '/newsletters/library',
+        permanent: true
+      },
+      {
+        source: '/docs/publishing/robin',
+        destination: '/docs/publishing/assistant',
         permanent: true
       }
     ]

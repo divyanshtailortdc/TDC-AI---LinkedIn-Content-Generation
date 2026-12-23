@@ -1,3 +1,4 @@
+import { ASSISTANT_NAME } from './name'
 import 'server-only'
 
 import { formatOf, FORMATS } from '@/lib/formats'
@@ -10,7 +11,7 @@ import { problemsOf } from './content-tools'
 
 /**
  * The page the user has open behind the chat, so "this post" or "this run"
- * means something to Robin. The browser sends only the page's path; what it
+ * means something to Kavi. The browser sends only the page's path; what it
  * shows is read here, for the chat's identity only: a post or run of another
  * identity says nothing.
  */
@@ -89,7 +90,7 @@ const quoted = (text: string, chars: number) =>
   text.replace(/\s+/g, ' ').trim().slice(0, chars).replace(/<\/?page>/gi, '')
 
 /**
- * What the user is looking at, in a few lines for Robin's instructions; null
+ * What the user is looking at, in a few lines for Kavi's instructions; null
  * when the page names nothing of this identity's, or cannot be read.
  */
 export async function describePage(
@@ -127,10 +128,10 @@ export async function describePage(
           : null
       }
       case 'blog':
-        return `The page of blog ${page.id}. Robin cannot work on blogs: the user edits it on this page.`
+        return `The page of blog ${page.id}. ${ASSISTANT_NAME} cannot work on blogs: the user edits it on this page.`
     }
   } catch (err) {
-    console.error('Robin could not read the page the user is on:', err)
+    console.error('Kavi could not read the page the user is on:', err)
     return null
   }
 }

@@ -8,7 +8,7 @@ import { PLATFORMS, type PlatformId } from '@/lib/formats'
 import { renderInsightsForIdeation } from '@/lib/profile-insights/render'
 
 /**
- * Files the user attached in Robin (PDFs, images), turned into ideas for
+ * Files the user attached in Kavi (PDFs, images), turned into ideas for
  * this author's posts, each built on facts quoted from the files. The ideas
  * are saved with those facts as their evidence, so drafting writes from them
  * like any other idea (src/lib/assistant/file-ideas.ts).

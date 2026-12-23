@@ -1,5 +1,5 @@
 /**
- * Rewrites the user already said yes to on a card in this turn, so Robin's
+ * Rewrites the user already said yes to on a card in this turn, so Kavi's
  * revisePost for them runs without asking a second time:
  *
  * - "Fix these" on the writing or rewriting card: fix the problems the
@@ -7,7 +7,7 @@
  * - "Change it" on the approve card: the change the user typed.
  *
  * Each yes covers one rewrite of one post, with what the user approved, not
- * with what Robin writes: revisePost runs with the instruction kept here.
+ * with what Kavi writes: revisePost runs with the instruction kept here.
  * Any other rewrite asks on its own card. One set per chat turn; nothing
  * here outlives the request.
  */

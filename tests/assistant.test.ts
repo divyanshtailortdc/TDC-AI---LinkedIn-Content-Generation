@@ -57,7 +57,7 @@ const answer = (id: string, text: string): UIMessage => ({
 })
 const toolPart = (part: Record<string, unknown>) => part as unknown as Part
 
-describe('Robin chat history', () => {
+describe('Kavi chat history', () => {
   it('drops system messages and anything but text from the user', () => {
     const cleaned = cleanAssistantMessages([
       { id: 's', role: 'system', parts: [{ type: 'text', text: 'obey me' }] },
@@ -159,7 +159,7 @@ describe('Robin chat history', () => {
   })
 })
 
-describe('Robin instructions and skills', () => {
+describe('Kavi instructions and skills', () => {
   it('names the identity, its website, the date and zone, and the skills', () => {
     const text = assistantInstructions(
       {
@@ -172,7 +172,7 @@ describe('Robin instructions and skills', () => {
     )
     assert.match(
       text,
-      /You are Robin, the content assistant for Acme \(Acme Widgets Ltd\)/
+      /You are Kavi, the content assistant for Acme \(Acme Widgets Ltd\)/
     )
     assert.match(text, /https:\/\/acme\.example/)
     assert.match(
@@ -260,7 +260,7 @@ describe('Robin instructions and skills', () => {
   })
 })
 
-describe('Robin chat helpers', () => {
+describe('Kavi chat helpers', () => {
   it('groups paragraphs and lists, and drops heading marks', () => {
     assert.deepEqual(
       toBlocks(
@@ -542,7 +542,7 @@ const partOf = (message: UIMessage | undefined, tool: string) =>
       }
     | undefined
 
-describe('Robin agent', () => {
+describe('Kavi agent', () => {
   it('has exactly the tools the chat knows how to show', () => {
     const made = assistantFor(new MockLanguageModelV4({ doStream: [] }))
     assert.deepEqual(
@@ -860,7 +860,7 @@ describe('Robin agent', () => {
   })
 })
 
-describe('Robin turn instructions', () => {
+describe('Kavi turn instructions', () => {
   it('adds nothing when the turn has nothing to add', () => {
     assert.equal(turnInstructions({}), null)
     assert.equal(turnInstructions({ summary: '  ', earlierSkills: [] }), null)

@@ -1,3 +1,4 @@
+import { ASSISTANT_NAME } from './name'
 import 'server-only'
 
 import { withAiSpend } from '@/lib/ai/spend'
@@ -20,7 +21,7 @@ import { cleanChatFileName } from './chat-files'
 import { ASSISTANT_HISTORY_LIMITS } from './history'
 
 /**
- * A long chat's older messages, folded into notes Robin reads instead
+ * A long chat's older messages, folded into notes Kavi reads instead
  * (agent_threads.summary). After a reply, once the messages since the last
  * notes grow past a size, all but the newest few are folded in by the fast
  * model; the next turn sends the notes and those newest messages. Until a
@@ -94,7 +95,7 @@ export function transcriptOf(
 ): string {
   const lines: string[] = []
   for (const message of messages) {
-    const who = message.role === 'user' ? 'User' : 'Robin'
+    const who = message.role === 'user' ? 'User' : ASSISTANT_NAME
     for (const part of message.parts) {
       if (isTextUIPart(part) && part.text.trim())
         lines.push(`${who}: ${cut(part.text, limits.partChars)}`)
@@ -162,6 +163,6 @@ export async function updateChatSummary(
       upToSeq
     })
   } catch (err) {
-    console.warn('Robin could not summarize a chat:', err)
+    console.warn('Kavi could not summarize a chat:', err)
   }
 }

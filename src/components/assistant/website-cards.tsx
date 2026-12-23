@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { assistantWebsitePreview } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
 import { getToolName } from 'ai'
@@ -90,7 +91,7 @@ function settingChanges(input: Record<string, unknown>): string[] {
 /**
  * Adding a website, changing how one is read, or leaving out a page runs
  * only after the user approves it here. What the card names comes from the
- * server (the website, the page), not from anything Robin wrote.
+ * server (the website, the page), not from anything Kavi wrote.
  */
 export function WebsiteApprovalCard({
   part,
@@ -210,7 +211,7 @@ export function WebsiteApprovalCard({
             {input.isOwn === true
               ? 'As your own company website. '
               : 'As a website by someone else. '}
-            Robin reads its pages over the next few minutes and uses them to
+            {ASSISTANT_NAME} reads its pages over the next few minutes and uses them to
             answer and to write.
           </p>
           {'already' in preview && preview.already && (

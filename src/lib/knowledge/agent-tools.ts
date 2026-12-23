@@ -5,6 +5,7 @@ import { withAiSpend } from '@/lib/ai/spend'
 import { SetupInputError } from '@/lib/setup-payloads'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
+import { modelIdSchema } from '@/lib/ids'
 import { readKnowledgeDocument } from './read-document'
 import { scopeForActor, type KnowledgeScope } from './scope'
 import { searchKnowledge } from './search/search'
@@ -21,9 +22,9 @@ import { KNOWLEDGE_LIMITS, PAGE_TYPES } from './types'
 
 /**
  * The knowledge base as agent tools (docs/KNOWLEDGE_BASE_RAG.md §9), for
- * Robin (src/lib/assistant/agent.ts). What each one risks, the skill that
+ * Kavi (src/lib/assistant/agent.ts). What each one risks, the skill that
  * unlocks the ones that change sources (manage-websites) and the approvals
- * adding, changing, leaving out and removing need are in Robin's tool registry
+ * adding, changing, leaving out and removing need are in Kavi's tool registry
  * (src/lib/assistant/tool-registry.ts), and enforced around every tool by
  * src/lib/assistant/tool-guard.ts.
  *
@@ -71,7 +72,7 @@ async function run<T>(
   }
 }
 
-const uuid = z.string().uuid()
+const uuid = modelIdSchema()
 
 export function knowledgeTools(
   actor: KnowledgeToolActor,

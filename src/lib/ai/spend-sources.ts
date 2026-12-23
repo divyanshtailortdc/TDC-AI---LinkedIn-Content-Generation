@@ -1,3 +1,5 @@
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
+
 /**
  * What a paid model call was for, as the usage ledger (ai_usage) records it.
  * Plain constants: the schema, the ledger and the usage cards all read them.
@@ -21,11 +23,11 @@
  *   embedding the pages a crawl reads (src/lib/knowledge). Scheduled crawls
  *   run without anyone asking, so it has limits of its own (see
  *   KNOWLEDGE_SHARE_OF_USER_LIMITS);
- * - agent: Robin, the content assistant (src/lib/assistant/agent.ts): its
+ * - agent: Kavi, the content assistant (src/lib/assistant/agent.ts): its
  *   own model calls and the searches its tools make. The runs, posts and
  *   rewrites it starts are charged as runs and posts, as from the app's
  *   pages. The in-app AI Copilot, removed on 2026-12-04, and the knowledge
- *   chat Robin grew out of wrote their rows under this source too;
+ *   chat Kavi grew out of wrote their rows under this source too;
  * - unscoped: a call made outside any of those. Something to fix: every
  *   caller should say what it spends for (see withAiSpend).
  */
@@ -53,7 +55,7 @@ export const AI_SPEND_SOURCE_LABELS: Record<AiSpendSource, string> = {
   identity: 'Identity & goals',
   help: 'Docs search',
   knowledge: 'Knowledge base',
-  agent: 'Robin',
+  agent: ASSISTANT_NAME,
   unscoped: 'Other'
 }
 

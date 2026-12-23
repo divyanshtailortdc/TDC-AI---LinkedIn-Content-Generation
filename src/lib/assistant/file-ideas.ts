@@ -29,7 +29,7 @@ import { CHAT_FILE_LIMITS, type ChatFileRef } from './chat-files'
 import { pdfPageTexts, type ReadChatFile } from './chat-files-server'
 
 /**
- * Ideas for posts from files the user attached in Robin's chat: the model
+ * Ideas for posts from files the user attached in Kavi's chat: the model
  * reads the files and makes ideas whose facts are quoted from them
  * (src/lib/ai/skills/file-ideation), and they are saved as proposed ideas
  * with those facts as their evidence. From there they go the usual way: the
@@ -66,6 +66,8 @@ export interface FileIdeaSummary {
 
 export type FileIdeasResult =
   | { ideas: FileIdeaSummary[]; dropped: number }
+  /** The file was read, but gave no idea worth keeping: not an error. */
+  | { noIdeas: string }
   | { error: string }
 
 const MODEL_FAILED =
@@ -151,10 +153,10 @@ export async function ideasFromChatFiles(
 
   if (result.ideas.length === 0)
     return {
-      error:
+      noIdeas:
         result.dropped > 0
-          ? 'No ideas could be made: the facts they used could not be found in the file. Try another file, or say what the posts should be about.'
-          : 'No ideas could be made from this file. Say what the posts should be about, or try another file.'
+          ? 'The ideas quoted facts that could not be found in the file, so they were left out.'
+          : 'The file did not give enough to build ideas on.'
     }
 
   const saved: FileIdeaSummary[] = []
@@ -232,7 +234,7 @@ export interface ChatFileAccess {
 }
 
 /**
- * The files Robin named, by name as attached, among the chat's own; or, when
+ * The files Kavi named, by name as attached, among the chat's own; or, when
  * it named none, those on the newest message with files. A name the chat
  * does not have is an error the model can act on.
  */

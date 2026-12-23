@@ -6,7 +6,11 @@ import { StatusChip } from '@/components/ui/status-chip'
 import { AlertCircle, Check, FileText, Loader2, PenLine } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { FixChoice, fixSummary } from './fix-choice'
-import { draftIdeaSettled, draftProgressSettled } from '@/lib/assistant/progress'
+import {
+  draftIdeaSettled,
+  draftProgressSettled,
+  type DraftStage
+} from '@/lib/assistant/progress'
 import {
   Card,
   Line,
@@ -17,7 +21,7 @@ import {
   text,
   type ToolCardProps
 } from './tool-line'
-import { usePoll } from './use-poll'
+import { FAST_POLL_MS, usePoll } from './use-poll'
 
 type WrittenPost = {
   postId: string
@@ -30,6 +34,26 @@ type Progress = Extract<
   Awaited<ReturnType<typeof assistantDraftProgress>>,
   { success: true }
 >
+
+/** What a post still being written is doing, after "1 post". */
+const STAGE_NOTES: Record<DraftStage, string> = {
+  writing: 'being written',
+  checking: 'being checked',
+  picture: 'getting its picture'
+}
+
+/** "1 post being checked · 2 posts getting their pictures", in stage order. */
+function stagesLine(stages: readonly DraftStage[]): string {
+  return (Object.keys(STAGE_NOTES) as DraftStage[])
+    .map(stage => ({ stage, n: stages.filter(s => s === stage).length }))
+    .filter(({ n }) => n > 0)
+    .map(({ stage, n }) =>
+      `${plural(n, 'post')} ${
+        stage === 'picture' && n > 1 ? 'getting their pictures' : STAGE_NOTES[stage]
+      }`
+    )
+    .join(' · ')
+}
 
 /** waitForPosts' result: the posts, the ideas not written, and the posts to fix. */
 function writingResult(progress: Progress, idsKey: string, fix: string[]) {
@@ -53,12 +77,13 @@ function writingResult(progress: Progress, idsKey: string, fix: string[]) {
 /**
  * Follows the posts writePosts started. It waits until each idea has a post
  * or a reported failure. Then, if the checks found problems, the user ticks
- * the posts Robin should fix (nothing is ticked for them); the results, with
- * those posts as `fix`, go to Robin. With no problems they go at once.
+ * the posts Kavi should fix (nothing is ticked for them); the results, with
+ * those posts as `fix`, go to Kavi. With no problems they go at once.
  */
 export function DraftProgressCard({
   part,
   identityId,
+  chatId,
   isNewest,
   busy,
   onOutput
@@ -71,7 +96,7 @@ export function DraftProgressCard({
   // waiting on one whose error never comes (draftIdeaSettled).
   const approvedSince = useRef(new Map<string, number>())
   const { value: progress, problem } = usePoll({
-    // Only once the reply has finished: Robin can call the work and this
+    // Only once the reply has finished: Kavi can call the work and this
     // card in one step, and a check made before the work has started
     // would read it as already over.
     active: open && !busy,
@@ -79,7 +104,8 @@ export function DraftProgressCard({
     load: async () => {
       const res = await assistantDraftProgress(
         identityId,
-        idsKey.split(',').filter(Boolean)
+        idsKey.split(',').filter(Boolean),
+        chatId
       )
       if (!res.success) return res
       const now = Date.now()
@@ -97,7 +123,8 @@ export function DraftProgressCard({
         })
       }
     },
-    done: res => draftProgressSettled(res.ideas)
+    done: res => draftProgressSettled(res.ideas),
+    everyMs: FAST_POLL_MS
   })
   const done =
     progress !== undefined && draftProgressSettled(progress.ideas)
@@ -186,6 +213,17 @@ export function DraftProgressCard({
     ? progress.ideas.filter(draftIdeaSettled).length
     : 0
   const total = progress?.ideas.length ?? ideaIds.length
+  const stages = progress?.writing ?? []
+  const stillDrafting = progress
+    ? progress.ideas.some(idea => idea.status === 'drafting')
+    : false
+  // A post shows up in `writing` once its first call ends (the text).
+  const now =
+    stages.length > 0
+      ? stagesLine(stages)
+      : stillDrafting
+        ? 'writing the text'
+        : null
   return (
     <Card
       label="Writing posts"
@@ -204,6 +242,11 @@ export function DraftProgressCard({
         indeterminate={!progress || finished === 0}
         label="How many ideas are written"
       />
+      {now && (
+        <p className="text-muted mt-2 text-xs" aria-live="polite">
+          Now: {now}
+        </p>
+      )}
     </Card>
   )
 }

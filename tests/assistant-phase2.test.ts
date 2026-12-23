@@ -61,7 +61,7 @@ const POST_A = '00000000-0000-4000-8000-00000000000a'
 const POST_B = '00000000-0000-4000-8000-00000000000b'
 const POST_C = '00000000-0000-4000-8000-00000000000c'
 
-describe('Robin tool registry', () => {
+describe('Kavi tool registry', () => {
   it('asks the user before every critical tool, and only those', () => {
     for (const name of ASSISTANT_TOOL_NAMES)
       assert.equal(
@@ -123,7 +123,7 @@ describe('Robin tool registry', () => {
   })
 })
 
-describe('Robin tool guard', () => {
+describe('Kavi tool guard', () => {
   const ran: string[] = []
   const base: ToolSet = {
     listGoals: tool({
@@ -247,7 +247,7 @@ describe('Robin tool guard', () => {
   })
 })
 
-describe('Robin batch card choices', () => {
+describe('Kavi batch card choices', () => {
   it('reads back what the card sent', () => {
     assert.equal(encodeApprovalChoices(NO_CHOICES), undefined)
     const reason = encodeApprovalChoices({
@@ -296,7 +296,7 @@ describe('Robin batch card choices', () => {
   })
 })
 
-describe('Robin answers from the browser', () => {
+describe('Kavi answers from the browser', () => {
   const stored = assistant('a1', [
     { type: 'step-start' },
     {
@@ -453,7 +453,7 @@ describe('Robin answers from the browser', () => {
   })
 })
 
-describe('Robin long chats', () => {
+describe('Kavi long chats', () => {
   const searched = (id: string) => ({
     type: 'tool-searchKnowledge',
     toolCallId: id,
@@ -550,7 +550,7 @@ describe('Robin long chats', () => {
   })
 })
 
-describe('Robin page context', () => {
+describe('Kavi page context', () => {
   it('reads the page a path names', () => {
     assert.deepEqual(parsePagePath(`/posts/${POST_A}`), {
       kind: 'post',
@@ -592,7 +592,7 @@ describe('Robin page context', () => {
   })
 })
 
-describe('Robin background progress', () => {
+describe('Kavi background progress', () => {
   const at = new Date('2026-12-17T10:00:00Z')
   const now = at.getTime()
 
@@ -696,7 +696,7 @@ describe('Robin background progress', () => {
   })
 })
 
-describe('Robin Continue button', () => {
+describe('Kavi Continue button', () => {
   const step = { type: 'step-start' }
   const done = (name: string, id: string) => ({
     type: `tool-${name}`,

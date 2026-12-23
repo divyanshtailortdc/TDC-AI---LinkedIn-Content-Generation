@@ -12,14 +12,14 @@ import { chatFileOf, chatFilesOf } from './chat-files'
 import { ASSISTANT_TOOL_NAMES } from './tool-registry'
 
 /**
- * Robin's saved chats, one thread per chat for a user and identity, in the
+ * Kavi's saved chats, one thread per chat for a user and identity, in the
  * tables the removed Copilot used (agent_threads, agent_messages). The server
  * owns the conversation: each turn locks the chat (openTurn), adds the
  * user's message, and saves the answer when it ends (closeTurn). Messages are
  * only ever added; the newest answer alone is updated while its turn goes
  * on (a card answered, an approval given, a continuation). The chat panel
  * lists the chats and opens one again. Chats saved by the old Copilot open
- * as text: calls to tools Robin does not have are left out.
+ * as text: calls to tools Kavi does not have are left out.
  */
 
 /** How many chats the panel lists. */
@@ -55,7 +55,7 @@ export function chatTitle(messages: UIMessage[]): string {
 
 const KNOWN_TOOLS = new Set<string>(ASSISTANT_TOOL_NAMES)
 
-/** A saved message as the chat shows it: only parts Robin knows how to show. */
+/** A saved message as the chat shows it: only parts Kavi knows how to show. */
 export function readableParts(parts: unknown[]): UIMessage['parts'] {
   return parts.filter((part): part is UIMessage['parts'][number] => {
     if (!part || typeof part !== 'object') return false

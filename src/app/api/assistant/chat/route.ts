@@ -39,6 +39,7 @@ import {
   trimAssistantHistory,
   withChatFiles
 } from '@/lib/assistant/history'
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { describePage, parsePagePath } from '@/lib/assistant/page-context'
 import { postsToFix, rewriteApprovals } from '@/lib/assistant/rewrite-approvals'
 import { loadedSkillsFrom, pickedIdeaIdsFrom } from '@/lib/assistant/skills'
@@ -62,7 +63,7 @@ import { z } from 'zod'
 import { startKnowledgePassAfterResponse } from '~/jobs/knowledge'
 
 /**
- * Robin's chat (src/lib/assistant/agent.ts). The server owns the
+ * Kavi's chat (src/lib/assistant/agent.ts). The server owns the
  * conversation (src/lib/assistant/chats.ts): the browser sends only its
  * newest message, a question or the last answer with a card answered, and
  * the page it has open. One turn at a time per chat: the chat is locked
@@ -108,13 +109,13 @@ export async function POST(request: Request) {
   }
   const body = bodySchema.safeParse(json)
   if (!body.success || body.data.message === undefined) {
-    // A tab opened before Robin kept chats on the server sends them whole.
+    // A tab opened before Kavi kept chats on the server sends them whole.
     const outdated =
       typeof json === 'object' && json !== null && 'messages' in json
     return fail(
       400,
       outdated
-        ? 'Robin was updated. Reload the page to go on.'
+        ? `${ASSISTANT_NAME} was updated. Reload the page to go on.`
         : 'This message could not be read. Start a new chat.'
     )
   }
@@ -140,7 +141,7 @@ export async function POST(request: Request) {
   if (turn.status === 'busy')
     return fail(
       409,
-      'Robin is still answering this chat, maybe in another tab. Try again when it has finished.'
+      `${ASSISTANT_NAME} is still answering this chat, maybe in another tab. Try again when it has finished.`
     )
   const refuse = async (status: number, error: string) => {
     await releaseTurn(chatId)
@@ -243,7 +244,7 @@ export async function POST(request: Request) {
       for (const [id, reason] of answers.approved)
         approvalReasons.set(id, reason)
       // What the user picked or decided on a card in this request: recorded
-      // before Robin goes on (writePosts reads the pick back from the log),
+      // before Kavi goes on (writePosts reads the pick back from the log),
       // and the posts they chose to fix need no second card.
       const cardAnswers = newCardAnswers(newest.message, merged)
       for (const answer of cardAnswers)
@@ -278,7 +279,11 @@ export async function POST(request: Request) {
     for (const skill of loadedSkillsFrom(validated.data)) loadedSkills.add(skill)
     for (const id of pickedIdeaIdsFrom(validated.data)) pickedIdeaIds.add(id)
     const messages = trimAssistantHistory(
-      compactToolOutputs(cleanAssistantMessages(validated.data))
+      compactToolOutputs(
+        cleanAssistantMessages(validated.data),
+        ASSISTANT_HISTORY_LIMITS.fullResultTurns,
+        ASSISTANT_HISTORY_LIMITS.leftOutStep
+      )
     )
     if (messages.length === 0) return await refuse(400, 'Type a question first.')
     await persist()
@@ -358,8 +363,8 @@ export async function POST(request: Request) {
         if (InvalidToolApprovalSignatureError.isInstance(err))
           return 'That approval could not be checked, so nothing was done. Ask again.'
         if (refusedFile(err))
-          return `Robin could not read an attached file. A PDF must have at most ${CHAT_FILE_LIMITS.maxPdfPages} pages and no protection. Start a new chat and attach another copy.`
-        console.error('Robin failed:', err)
+          return `${ASSISTANT_NAME} could not read an attached file. A PDF must have at most ${CHAT_FILE_LIMITS.maxPdfPages} pages and no protection. Start a new chat and attach another copy.`
+        console.error(`${ASSISTANT_NAME} failed:`, err)
         return 'Something went wrong while answering. Please try again.'
       }
     })

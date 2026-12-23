@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { Fragment, type ReactNode } from 'react'
 
 /**
- * The little Markdown Robin writes: paragraphs, bulleted and numbered lists,
+ * The little Markdown Kavi writes: paragraphs, bulleted and numbered lists,
  * **bold**, `code`, [links](https://…) and links to the app's own pages
  * ([the post](/posts/…)). Rendered as React elements, never as HTML, and
  * only http(s) links and paths on this site become links, so text from the

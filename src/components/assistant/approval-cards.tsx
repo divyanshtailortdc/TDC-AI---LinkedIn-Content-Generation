@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import {
   assistantPostsPreview,
   type PreviewItem
@@ -58,7 +59,7 @@ type Previews = Extract<
 type PreviewEntry = Previews['posts'][number]
 type PostPreview = NonNullable<PreviewEntry['post']>
 
-/** The browser's time zone: the one Robin's times are in. */
+/** The browser's time zone: the one Kavi's times are in. */
 export function browserTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -193,7 +194,7 @@ function PostBody({
   )
 }
 
-/** What the app's checks found, as a chip: they decide whether a post is ready, not Robin. */
+/** What the app's checks found, as a chip: they decide whether a post is ready, not Kavi. */
 function ChecksChip({ post }: { post: PostPreview }) {
   if (post.problems.length > 0)
     return (
@@ -332,7 +333,7 @@ function DecisionControl({
  * "User approves the posts": each post as the server has it, with what the
  * checks found, and for each, Approve, Change it (with what to change) or
  * Leave out. One click answers the card: the approval runs approvePosts for
- * the posts approved, and the changes go back to Robin to have them
+ * the posts approved, and the changes go back to Kavi to have them
  * rewritten. Not now leaves every post as it is.
  */
 export function PostsApprovalCard({
@@ -578,7 +579,7 @@ export function PostsApprovalCard({
  * on through the identity's publishing service, and its time, all from the
  * server. The user can leave posts out; posts that cannot go out (not
  * approved, no account, a time that cannot be read) are left out for them.
- * Change the plan sends their words back to Robin; nothing is sent until
+ * Change the plan sends their words back to Kavi; nothing is sent until
  * they click.
  */
 export function PublishPostsCard({
@@ -629,7 +630,7 @@ export function PublishPostsCard({
     const approvalId = part.approval.id
     const rows = previews.posts.map(entry => {
       const set = times[entry.postId]
-      // The user's time, else Robin's: right away, or a moment.
+      // The user's time, else Kavi's: right away, or a moment.
       const isNow = set ? set === 'now' : Boolean(entry.publish?.now)
       const at = set
         ? set === 'now'
@@ -696,7 +697,7 @@ export function PublishPostsCard({
               : 'Schedule this post?'
             : `Publish or schedule these ${rows.length} posts?`
         }
-        subtitle={`Through ${provider}. The times are Robin’s suggestions: change any, or untick a post to leave it out.`}
+        subtitle={`Through ${provider}. The times are ${ASSISTANT_NAME}’s suggestions: change any, or untick a post to leave it out.`}
         status={
           rows.length > 1 ? (
             <StatusChip tone={going.length ? 'brand' : 'neutral'}>
@@ -714,7 +715,7 @@ export function PublishPostsCard({
                 disabled={!canRespond || !plan.trim()}
               >
                 <Send aria-hidden className="h-3.5 w-3.5" />
-                Send to Robin
+                Send to {ASSISTANT_NAME}
               </Button>
               <Button
                 type="button"

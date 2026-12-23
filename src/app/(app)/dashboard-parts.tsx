@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { openAssistant } from '@/components/assistant/open-assistant'
 import { PlatformMark } from '@/components/platform-mark'
 import { FOCUS_RING } from '@/components/ui/tone'
@@ -95,8 +96,8 @@ export function UpNextList({ posts }: { posts: UpNextPost[] }) {
   )
 }
 
-/** Quick action that opens Robin, the assistant, at the side of the page. */
-export function AskRobinAction({ className }: { className?: string }) {
+/** Quick action that opens the assistant at the side of the page. */
+export function AskAssistantAction({ className }: { className?: string }) {
   return (
     <button
       type="button"
@@ -107,7 +108,9 @@ export function AskRobinAction({ className }: { className?: string }) {
         <Sparkles aria-hidden className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="text-foreground block text-sm font-medium">Ask Robin</span>
+        <span className="text-foreground block text-sm font-medium">
+          Ask {ASSISTANT_NAME}
+        </span>
         <span className="text-muted block text-xs">
           Tell the assistant what you need, in your own words
         </span>

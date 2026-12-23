@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import {
   assistantEditIdea,
   assistantIdeaChoices,
@@ -20,6 +21,7 @@ import { StatusChip } from '@/components/ui/status-chip'
 import { FOCUS_RING, TONES } from '@/components/ui/tone'
 import { cn } from '@/lib/cn'
 import { FORMATS, isFormatId } from '@/lib/formats'
+import { KNOWLEDGE_PATH } from '@/lib/knowledge-path'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -68,17 +70,34 @@ const formatName = (id: string) => (isFormatId(id) ? FORMATS[id].label : id)
 /** A hook longer than this is cut to two lines, with More to read it all. */
 const LONG_HOOK = 140
 
+/** Why there is nothing to pick, as the card shows it and Kavi reads it. */
+const NO_IDEAS_FROM_RUN =
+  'The run wrote ideas, but none passed the checks: each idea needs sources for its facts, has to fit its goal, and must not repeat earlier posts.'
+const NO_IDEAS_LEFT_IN_RUN =
+  'Every idea from this run already has posts, or was rejected.'
+const NO_IDEAS_LEFT = 'These ideas already have posts, or were removed.'
+
+/**
+ * The most a card's answer may say: the tool's result schema caps it, and a
+ * longer one (a model error the run kept) makes the whole chat unreadable.
+ */
+const MAX_ANSWER_CHARS = 500
+const clip = (value: string) =>
+  value.length <= MAX_ANSWER_CHARS
+    ? value
+    : `${value.slice(0, MAX_ANSWER_CHARS - 1).trimEnd()}…`
+
 /** The run's stages, in order, as its own page names them. */
 const STAGES = ['running', 'researching', 'ideating'].map(
   status => ideationStageOf(status)?.label ?? status
 )
 
 /**
- * "The user picks ideas in the chat": waits for the idea run Robin started
+ * "The user picks ideas in the chat": waits for the idea run Kavi started
  * (or takes the ideas it named), then lists the ideas, best first, with the
  * formats to write them in. Nothing is ticked for the user. They can edit an
  * idea's angle and hook, reject one (with a reason the app learns from), read
- * the facts a file idea quotes, and tick skills Robin suggests. What they
+ * the facts a file idea quotes, and tick skills Kavi suggests. What they
  * tick is the tool's result, recorded by the server, and the only pick
  * writePosts may write (src/lib/assistant/content-tools.ts).
  */
@@ -114,14 +133,17 @@ export function PickIdeasCard({
   const suggestedSkills = strings(input.skillIds)
   const [stopping, setStopping] = useState(false)
   const [stopProblem, setStopProblem] = useState<string>()
-  // The user stopped the run from this card: Robin is told it was them.
+  // The user stopped the run from this card: Kavi is told it was them.
   const stoppedHere = useRef(false)
   const answered = useRef(false)
 
   const runDone = runId ? Boolean(run && !run.running) : true
+  // Ended without ideas: it wrote some, but none passed the checks.
+  const runNoIdeas = Boolean(run && !run.running && run.noIdeas)
   // Failed, stopped, or still marked in progress long after any run ends.
   const runFailed =
     Boolean(run && !run.running) &&
+    !runNoIdeas &&
     (run!.status === 'failed' || run!.status === 'stopped' || run!.timedOut)
 
   // Wait for the run, checking every few seconds.
@@ -152,7 +174,7 @@ export function PickIdeasCard({
 
   // Then the ideas.
   useEffect(() => {
-    if (!open || choices || !runDone || runFailed) return
+    if (!open || choices || !runDone || runFailed || runNoIdeas) return
     let live = true
     assistantIdeaChoices(
       identityId,
@@ -171,27 +193,42 @@ export function PickIdeasCard({
     return () => {
       live = false
     }
-  }, [open, choices, runDone, runFailed, identityId, runId, idsKey])
+  }, [open, choices, runDone, runFailed, runNoIdeas, identityId, runId, idsKey])
 
-  // A run that failed, or nothing to pick: Robin is told, and says so.
+  // No ideas to pick, or a run that failed: Kavi is told, and says so.
+  // Finding no ideas is not an error: it goes as noIdeas, with the reason.
   useEffect(() => {
     if (!open || busy || answered.current) return
-    let error: string | null = null
-    if (runFailed)
-      error = run!.timedOut
-        ? (run!.error ?? 'The run did not finish.')
-        : run!.status === 'stopped'
-          ? stoppedHere.current
-            ? 'You stopped the idea run before it found any ideas.'
-            : 'The run was stopped before it found ideas.'
-          : `The run failed${run!.error ? `: ${run!.error}` : '.'}`
+    let output: { noIdeas: string } | { error: string } | null = null
+    if (runNoIdeas) output = { noIdeas: NO_IDEAS_FROM_RUN }
+    else if (runFailed)
+      output = {
+        error: clip(
+          run!.timedOut
+            ? (run!.error ?? 'The run did not finish.')
+            : run!.status === 'stopped'
+              ? stoppedHere.current
+                ? 'You stopped the idea run before it found any ideas.'
+                : 'The run was stopped before it found ideas.'
+              : `The run failed${run!.error ? `: ${run!.error}` : '.'}`
+        )
+      }
     else if (choices && choices.ideas.length === 0)
-      error =
-        'There are no ideas to pick from: the run found none, or they all have posts already.'
-    if (!error) return
+      output = { noIdeas: runId ? NO_IDEAS_LEFT_IN_RUN : NO_IDEAS_LEFT }
+    if (!output) return
     answered.current = true
-    onOutput(part.toolCallId, 'pickIdeas', { error })
-  }, [open, busy, runFailed, run, choices, onOutput, part.toolCallId])
+    onOutput(part.toolCallId, 'pickIdeas', output)
+  }, [
+    open,
+    busy,
+    runNoIdeas,
+    runFailed,
+    run,
+    runId,
+    choices,
+    onOutput,
+    part.toolCallId
+  ])
 
   if (part.state === 'input-streaming')
     return (
@@ -202,6 +239,8 @@ export function PickIdeasCard({
 
   if (part.state === 'output-available') {
     const output = record(part.output)
+    if (text(output.noIdeas))
+      return <NoIdeasCard reason={text(output.noIdeas)} runId={runId} />
     if (text(output.error))
       return <Line icon={Lightbulb}>{text(output.error)}</Line>
     const ids = strings(output.ideaIds)
@@ -275,7 +314,7 @@ export function PickIdeasCard({
           <>
             <ConfirmPopover
               title="Stop finding ideas?"
-              description="The run stops and saves no ideas. You can ask Robin for a new one any time."
+              description={`The run stops and saves no ideas. You can ask ${ASSISTANT_NAME} for a new one any time.`}
               confirmLabel="Stop the run"
               cancelLabel="Keep going"
               tone="danger"
@@ -704,7 +743,9 @@ export function PickIdeasCard({
         <fieldset className="mt-3.5">
           <legend className="text-foreground mb-1.5 text-xs font-medium">
             Also use these skills
-            <span className="text-muted ml-1.5 font-normal">Robin suggests them</span>
+            <span className="text-muted ml-1.5 font-normal">
+              {ASSISTANT_NAME} suggests them
+            </span>
           </legend>
           <div className="flex flex-wrap gap-1.5">
             {offeredSkills.map(sk => (
@@ -902,5 +943,53 @@ function Tag({
       <Icon aria-hidden className="h-3 w-3 shrink-0" />
       <span className="truncate">{children}</span>
     </span>
+  )
+}
+
+const FOOTER_LINK = cn(
+  'text-muted hover:text-foreground hover:bg-surface-hover inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[13px] font-medium transition-colors',
+  FOCUS_RING
+)
+
+/**
+ * No ideas came out of a run or a file. Not an error: the reason, and where
+ * to look or add sources; Kavi then offers what to try next.
+ */
+export function NoIdeasCard({
+  reason,
+  runId,
+  knowledge = true
+}: {
+  reason: string
+  /** The run's page, to see what it found and why each idea was left out. */
+  runId?: string | null
+  /** Offer the knowledge base: more sources give a run more to build on. */
+  knowledge?: boolean
+}) {
+  const links = (
+    <>
+      {runId && (
+        <Link href={`/runs/${runId}`} className={FOOTER_LINK}>
+          See the run
+          <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
+        </Link>
+      )}
+      {knowledge && (
+        <Link href={KNOWLEDGE_PATH} className={FOOTER_LINK}>
+          Add sources
+          <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
+        </Link>
+      )}
+    </>
+  )
+  return (
+    <Card
+      label="No ideas this time"
+      icon={Lightbulb}
+      tone="neutral"
+      title="No ideas this time"
+      subtitle={reason}
+      footer={runId || knowledge ? links : undefined}
+    />
   )
 }

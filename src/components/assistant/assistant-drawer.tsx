@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import {
   deleteAssistantChat,
   listAssistantChats,
@@ -116,7 +117,7 @@ function newId(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
-const storageKey = (identityId: string) => `robin-chat:${identityId}`
+const storageKey = (identityId: string) => `assistant-chat:${identityId}`
 
 /** The page behind the panel, as the server reads it (page-context.ts). */
 function currentPagePath(): string {
@@ -153,10 +154,10 @@ function errorText(error: Error): string {
 type OpenChat = { id: string; messages: UIMessage[] }
 
 /**
- * Robin's chat panel. Loaded on first open by AssistantDrawer
+ * Kavi's chat panel. Loaded on first open by AssistantDrawer
  * (assistant-launcher.tsx), which every app page mounts.
  */
-export function RobinPanel({
+export function AssistantPanel({
   identity,
   open,
   onClose
@@ -221,7 +222,7 @@ export function RobinPanel({
   return (
     <aside
       role="dialog"
-      aria-label="Robin"
+      aria-label={ASSISTANT_NAME}
       hidden={!open}
       onKeyDown={e => {
         if (e.key === 'Escape') {
@@ -232,10 +233,10 @@ export function RobinPanel({
       className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120"
     >
       <header className="border-border bg-surface flex items-center gap-3 border-b px-4 py-3">
-        <RobinMark size="md" busy={busy} />
+        <AssistantMark size="md" busy={busy} />
         <div className="min-w-0 flex-1">
           <h2 className="text-foreground flex items-center gap-2 text-[15px] leading-tight font-semibold">
-            Robin
+            {ASSISTANT_NAME}
             <span className="border-brand/30 bg-brand/10 text-brand-strong rounded-md border px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase">
               AI
             </span>
@@ -261,7 +262,7 @@ export function RobinPanel({
             <History aria-hidden className="h-4 w-4" />
           </HeaderButton>
           <span aria-hidden className="bg-border mx-1 h-5 w-px" />
-          <HeaderButton label="Close Robin" onClick={onClose}>
+          <HeaderButton label={`Close ${ASSISTANT_NAME}`} onClick={onClose}>
             <X aria-hidden className="h-4 w-4" />
           </HeaderButton>
         </div>
@@ -300,13 +301,13 @@ export function RobinPanel({
   )
 }
 
-/** Robin's mark: the avatar on its answers and in the header. */
-function RobinMark({
+/** Kavi's mark: the avatar on its answers and in the header. */
+function AssistantMark({
   size = 'sm',
   busy
 }: {
   size?: 'sm' | 'md' | 'lg'
-  /** Shows a small live dot while Robin works. */
+  /** Shows a small live dot while Kavi works. */
   busy?: boolean
 }) {
   return (
@@ -390,7 +391,7 @@ function ChatHistory({
   problem?: string
   onOpen: (chatId: string) => void
   onNew: () => void
-  /** Robin is answering: a new chat would cut it off. */
+  /** Kavi is answering: a new chat would cut it off. */
   busy: boolean
   onDeleted: (chatId: string) => void
 }) {
@@ -465,7 +466,7 @@ function ChatHistory({
       ) : chats.length === 0 ? (
         <div className="border-border text-muted flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center text-xs">
           <History aria-hidden className="h-5 w-5" />
-          No saved chats yet. Each chat is saved after Robin answers.
+          No saved chats yet. Each chat is saved after {ASSISTANT_NAME} answers.
         </div>
       ) : (
         <ul className="space-y-1.5">
@@ -594,7 +595,7 @@ function ChatSession({
     error,
     clearError
   } = useChat({
-    id: `robin-${chat.id}`,
+    id: `assistant-${chat.id}`,
     messages: chat.messages,
     transport,
     generateId: newId,
@@ -679,7 +680,7 @@ function ChatSession({
   )
 
   const newest = messages.at(-1)
-  // The answer used up its steps right after a tool: Robin picks up from there.
+  // The answer used up its steps right after a tool: Kavi picks up from there.
   const canContinue = status === 'ready' && !error && endedOnTools({ messages })
 
   const startWith = (starter: (typeof STARTERS)[number]) => {
@@ -729,7 +730,7 @@ function ChatSession({
         {canContinue && (
           <div className="border-border bg-surface mt-4 ml-9.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs">
             <span className="text-muted">
-              Robin paused after many steps.
+              {ASSISTANT_NAME} paused after many steps.
             </span>
             <Button
               type="button"
@@ -806,11 +807,11 @@ function ChatSession({
             onRemove={files.remove}
             onRetry={files.retry}
           />
-          <label htmlFor="robin-question" className="sr-only">
+          <label htmlFor="assistant-question" className="sr-only">
             Your message
           </label>
           <TextArea
-            id="robin-question"
+            id="assistant-question"
             ref={inputRef}
             rows={1}
             maxRows={8}
@@ -843,7 +844,7 @@ function ChatSession({
             placeholder={
               files.attachments.length > 0
                 ? 'Say what to do with the files…'
-                : 'Ask Robin anything, or ask for posts…'
+                : `Ask ${ASSISTANT_NAME} anything, or ask for posts…`
             }
             className="border-0 bg-transparent px-3.5 pt-3 pb-1 shadow-none hover:border-0 focus:border-0 focus:ring-0"
           />
@@ -935,7 +936,7 @@ function ChatSession({
   )
 }
 
-/** An empty chat: what Robin does, and a few requests to start with. */
+/** An empty chat: what Kavi does, and a few requests to start with. */
 function Welcome({
   name,
   disabled,
@@ -948,7 +949,7 @@ function Welcome({
   return (
     <div className="flex min-h-full flex-col justify-center gap-6 py-2">
       <div className="flex flex-col items-center text-center">
-        <RobinMark size="lg" />
+        <AssistantMark size="lg" />
         <h3 className="text-foreground mt-3 text-base font-semibold">
           How can I help {name} today?
         </h3>
@@ -996,11 +997,11 @@ function Welcome({
   )
 }
 
-/** While the answer has not started: Robin's mark and three moving dots. */
+/** While the answer has not started: Kavi's mark and three moving dots. */
 function Thinking() {
   return (
     <div className="mt-6 flex items-center gap-2.5" role="status">
-      <RobinMark />
+      <AssistantMark />
       <span className="border-border bg-surface flex h-8 items-center gap-1 rounded-xl border px-3">
         {[0, 150, 300].map(delay => (
           <span
@@ -1010,7 +1011,7 @@ function Thinking() {
             style={{ animationDelay: `${delay}ms` }}
           />
         ))}
-        <span className="sr-only">Robin is thinking…</span>
+        <span className="sr-only">{ASSISTANT_NAME} is thinking…</span>
       </span>
     </div>
   )
@@ -1056,10 +1057,10 @@ function Message({
   if (message.role !== 'assistant') return null
   return (
     <div className="flex gap-2.5">
-      <RobinMark />
+      <AssistantMark />
       <div className="min-w-0 flex-1 space-y-2.5">
         <p className="text-foreground text-xs leading-7 font-semibold">
-          Robin
+          {ASSISTANT_NAME}
         </p>
         {message.parts.map((part, i) => {
           if (isTextUIPart(part))

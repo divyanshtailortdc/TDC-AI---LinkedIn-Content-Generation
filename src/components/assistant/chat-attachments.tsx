@@ -29,7 +29,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 /**
- * Files attached to the message being written in Robin's chat, and the files
+ * Files attached to the message being written in Kavi's chat, and the files
  * of messages already sent (src/lib/assistant/chat-files.ts). Each file goes
  * straight to the bucket on a signed link as soon as it is picked, so the
  * message carries only its reference.

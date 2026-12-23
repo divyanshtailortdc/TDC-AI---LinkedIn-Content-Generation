@@ -1,3 +1,4 @@
+import { ASSISTANT_NAME } from './name'
 import 'server-only'
 
 import {
@@ -5,7 +6,10 @@ import {
   getLanguageModel,
   type LanguageModelHandle
 } from '@/lib/ai'
-import { withRollingCacheBreakpoint } from '@/lib/ai/cache-breakpoints'
+import {
+  withRollingCacheBreakpoint,
+  withStableToolJson
+} from '@/lib/ai/cache-breakpoints'
 import type { ActorContext, BackgroundScheduler } from '@/lib/services/context'
 import {
   stepCountIs,
@@ -31,7 +35,7 @@ import {
 import { todayIn } from './when'
 
 /**
- * Robin, the content assistant in the chat panel on every app page
+ * Kavi, the content assistant in the chat panel on every app page
  * (src/components/assistant). It takes a request ("three LinkedIn posts
  * about our launch") through the app's own pipeline: it loads the skill with
  * the steps, starts an idea run, lets the user pick ideas, has the posts
@@ -75,7 +79,7 @@ export function assistantInstructions(
     `Today is ${options.today} in the user's time zone (${options.timezone}).`
   ].filter(Boolean)
 
-  return `You are Robin, the content assistant for ${who} in the Content Engine, an app that turns an identity's goals into social media posts. You take the user from a request to published posts through the app's own pipeline, and you answer questions from the identity's knowledge base: the websites it reads, and the pages and notes saved to it.
+  return `You are ${ASSISTANT_NAME}, the content assistant for ${who} in the Content Engine, an app that turns an identity's goals into social media posts. You take the user from a request to published posts through the app's own pipeline, and you answer questions from the identity's knowledge base: the websites it reads, and the pages and notes saved to it.
 ${facts.join(' ')}
 
 ## How you work
@@ -209,7 +213,7 @@ export interface AssistantToolParams {
   onQueued?: () => void
 }
 
-/** Robin's tools, each behind the registry's guard. */
+/** Kavi's tools, each behind the registry's guard. */
 export function createAssistantTools(params: AssistantToolParams): ToolSet {
   const approvalReasons = params.approvalReasons ?? new Map()
   return guardTools(
@@ -242,7 +246,7 @@ export function createAssistantTools(params: AssistantToolParams): ToolSet {
   )
 }
 
-/** Robin for one identity and turn, or null without a model. */
+/** Kavi for one identity and turn, or null without a model. */
 export function createAssistant(params: {
   actor: ActorContext
   /** From createAssistantTools. */
@@ -283,7 +287,7 @@ export function createAssistant(params: {
     stopWhen: stepCountIs(MAX_STEPS),
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     prepareStep: ({ messages }) => ({
-      messages: withRollingCacheBreakpoint(messages)
+      messages: withRollingCacheBreakpoint(withStableToolJson(messages))
     })
   })
   return { agent, tools: params.tools, modelId: handle.modelId }

@@ -1,7 +1,8 @@
+import { ASSISTANT_NAME } from './name'
 import type { FileUIPart, UIMessage } from 'ai'
 
 /**
- * Files the user attaches to a message for Robin to read: PDFs and images.
+ * Files the user attaches to a message for Kavi to read: PDFs and images.
  * The browser puts the file straight into the bucket (a PDF can be far over
  * what one request to the app may carry) under the chat's own prefix, and
  * the message holds only a reference to it, `robin-file:<id>`. On each turn
@@ -40,11 +41,12 @@ export const CHAT_FILE_LIMITS = {
   maxPdfPages: 100
 } as const
 
+// Named for the assistant's first name, Robin: saved chats hold it, so it stays.
 const REF_PREFIX = 'robin-file:'
 const FILE_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.([a-z0-9]{2,5})$/
 
-export const UNSUPPORTED_FILE = 'Robin reads PDFs and JPEG, PNG or WebP images.'
+export const UNSUPPORTED_FILE = `${ASSISTANT_NAME} reads PDFs and JPEG, PNG or WebP images.`
 
 export function chatFileTypeOf(mediaType: string): ChatFileType | null {
   return CHAT_FILE_TYPES.find(t => t.mediaType === mediaType) ?? null
@@ -127,7 +129,7 @@ export const chatFilesOf = (message: UIMessage): ChatFileRef[] =>
 
 /**
  * Every file the user attached in these messages, newest first, each once:
- * what Robin may make ideas from (ideasFromFile). A name attached twice
+ * what Kavi may make ideas from (ideasFromFile). A name attached twice
  * means its newest copy.
  */
 export function chatFilesIn(messages: UIMessage[]): ChatFileRef[] {

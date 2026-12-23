@@ -8,7 +8,7 @@ import type { UIMessage } from 'ai'
 import * as schema from '../src/db/schema'
 
 /**
- * Robin's chat store and action log on a real database: the per-chat lock,
+ * Kavi's chat store and action log on a real database: the per-chat lock,
  * append-only messages, what a chat carries between turns, and the
  * agent_actions rows that make each tool call run once. Runs only when
  * DATABASE_URL is set in the environment (the local docker database, see
@@ -16,12 +16,12 @@ import * as schema from '../src/db/schema'
  * whose email starts with the test's tag, removed at the end.
  */
 const url = process.env.DATABASE_URL
-const tag = `qa-robin-${Date.now().toString(36)}`
+const tag = `qa-assistant-${Date.now().toString(36)}`
 
 const text = (id: string, role: 'user' | 'assistant', words: string) =>
   ({ id, role, parts: [{ type: 'text', text: words }] }) as UIMessage
 
-describe('Robin on the database', { skip: !url }, () => {
+describe('Kavi on the database', { skip: !url }, () => {
   const client = postgres(url!, { max: 2, prepare: false, onnotice: () => {} })
   const database = drizzle(client, { schema })
   let chats: typeof import('../src/lib/assistant/chats')

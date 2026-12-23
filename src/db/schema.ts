@@ -1024,7 +1024,7 @@ export const ideasTable = pgTable('ideas', {
         credibility?: SourceRating
         kind?: SignalKind
         publisher?: string
-        // A fact from a file the user attached in Robin
+        // A fact from a file the user attached in Kavi
         // (src/lib/ai/skills/file-ideation): the file's name, the page it
         // is on, whether the document is the author's own (its facts are
         // theirs) and whether its quote was found in the file's text (an
@@ -3143,7 +3143,7 @@ export const blogRevisionsTable = pgTable(
 // ---------------------------------------------------------------------------
 // 28. Assistant chats (threads, messages, actions)
 // ---------------------------------------------------------------------------
-// Made for the in-app AI Copilot (removed 2026-12-04). Since 2026-12-07 Robin,
+// Made for the in-app AI Copilot (removed 2026-12-04). Since 2026-12-07 Kavi,
 // the content assistant, saves its chats in agent_threads and agent_messages
 // (src/lib/assistant/chats.ts). Its approvals are signed instead of stored;
 // what its tools did, and what the user declined, is in agent_actions
@@ -3167,7 +3167,7 @@ export const agentThreadsTable = pgTable(
     summary: text('summary'),
     summaryUpToSeq: integer('summary_up_to_seq').default(0).notNull(),
     loadedSkills: jsonb('loaded_skills').$type<string[]>().default([]).notNull(),
-    /** Ideas the user picked on a pick card in this chat: the only ones Robin may write. */
+    /** Ideas the user picked on a pick card in this chat: the only ones Kavi may write. */
     pickedIdeaIds: jsonb('picked_idea_ids')
       .$type<string[]>()
       .default([])
@@ -3220,7 +3220,7 @@ export const agentMessagesTable = pgTable(
 )
 
 /**
- * write: Robin changed something; critical: it ran after the user approved
+ * write: Kavi changed something; critical: it ran after the user approved
  * it on a card; choice: what the user picked or decided on a card (ideas and
  * formats to write, posts to fix), recorded when the browser answers.
  */
@@ -3240,7 +3240,7 @@ export const AGENT_ACTION_STATUSES = [
 export type AgentActionStatus = (typeof AGENT_ACTION_STATUSES)[number]
 
 /**
- * One thing Robin did, or was refused by the user: a call to a tool that
+ * One thing Kavi did, or was refused by the user: a call to a tool that
  * changes something, or the user's answer on a card. Written by the server, never from the browser's copy of
  * the chat, so it is the record of who approved what. A tool call runs at
  * most once (the unique call id), so an approval sent again cannot repeat it.

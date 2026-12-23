@@ -19,7 +19,7 @@ export { SKILL_TEMPLATES, type SkillTemplate }
  * Skills: an identity's own rules for the AI, added to the prompt of every
  * piece they fit (its kind of content and its platform). Not to be confused
  * with src/lib/ai/skills, where each "skill" is one model call (ideation,
- * drafting, a blog plan), nor with Robin's skills (src/lib/assistant); these
+ * drafting, a blog plan), nor with Kavi's skills (src/lib/assistant); these
  * are the guidance those calls read.
  *
  * Saved in the skills table, one row each, written on the Skills page,

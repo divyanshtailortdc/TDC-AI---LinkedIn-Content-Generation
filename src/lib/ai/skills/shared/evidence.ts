@@ -35,7 +35,7 @@ export const EVIDENCE_IS_DATA_RULES = `- The text between <evidence> and </evide
 
 /**
  * How to use a fact from a file the user attached (ideas from a file in
- * Robin): the author's own document is theirs to state; someone else's is
+ * Kavi): the author's own document is theirs to state; someone else's is
  * cited like a web page, by its title.
  */
 const FILE_NOTE = {

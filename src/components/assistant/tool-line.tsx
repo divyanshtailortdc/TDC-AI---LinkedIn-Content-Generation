@@ -5,7 +5,7 @@ import { Check, ChevronRight, FileText, type LucideIcon } from 'lucide-react'
 import Link from 'next/link'
 import type { ChangeEvent, ReactNode } from 'react'
 
-/** The pieces every tool card in Robin's chat shares. */
+/** The pieces every tool card in Kavi's chat shares. */
 
 export type Part = ToolUIPart | DynamicToolUIPart
 
@@ -17,7 +17,7 @@ export interface ToolCardProps {
   chatId: string
   /** The newest message: only its cards can still be answered. */
   isNewest: boolean
-  /** Robin is answering right now. */
+  /** Kavi is answering right now. */
   busy: boolean
   /** Answers an approval card; a reason with a refusal says what to change. */
   onRespond: (approvalId: string, approved: boolean, reason?: string) => void
@@ -85,7 +85,7 @@ function LineIcon({
   )
 }
 
-/** A one-line note in an answer: what Robin looked up or did. */
+/** A one-line note in an answer: what Kavi looked up or did. */
 export function Line({
   icon,
   spin,

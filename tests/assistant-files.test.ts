@@ -50,7 +50,7 @@ const answer = (id: string): UIMessage => ({
   parts: [{ type: 'text', text: 'ok' }]
 })
 
-describe('Robin chat file rules', () => {
+describe('Kavi chat file rules', () => {
   it('takes PDFs and images up to the size limit', () => {
     assert.equal(chatFileProblem({ type: 'application/pdf', size: 1000 }), null)
     assert.equal(chatFileProblem({ type: 'image/webp', size: 1000 }), null)
@@ -91,7 +91,7 @@ describe('Robin chat file rules', () => {
   })
 })
 
-describe('Robin messages with files', () => {
+describe('Kavi messages with files', () => {
   it('keeps a question’s own files, at most four, and drops any other file', () => {
     const [cleaned] = cleanAssistantMessages([
       user('u', [
@@ -175,7 +175,7 @@ describe('Robin messages with files', () => {
   })
 })
 
-describe('Robin PDF check', () => {
+describe('Kavi PDF check', () => {
   const pdfWith = async (pages: number) => {
     const doc = await PDFDocument.create()
     for (let i = 0; i < pages; i++) doc.addPage()
@@ -197,7 +197,7 @@ describe('Robin PDF check', () => {
   })
 })
 
-describe('Robin ideas from a file', () => {
+describe('Kavi ideas from a file', () => {
   const sheet: GuardFile = {
     label: 'F1',
     name: 'service-sheet.pdf',

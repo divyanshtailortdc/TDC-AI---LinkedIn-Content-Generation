@@ -1,5 +1,5 @@
 /**
- * Robin's tools in one place: what each one risks, the skill it needs, who
+ * Kavi's tools in one place: what each one risks, the skill it needs, who
  * answers it, and what the chat calls it. The server (src/lib/assistant) and
  * the chat panel (src/components/assistant) both read it; every other list
  * of tool names is derived from it. No server code here.
@@ -13,10 +13,10 @@
  * Every step that decides something for the user is critical or a card the
  * user answers: starting an idea run or reading a file (goals), rewriting a
  * post, approving, publishing, and adding, changing, leaving out or removing
- * a website. Robin suggests; the user picks.
+ * a website. Kavi suggests; the user picks.
  */
 
-/** The skills Robin loads before a task (./skills.ts). */
+/** The skills Kavi loads before a task (./skills.ts). */
 export const ASSISTANT_SKILL_IDS = [
   'create-posts',
   'publish-posts',
@@ -181,7 +181,7 @@ export const ASSISTANT_TOOLS: Readonly<
   Record<AssistantToolName, AssistantToolSpec>
 > = TOOLS
 
-/** Every tool Robin has; a saved chat keeps only calls to these. */
+/** Every tool Kavi has; a saved chat keeps only calls to these. */
 export const ASSISTANT_TOOL_NAMES = Object.keys(TOOLS) as AssistantToolName[]
 
 export const isAssistantToolName = (name: string): name is AssistantToolName =>
@@ -217,7 +217,7 @@ export const toolsOfSkill = (skill: AssistantSkillId): AssistantToolName[] =>
   ASSISTANT_TOOL_NAMES.filter(name => ASSISTANT_TOOLS[name].skill === skill)
 
 /**
- * What a tool returns when Robin calls it before loading its skill: a note
+ * What a tool returns when Kavi calls it before loading its skill: a note
  * for the model, which loads the skill and calls the tool again. Nothing was
  * done, so the chat shows nothing for it and nothing is logged.
  */

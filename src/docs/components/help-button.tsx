@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { openAssistant } from '@/components/assistant/open-assistant'
 import { buttonClassName } from '@/components/button'
 import { DOCS_PATH, docHref } from '@/docs/nav'
@@ -54,7 +55,7 @@ const ACTION_CLASS = cn(
  * that opens a row of round buttons to its left, each named by a tooltip.
  * Documentation opens the help page for the screen you are on (the docs
  * home when none is specific to it) in a new tab, so the work here stays.
- * Robin, where the ERP has its chat, opens the content assistant's panel
+ * The assistant, where the ERP has its chat, opens the content assistant's panel
  * (AssistantDrawer); it is there when the user has an identity and AI is
  * set up. The ERP's support ticket and
  * copilot buttons have no counterpart in this app; another action is one
@@ -75,8 +76,8 @@ export function HelpButton({ assistant = false }: { assistant?: boolean }) {
       ? [
           {
             key: 'chat',
-            label: 'Robin',
-            description: 'Robin: your content assistant',
+            label: ASSISTANT_NAME,
+            description: `${ASSISTANT_NAME}: your content assistant`,
             icon: Sparkles,
             onSelect: openAssistant
           }

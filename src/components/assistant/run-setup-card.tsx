@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { assistantRunSetup } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
 import { StatusChip } from '@/components/ui/status-chip'
@@ -39,7 +40,7 @@ type Setup = Extract<
   { success: true }
 >
 
-/** Robin's suggestion, marked; never ticked for the user. */
+/** Kavi's suggestion, marked; never ticked for the user. */
 function Suggested() {
   return (
     <StatusChip tone="brand" size="xs">
@@ -71,9 +72,9 @@ function Section({
 /**
  * "The user confirms what an idea run (or reading a file) uses": the
  * identity's active goals, its platforms and its skills, from the server,
- * with Robin's suggestions marked but not ticked. Start answers the approval
+ * with Kavi's suggestions marked but not ticked. Start answers the approval
  * with what the user ticked (encodeRunChoices); the server runs with that,
- * not with Robin's suggestions. Not now starts nothing.
+ * not with Kavi's suggestions. Not now starts nothing.
  */
 export function RunSetupCard({
   part,
@@ -156,7 +157,7 @@ export function RunSetupCard({
   const approvalId = part.approval.id
   const toggle = (list: string[], id: string) =>
     list.includes(id) ? list.filter(x => x !== id) : [...list, id]
-  // Robin's suggestions first, then the rest, as the server lists them.
+  // Kavi's suggestions first, then the rest, as the server lists them.
   const byFirst = <T extends { id: string }>(items: T[], first: string[]) => [
     ...items.filter(i => first.includes(i.id)),
     ...items.filter(i => !first.includes(i.id))
@@ -190,8 +191,8 @@ export function RunSetupCard({
       }
       subtitle={
         fromFile
-          ? 'Robin reads the file and writes ideas whose facts are quoted from it. Tick what to use; Robin’s suggestions are marked.'
-          : 'The run researches and writes ideas for a few minutes. Tick what it uses; Robin’s suggestions are marked.'
+          ? `${ASSISTANT_NAME} reads the file and writes ideas whose facts are quoted from it. Tick what to use; ${ASSISTANT_NAME}’s suggestions are marked.`
+          : `The run researches and writes ideas for a few minutes. Tick what it uses; ${ASSISTANT_NAME}’s suggestions are marked.`
       }
       footer={
         <>

@@ -1,12 +1,12 @@
 import 'server-only'
 
 import { db } from '@/db'
-import { agentActionsTable, type AgentActionRisk } from '@/db/schema'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
-import type { RevisionAction } from './progress'
+import { agentActionsTable, aiUsageTable, type AgentActionRisk } from '@/db/schema'
+import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm'
+import type { DraftCall, RevisionAction } from './progress'
 
 /**
- * What Robin did: every call to a tool that changes something, every
+ * What Kavi did: every call to a tool that changes something, every
  * approval the user declined, and what the user picked or decided on a card
  * (risk "choice"), in agent_actions. Written by the server as the
  * tools run, so it is the record of who approved what, whatever the browser's
@@ -115,7 +115,7 @@ export function databaseActionLog(scope: {
           .returning({ id: agentActionsTable.id })
         return row ? { ok: true } : { ok: false, error: ALREADY_RAN }
       } catch (err) {
-        console.error(`Robin could not record ${call.toolName}:`, err)
+        console.error(`Kavi could not record ${call.toolName}:`, err)
         return { ok: false, error: NOT_RECORDED }
       }
     },
@@ -137,7 +137,7 @@ export function databaseActionLog(scope: {
             )
           )
       } catch (err) {
-        console.error('Robin could not record how an action ended:', err)
+        console.error('Kavi could not record how an action ended:', err)
       }
     },
 
@@ -162,7 +162,7 @@ export function databaseActionLog(scope: {
             target: [agentActionsTable.accountId, agentActionsTable.toolCallId]
           })
       } catch (err) {
-        console.error(`Robin could not record a declined ${call.toolName}:`, err)
+        console.error(`Kavi could not record a declined ${call.toolName}:`, err)
       }
     },
 
@@ -188,7 +188,7 @@ export function databaseActionLog(scope: {
           })
         return true
       } catch (err) {
-        console.error(`Robin could not record a ${answer.toolName} answer:`, err)
+        console.error(`Kavi could not record a ${answer.toolName} answer:`, err)
         return false
       }
     },
@@ -261,4 +261,47 @@ export async function revisionActions(scope: {
       )
     )
     .orderBy(desc(agentActionsTable.createdAt))
+}
+
+/**
+ * The model calls made writing posts since the newest writePosts in this chat,
+ * for the writing card to show where each post is (draftStages). Each call
+ * names the post it is for; the posts have no row until they are saved.
+ */
+export async function writingCalls(scope: {
+  userId: string
+  accountId: string
+  threadId: string
+}): Promise<DraftCall[]> {
+  const [started] = await db
+    .select({ at: agentActionsTable.createdAt })
+    .from(agentActionsTable)
+    .where(
+      and(
+        eq(agentActionsTable.accountId, scope.accountId),
+        eq(agentActionsTable.userId, scope.userId),
+        eq(agentActionsTable.threadId, scope.threadId),
+        eq(agentActionsTable.toolName, 'writePosts')
+      )
+    )
+    .orderBy(desc(agentActionsTable.createdAt))
+    .limit(1)
+  if (!started) return []
+  const calls = await db
+    .select({
+      draftId: aiUsageTable.draftId,
+      stage: aiUsageTable.stage,
+      createdAt: aiUsageTable.createdAt
+    })
+    .from(aiUsageTable)
+    .where(
+      and(
+        eq(aiUsageTable.accountId, scope.accountId),
+        isNotNull(aiUsageTable.draftId),
+        gte(aiUsageTable.createdAt, started.at)
+      )
+    )
+    .orderBy(asc(aiUsageTable.createdAt))
+    .limit(400)
+  return calls.flatMap(c => (c.draftId ? [{ ...c, draftId: c.draftId }] : []))
 }

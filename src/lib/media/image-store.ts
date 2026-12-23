@@ -284,7 +284,7 @@ async function signedUploadTarget(
 }
 
 /**
- * Files attached to one of Robin's chats (src/lib/assistant/chat-files.ts)
+ * Files attached to one of Kavi's chats (src/lib/assistant/chat-files.ts)
  * sit under the chat's own prefix, inside its identity's, so a file id from
  * the browser can only ever name a file of that chat, and deleting the chat
  * deletes them together.
@@ -611,7 +611,7 @@ export async function deleteDraftImages(draftId: string) {
   await deletePrefix(draftPrefix(draftId), `draft ${draftId}`)
 }
 
-/** Deletes every file attached to one of Robin's chats, after the chat is gone. */
+/** Deletes every file attached to one of Kavi's chats, after the chat is gone. */
 export async function deleteChatFiles(accountId: string, chatId: string) {
   if (!isUuidText(accountId) || !isUuidText(chatId)) return
   await deletePrefix(chatFilePrefix(accountId, chatId), `chat ${chatId}`)

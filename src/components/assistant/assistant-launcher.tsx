@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { Loader2, X } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import { useEffect, useRef, useState } from 'react'
@@ -11,8 +12,8 @@ import { OPEN_ASSISTANT_EVENT } from './open-assistant'
  * schemas, about 110 kB compressed) is fetched on first open rather than with
  * every page: the launcher below is all a page carries until then.
  */
-const RobinPanel = dynamic(
-  () => import('./assistant-drawer').then(mod => mod.RobinPanel),
+const AssistantPanel = dynamic(
+  () => import('./assistant-drawer').then(mod => mod.AssistantPanel),
   { ssr: false, loading: () => <PanelLoading /> }
 )
 
@@ -21,7 +22,7 @@ function PanelLoading() {
   return (
     <aside
       role="dialog"
-      aria-label="Robin"
+      aria-label={ASSISTANT_NAME}
       aria-busy="true"
       className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120"
     >
@@ -30,14 +31,14 @@ function PanelLoading() {
       </div>
       <div className="text-muted flex flex-1 items-center justify-center gap-2 text-sm">
         <Loader2 aria-hidden className="h-4 w-4 animate-spin" />
-        Opening Robin…
+        Opening {ASSISTANT_NAME}…
       </div>
     </aside>
   )
 }
 
 /**
- * Robin, on every app page: a panel at the side that takes a request to
+ * The assistant, on every app page: a panel at the side that takes a request to
  * published posts through the app's pipeline, and answers from the
  * identity's knowledge base (src/lib/assistant/agent.ts). Opened from the
  * help button's row (openAssistant). Chats are saved on the server after
@@ -66,5 +67,5 @@ export function AssistantDrawer({ identity }: { identity: AssistantIdentity }) {
   }
 
   if (!started) return null
-  return <RobinPanel identity={identity} open={open} onClose={close} />
+  return <AssistantPanel identity={identity} open={open} onClose={close} />
 }
