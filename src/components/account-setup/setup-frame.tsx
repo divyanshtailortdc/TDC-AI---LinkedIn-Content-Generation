@@ -474,18 +474,18 @@ export function SetupFrame({
             Every scroll box here is `relative`, so absolutely positioned
             content inside it (screen-reader-only text, for one) is clipped
             and scrolled by that box instead of stretching <main>. */}
-        <div className="setup-text relative min-h-0 flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5 xl:overflow-hidden">
+        <div className="setup-text relative min-h-0 flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5 xl:overflow-hidden docked-tight:overflow-y-auto">
           <div
             className={`mx-auto grid h-full gap-5 ${
               aside
-                ? 'grid-rows-[auto_minmax(24rem,1fr)] xl:grid-cols-[minmax(0,1fr)_22rem] xl:grid-rows-1'
+                ? 'grid-rows-[auto_minmax(24rem,1fr)] xl:grid-cols-[minmax(0,1fr)_22rem] xl:grid-rows-1 docked-tight:grid-cols-1 docked-tight:grid-rows-[auto_minmax(24rem,1fr)]'
                 : 'grid-rows-1'
             }`}
           >
             {/* It still comes first when the cards stack, since the assistant
                 is the quickest way to fill the form. */}
             {aside && (
-              <aside className="relative order-first xl:order-last xl:h-full xl:min-h-0 xl:overflow-y-auto">
+              <aside className="relative order-first xl:order-last xl:h-full xl:min-h-0 xl:overflow-y-auto docked-tight:order-first docked-tight:h-auto">
                 {aside}
               </aside>
             )}

@@ -224,13 +224,14 @@ export function AssistantPanel({
       role="dialog"
       aria-label={ASSISTANT_NAME}
       hidden={!open}
+      data-assistant-panel
       onKeyDown={e => {
         if (e.key === 'Escape') {
           e.stopPropagation()
           onClose()
         }
       }}
-      className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120"
+      className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120 motion-safe:animate-[panel-in_180ms_ease-out] 2xl:shadow-none"
     >
       <header className="border-border bg-surface flex items-center gap-3 border-b px-4 py-3">
         <AssistantMark size="md" busy={busy} />
@@ -728,7 +729,7 @@ function ChatSession({
         )}
         {status === 'submitted' && <Thinking />}
         {canContinue && (
-          <div className="border-border bg-surface mt-4 ml-9.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs">
+          <div className="border-border bg-surface mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs">
             <span className="text-muted">
               {ASSISTANT_NAME} paused after many steps.
             </span>
@@ -1056,12 +1057,13 @@ function Message({
   }
   if (message.role !== 'assistant') return null
   return (
-    <div className="flex gap-2.5">
-      <AssistantMark />
-      <div className="min-w-0 flex-1 space-y-2.5">
-        <p className="text-foreground text-xs leading-7 font-semibold">
-          {ASSISTANT_NAME}
-        </p>
+    <div>
+      {/* The mark sits above the answer, so its cards get the full width. */}
+      <p className="text-foreground mb-2.5 flex items-center gap-2 text-xs font-semibold">
+        <AssistantMark />
+        {ASSISTANT_NAME}
+      </p>
+      <div className="min-w-0 space-y-2.5">
         {message.parts.map((part, i) => {
           if (isTextUIPart(part))
             return part.text.trim() ? (

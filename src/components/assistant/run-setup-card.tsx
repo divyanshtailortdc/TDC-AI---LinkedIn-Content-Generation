@@ -27,6 +27,7 @@ import {
   CheckBox,
   LINK_CLASS,
   Line,
+  TextButton,
   ToggleChip,
   plural,
   record,
@@ -52,17 +53,23 @@ function Suggested() {
 function Section({
   title,
   hint,
+  action,
   children
 }: {
   title: string
   hint?: string
+  /** A small button at the end of the title row. */
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
     <fieldset className="mt-3.5 first:mt-0">
-      <legend className="text-foreground mb-1.5 text-xs font-medium">
-        {title}
-        {hint && <span className="text-muted ml-1.5 font-normal">{hint}</span>}
+      <legend className="text-foreground mb-1.5 flex min-h-5.5 w-full items-center justify-between gap-2 text-xs font-medium">
+        <span>
+          {title}
+          {hint && <span className="text-muted ml-1.5 font-normal">{hint}</span>}
+        </span>
+        {action}
       </legend>
       {children}
     </fieldset>
@@ -164,6 +171,9 @@ export function RunSetupCard({
   ]
   const goalList = byFirst(setup.goals, suggestedGoals)
   const skillList = byFirst(setup.skills, suggestedSkills)
+  const suggestedLeft = setup.goals
+    .map(g => g.id)
+    .filter(id => suggestedGoals.includes(id) && !goals.includes(id))
   const needsGoal = !fromFile
   const blocked = needsGoal && goals.length === 0
   const start = () =>
@@ -245,6 +255,16 @@ export function RunSetupCard({
       <Section
         title="Goals"
         hint={fromFile ? 'Optional: ideas can serve no goal' : 'Tick at least one'}
+        action={
+          suggestedLeft.length > 0 && (
+            <TextButton
+              disabled={!canRespond}
+              onClick={() => setGoals(now => [...now, ...suggestedLeft])}
+            >
+              Tick {suggestedLeft.length} suggested
+            </TextButton>
+          )
+        }
       >
         {setup.goals.length === 0 ? (
           <Callout tone={fromFile ? 'neutral' : 'warning'} icon={Target}>

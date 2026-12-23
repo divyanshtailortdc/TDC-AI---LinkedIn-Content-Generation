@@ -24,7 +24,8 @@ function PanelLoading() {
       role="dialog"
       aria-label={ASSISTANT_NAME}
       aria-busy="true"
-      className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120"
+      data-assistant-panel
+      className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120 2xl:shadow-none"
     >
       <div className="border-border bg-surface flex h-[61px] items-center justify-end border-b px-4">
         <X aria-hidden className="text-muted h-4 w-4" />

@@ -46,7 +46,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null
 
   return (
-    <div className="pointer-events-none fixed top-5 right-5 z-50 flex w-full max-w-sm flex-col gap-2.5">
+    <div className="pointer-events-none fixed top-5 right-5 docked:right-125 z-50 flex w-full max-w-sm flex-col gap-2.5">
       {toasts.map(toast => {
         const isSuccess = toast.type === 'success' || !toast.type
         const isError = toast.type === 'error'

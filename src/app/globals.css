@@ -2,6 +2,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * The assistant's panel is open beside the page, not over it: from 96rem
+ * (2xl) the app shell gives it a column (src/app/(app)/layout.tsx).
+ * docked-tight is the part of that range where the page is left too narrow
+ * for its xl: layouts, which count the whole screen.
+ */
+@custom-variant docked {
+  @media (width >= 96rem) {
+    [data-app-shell]:has(> [data-assistant-panel]:not([hidden])) & {
+      @slot;
+    }
+  }
+}
+@custom-variant docked-tight {
+  @media (96rem <= width < 110rem) {
+    [data-app-shell]:has(> [data-assistant-panel]:not([hidden])) & {
+      @slot;
+    }
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -228,6 +249,18 @@ select optgroup {
   }
   to {
     opacity: 1;
+  }
+}
+
+/* The assistant's panel, opening at the right edge. */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 

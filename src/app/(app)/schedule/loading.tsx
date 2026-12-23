@@ -23,7 +23,7 @@ export default function Loading() {
         <div className="mx-auto max-w-7xl space-y-6">
           <div className="space-y-4">
             <Bar className="h-8 w-64" />
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5 docked-tight:grid-cols-3">
               {Array.from({ length: 5 }, (_, i) => (
                 <div
                   key={i}
@@ -37,7 +37,7 @@ export default function Loading() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] docked-tight:grid-cols-1">
             <div className="border-border bg-surface overflow-hidden rounded-2xl border shadow-xs">
               <div className="border-border hidden grid-cols-7 border-b md:grid">
                 {Array.from({ length: 35 }, (_, i) => (

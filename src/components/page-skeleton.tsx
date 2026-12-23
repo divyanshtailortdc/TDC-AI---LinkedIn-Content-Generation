@@ -131,7 +131,7 @@ export function PageSkeleton({ layout = 'list' }: { layout?: Layout }) {
         <div className="flex-1 overflow-hidden p-4 sm:p-6">
           <div className={fillsMain ? 'space-y-6' : 'mx-auto max-w-7xl space-y-6'}>
             {layout === 'calendar' ? (
-              <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+              <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] docked-tight:grid-cols-1">
                 <div className="border-border bg-surface overflow-hidden rounded-2xl border shadow-xs">
                   <div className="border-border border-b px-3 py-3">
                     <Bar className="h-4 w-40" />

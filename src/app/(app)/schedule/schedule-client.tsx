@@ -485,7 +485,7 @@ export function ScheduleClient({
               role="group"
               aria-label={`${monthName} at a glance. Pick one to show only those posts on the calendar.`}
               className={cn(
-                'grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 xl:grid-cols-5',
+                'grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 xl:grid-cols-5 docked-tight:grid-cols-3',
                 isNavigating && 'opacity-60'
               )}
             >
@@ -511,7 +511,7 @@ export function ScheduleClient({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] docked-tight:grid-cols-1">
             {/* Calendar */}
             <section
               aria-label={`Posts planned in ${monthName}`}
