@@ -617,6 +617,13 @@
       "when": 1797922554132,
       "tag": "0087_competitor_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1798028244721,
+      "tag": "0088_careful_corsair",
+      "breakpoints": true
     }
   ]
 }
