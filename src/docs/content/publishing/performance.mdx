@@ -1,0 +1,85 @@
+# Performance
+
+Performance shows how the active identity's published posts did with their audience, platform by platform, and what that teaches the writer. New ideas and posts then lean towards what worked and away from what fell flat. Each identity learns from its own results only.
+
+<Eyebrow href="/performance">Performance</Eyebrow>
+
+## Where the results come from
+
+| Source | How it works |
+| --- | --- |
+| **Buffer** | For posts published through Buffer, the app reads their results once a day: reactions, comments, shares, saves, reposts, impressions, reach and views, whatever the network reports. Buffer starts reporting about a day after a post goes out, and stops after about a month (20 days for X, 90 for YouTube). |
+| **Entered by you** | For any published post, including posts you marked as posted, click **Add results** and type in what the platform shows. Leave a box empty if you do not know it. Both 1,200 and 1.2k work. |
+
+Buffer shares results only with a personal Buffer API key. A connection made by signing in to Buffer is refused; the page then says so, and you can enter results by hand. When a post has both, Buffer's numbers are used, and yours fill in while Buffer has none.
+
+**Fetch results** reads the latest results now instead of waiting for the next hourly pass. A post is read at most once a day.
+
+## How posts are compared
+
+Each post is compared with the identity's own usual result on that platform (the median post), never with other accounts. A small account's good post counts as good.
+
+- When most posts have impressions (or reach, or views), posts are compared on **engagement rate**: reactions, comments, shares, saves and reposts for every hundred people who saw the post. A post seen by few people is not marked down for that.
+- Otherwise they are compared on **interactions** alone.
+- A post is compared two days after it goes out, once its results have mostly settled. Until then it shows as **Still settling**.
+
+A post clearly above the usual is marked **Better than usual**, and one clearly below it **Below usual**. When results are close together, no post is marked.
+
+## What works
+
+With results for at least five posts on a platform, including at least two clearly better and two clearly worse than the usual, the AI compares those posts and writes lessons:
+
+- **Do more of this**: what the better posts share, such as a kind of subject, an angle, an opening, a post type, a length or a way of closing.
+- **Do less of this**: what the weaker posts share.
+
+Each lesson says why, in the posts' own numbers, and links to the posts it rests on. A lesson stands only when the posts it rests on are mostly on its side; any other lesson is dropped before you see it. The AI never writes lessons about the day or time of posting: those are measured, below.
+
+New ideas follow lessons about subjects, angles, post types and tone. New posts on that platform follow every lesson for it, and are shown the opening lines of its best posts for how they work, never to copy them. Your [learned preferences](/docs/account-setup/learned-preferences) come first: results say what reached people, and your preferences say what you want.
+
+Click **Turn off** on any lesson that does not fit. It stops being followed straight away and is never proposed again. Turned-off lessons are listed under **Turned off**, where **Turn on** brings one back.
+
+Lessons are drawn again when the best or weakest posts change, or when you turn a lesson off. **Learn again** draws them now from the current results.
+
+## Compared with the usual
+
+These comparisons are measured, not written by the AI. Each group's median post is shown against the usual result, as **1.5×** (half as good again) or **0.6×**. A bar to the right is better than usual, to the left worse. The number after it is how many posts the group holds.
+
+| Comparison | Groups |
+| --- | --- |
+| **Post type** | Text only, image, carousel, video |
+| **Length** | Shorter, middle and longer thirds of the identity's own posts |
+| **Opening** | How the first line works: a question, a figure, a story moment, a statement and so on |
+| **Day posted** | The weekday, in the identity's schedule time zone |
+| **Time posted** | Morning, midday, afternoon, evening, night |
+
+A group needs two or more posts to appear, and a comparison at least two groups. A group that did a fifth better or worse than the usual is also given to the writer as a measured fact.
+
+## Posts
+
+Every published post on the platform, best first, with its result against the usual, its post type, the day it went out and its numbers. **Add results** or **Edit results** opens the form under the post. **Remove what I entered** deletes the numbers you typed in; Buffer's stay.
+
+Results can also be added from [Published Content](/docs/publishing/published-content), where each social post has the same **Add results** button.
+
+Learning from results uses AI, which counts toward your [AI usage](/docs/help/ai-usage). The AI is asked only when the best or weakest posts change, so most days it costs nothing.
+
+## Related
+
+<NextSteps
+  links={[
+    {
+      title: 'Published Content',
+      href: '/docs/publishing/published-content',
+      description: 'Everything published, and adding each post’s results.'
+    },
+    {
+      title: 'Learned Preferences',
+      href: '/docs/account-setup/learned-preferences',
+      description: 'What your edits and decisions teach the writer.'
+    },
+    {
+      title: 'Integrations',
+      href: '/docs/settings/integrations',
+      description: 'Connecting Buffer to publish and read results.'
+    }
+  ]}
+/>

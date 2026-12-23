@@ -105,24 +105,3 @@ ${evidenceLines || '(No external facts supplied — do NOT invent statistics or 
 ${suppliedPersonalContext?.trim() || '(None supplied. Do NOT fabricate personal anecdotes or unstated opinions; flag gaps in humanReviewFlags instead.)'}
 </supplied_personal_context>`
 }
-
-export function buildRevisionPrompt(input: {
-  currentDraft: string
-  feedback: string[]
-  evidenceSummary: string
-}): string {
-  return `Revise the LinkedIn draft below to resolve every listed issue while preserving natural human voice and all factual constraints.
-Do NOT invent statistics, quotes, or personal stories. Do NOT insert [MY TAKE] placeholders.
-
-<supplied_evidence>
-${input.evidenceSummary || '(No external statistics supplied.)'}
-</supplied_evidence>
-
-<issues_to_fix>
-${input.feedback.map(f => `- ${f}`).join('\n')}
-</issues_to_fix>
-
-<current_draft>
-${input.currentDraft}
-</current_draft>`
-}

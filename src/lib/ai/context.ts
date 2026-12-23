@@ -29,8 +29,10 @@ import {
   type SkillRecord
 } from '@/lib/skill-library'
 import { listSkills } from '@/lib/skill-library/server'
+import { resolveAiSkills } from '@/lib/ai-skills/registry'
 import { loadReviewHistory } from './review-history'
 import { loadLearningContext } from '@/lib/learning/store'
+import { loadPerformanceContext } from '@/lib/performance/store'
 import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import {
   EMPTY_HISTORY,
@@ -128,7 +130,8 @@ export async function loadGenerationContext(
     brand,
     insightRows,
     learning,
-    skillLibrary
+    skillLibrary,
+    performance
   ] = await Promise.all([
     db.query.accountsTable.findFirst({ where: eq(accountsTable.id, accountId) }),
     db.query.voiceConfigsTable.findFirst({
@@ -174,7 +177,9 @@ export async function loadGenerationContext(
     full ? loadPlatformInsightRows(accountId) : [],
     // What the author's own feedback taught (src/lib/learning).
     full ? loadLearningContext(accountId) : undefined,
-    full ? loadSkillLibrary(accountId) : []
+    full ? loadSkillLibrary(accountId) : [],
+    // What its published posts' results taught (src/lib/performance).
+    full ? loadPerformance(accountId) : undefined
   ])
 
   if (!account) {
@@ -216,12 +221,15 @@ export async function loadGenerationContext(
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
 
   // The work's skills, plus those picked on the goals it is written for. Only
-  // goals it names: without goalIds it is for no goal in particular.
-  const skills = addGoalSkills(
-    skillLibrary,
-    chosenSkills(skillLibrary, options?.skills),
-    options?.goalIds ? selectedGoals : []
-  )
+  // goals it names: without goalIds it is for no goal in particular. Skills
+  // turned off (Settings → Configurations): none at all, always-on included.
+  const skills = resolveAiSkills(preferences?.aiSkills).custom_skills.enabled
+    ? addGoalSkills(
+        skillLibrary,
+        chosenSkills(skillLibrary, options?.skills),
+        options?.goalIds ? selectedGoals : []
+      )
+    : []
 
   return {
     account,
@@ -246,7 +254,18 @@ export async function loadGenerationContext(
     // What its profiles showed, while they are still this identity's.
     platformInsights: insightsInUse(insightRows, account),
     ...(learning ? { learning } : {}),
+    ...(performance ? { performance } : {}),
     skills
+  }
+}
+
+/** What results taught; nothing when they cannot be read, so writing goes on. */
+async function loadPerformance(accountId: string) {
+  try {
+    return await loadPerformanceContext(db, accountId)
+  } catch (error) {
+    console.error(`Could not read the post results of identity ${accountId}:`, error)
+    return undefined
   }
 }
 

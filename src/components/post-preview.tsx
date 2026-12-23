@@ -61,6 +61,8 @@ interface PostPreviewProps {
    * media; "Collapse preview" still shows where the feed folds it.
    */
   expandedByDefault?: boolean
+  /** Opens with the whole first comment shown (after a change was applied to it). */
+  commentExpandedByDefault?: boolean
 }
 
 export function PostPreview({
@@ -83,11 +85,12 @@ export function PostPreview({
   firstComment,
   onCopyFirstComment,
   firstCommentCopied = false,
-  expandedByDefault = false
+  expandedByDefault = false,
+  commentExpandedByDefault = false
 }: PostPreviewProps) {
   const [showFullPost, setShowFullPost] = useState(expandedByDefault)
   const [showHookOptions, setShowHookOptions] = useState(false)
-  const [showFullComment, setShowFullComment] = useState(false)
+  const [showFullComment, setShowFullComment] = useState(commentExpandedByDefault)
   const canSwapHook = Boolean(onSelectHook) && hookOptions.length > 0
   // Every part is shown as Copy puts it on the clipboard, so the preview is
   // what pastes into the platform.

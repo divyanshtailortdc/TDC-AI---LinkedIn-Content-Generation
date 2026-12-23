@@ -4,6 +4,7 @@ import {
   check,
   customType,
   date,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -68,6 +69,29 @@ import {
   type LinkedInResearchSource,
   type PlannedLinkedInQuery
 } from '../lib/linkedin-insights/types'
+import {
+  PERFORMANCE_STATUSES,
+  type DismissedLesson,
+  type PerformanceLesson,
+  type PerformanceStats,
+  type PerformanceStatus,
+  type RankedPost
+} from '../lib/performance/types'
+import {
+  COMPETITOR_INSIGHT_STATUSES,
+  type CompetitorCoverage,
+  type CompetitorInsightStatus,
+  type CompetitorIntelligenceBrief,
+  type CompetitorProfileLink,
+  type CompetitorResearchCounts,
+  type CompetitorSource
+} from '../lib/competitors/types'
+import type { AiSkillSettings } from '../lib/ai-skills/registry'
+import type {
+  IdeaGapAnalysis,
+  IdeaOpportunity,
+  PostGapAnalysis
+} from '../lib/content-gaps/types'
 import type { IdeaScorecard } from '../lib/idea-scorecard'
 import {
   VISUAL_EXAMPLE_SOURCES,
@@ -751,11 +775,6 @@ export type ContentPillar = {
  */
 export type PostConstraints = {
   cta_required: boolean
-  /**
-   * Opt-in LinkedIn quality judge (Phase 4). Defaults to false when omitted
-   * so existing accounts and non-LinkedIn platforms are unaffected.
-   */
-  linkedin_judge_enabled?: boolean
 }
 
 export type Guardrails = {
@@ -790,6 +809,10 @@ export const preferencesTable = pgTable('preferences', {
   // drops data; drop both with a migration once that data can go.
   identitySkills: jsonb('identity_skills').$type<unknown[]>().default([]).notNull(),
   disabledSkills: jsonb('disabled_skills').$type<string[]>().default([]).notNull(),
+  // Which built-in AI capabilities are on (src/lib/ai-skills/registry.ts).
+  // Empty means every capability's default, which is how identities worked
+  // before the switches existed.
+  aiSkills: jsonb('ai_skills').$type<AiSkillSettings>().default({}).notNull(),
   ...commonFieldDefs.dates
 })
 
@@ -1082,6 +1105,11 @@ export const ideasTable = pgTable('ideas', {
   // The skills its posts are written with (SkillChoice): picked in Create
   // posts, else its run's; null for the identity's "always on" ones.
   skillIds: jsonb('skill_ids').$type<string[] | null>(),
+  // The researched content opportunity it acts on, when competitor
+  // intelligence was used for its run (src/lib/content-gaps); null otherwise.
+  opportunity: jsonb('opportunity').$type<IdeaOpportunity | null>(),
+  // The last Content Gap Finder analysis of this idea; null until one runs.
+  gapAnalysis: jsonb('gap_analysis').$type<IdeaGapAnalysis | null>(),
   ...commonFieldDefs.dates
 },
   table => [
@@ -1192,6 +1220,9 @@ export const postDraftsTable = pgTable('post_drafts', {
   // earlier one is put back in use. Version 1 is saved there the first
   // time the text changes (src/lib/post-revisions.ts).
   versionNumber: integer('version_number').default(1).notNull(),
+  // The last Content Gap Finder analysis of this post (src/lib/content-gaps),
+  // with the text it was made for; null until one runs.
+  gapAnalysis: jsonb('gap_analysis').$type<PostGapAnalysis | null>(),
   ...commonFieldDefs.dates
 },
   table => [
@@ -2703,7 +2734,23 @@ export const postMetricsTable = pgTable(
     reactions: integer('reactions'),
     comments: integer('comments'),
     shares: integer('shares'),
+    // More of what Buffer reports (src/lib/performance): unique people
+    // reached, saves, reposts (retweets, reblogs), video views, link clicks,
+    // and the network's own engagement rate in percent. Null when not reported.
+    reach: integer('reach'),
+    saves: integer('saves'),
+    reposts: integer('reposts'),
+    views: integer('views'),
+    clicks: integer('clicks'),
+    engagementRate: doublePrecision('engagement_rate'),
+    // Anything else the network reported, by Buffer's metric type.
+    extra: jsonb('extra').$type<Record<string, number>>().default({}).notNull(),
+    // When the network's numbers were last read by Buffer (automatic only).
+    platformUpdatedAt: commonFieldDefs.date('platform_updated_at'),
+    // Why automatic results could not be read the last time (no values then).
+    error: text('error'),
     notes: text('notes'),
+    // When the numbers were entered, or last read from Buffer.
     recordedAt: commonFieldDefs.date('recorded_at').defaultNow().notNull(),
     ...commonFieldDefs.dates
   },
@@ -2711,6 +2758,11 @@ export const postMetricsTable = pgTable(
     uniqueIndex('post_metrics_publication_source_uq')
       .on(table.publicationId, table.source)
       .where(sql`${table.publicationId} is not null`),
+    // One row per post and source: a post published again keeps its row,
+    // which then follows the newest publication.
+    uniqueIndex('post_metrics_draft_source_uq')
+      .on(table.draftId, table.source)
+      .where(sql`${table.draftId} is not null`),
     index('post_metrics_account_platform_idx').on(
       table.accountId,
       table.platform,
@@ -2719,6 +2771,121 @@ export const postMetricsTable = pgTable(
     check(
       'post_metrics_source_check',
       sql`${table.source} in (${sqlList(POST_METRICS_SOURCES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 26a-3. Performance Insights — what each platform's results taught
+// ---------------------------------------------------------------------------
+
+// One row per identity and platform (src/lib/performance): the posts with
+// results ranked against the platform's usual, comparisons measured in code
+// (post type, length, opening, day, time), and lessons the model drew from
+// the best and weakest posts, each resting on posts that show it. Lessons
+// the author turned off are kept in `dismissed` and never come back.
+export const performanceInsightsTable = pgTable(
+  'performance_insights',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    platform: varchar('platform', { length: 30 }).$type<PlatformId>().notNull(),
+    status: varchar('status', { length: 20 })
+      .$type<PerformanceStatus>()
+      .default('not_enough')
+      .notNull(),
+    postsWithResults: integer('posts_with_results').default(0).notNull(),
+    stats: jsonb('stats').$type<PerformanceStats | null>(),
+    ranking: jsonb('ranking').$type<RankedPost[]>().default([]).notNull(),
+    summary: text('summary'),
+    lessons: jsonb('lessons').$type<PerformanceLesson[]>().default([]).notNull(),
+    dismissed: jsonb('dismissed').$type<DismissedLesson[]>().default([]).notNull(),
+    // SHA-256 of what the lessons were drawn from: unchanged results are not
+    // sent to the model again.
+    inputHash: varchar('input_hash', { length: 64 }),
+    modelUsed: text('model_used'),
+    error: text('error'),
+    learnedAt: commonFieldDefs.date('learned_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('performance_insights_account_platform_uq').on(
+      table.accountId,
+      table.platform
+    ),
+    check(
+      'performance_insights_status_check',
+      sql`${table.status} in (${sqlList(PERFORMANCE_STATUSES)})`
+    )
+  ]
+)
+
+// ---------------------------------------------------------------------------
+// 26a-4. Competitors (1:N with Account) — who an identity competes with, for
+//        Competitor Content Intelligence (src/lib/competitors). Kept apart
+//        from the capability switch: turning it off keeps these.
+// ---------------------------------------------------------------------------
+
+export const competitorsTable = pgTable(
+  'competitors',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 120 }).notNull(),
+    websiteUrl: text('website_url'),
+    // Public profile links, one per platform (CompetitorProfileLink).
+    profiles: jsonb('profiles').$type<CompetitorProfileLink[]>().default([]).notNull(),
+    // What the user knows about them: what they sell, why they compete.
+    notes: varchar('notes', { length: 500 }).default('').notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [index('competitors_account_idx').on(table.accountId, table.createdAt)]
+)
+
+// One row per identity: the latest competitor research, its state and its
+// retries. A failed refresh keeps the last good brief.
+export const competitorInsightsTable = pgTable(
+  'competitor_insights',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 20 })
+      .$type<CompetitorInsightStatus>()
+      .default('idle')
+      .notNull(),
+    // computeCompetitorsHash of the competitors the brief was made for.
+    competitorsHash: varchar('competitors_hash', { length: 64 }),
+    // The competitors the brief covers, so each one's status can be shown.
+    competitorIds: jsonb('competitor_ids').$type<string[]>().default([]).notNull(),
+    brief: jsonb('brief').$type<CompetitorIntelligenceBrief>(),
+    sources: jsonb('sources').$type<CompetitorSource[]>().default([]).notNull(),
+    coverage: jsonb('coverage').$type<CompetitorCoverage[]>().default([]).notNull(),
+    counts: jsonb('counts').$type<CompetitorResearchCounts>().default({}).notNull(),
+    modelUsed: text('model_used'),
+    error: text('error'),
+    // Failed attempts since the last success, for retry backoff.
+    attempts: integer('attempts').default(0).notNull(),
+    // Someone pressed Refresh: the next pass researches it whatever its age.
+    requestedAt: commonFieldDefs.date('requested_at'),
+    // The claim of the refresh in progress (stale after a while).
+    startedAt: commonFieldDefs.date('started_at'),
+    // The last successful refresh.
+    fetchedAt: commonFieldDefs.date('fetched_at'),
+    // When the next scheduled refresh is due.
+    expiresAt: commonFieldDefs.date('expires_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    unique('competitor_insights_account_id_unique').on(table.accountId),
+    check(
+      'competitor_insights_status_check',
+      sql`${table.status} in (${sqlList(COMPETITOR_INSIGHT_STATUSES)})`
     )
   ]
 )
@@ -3426,7 +3593,10 @@ export type BundleAccountRow = typeof bundleAccountsTable.$inferSelect
 export type Publication = typeof publicationsTable.$inferSelect
 export type PlatformInsightRow = typeof platformInsightsTable.$inferSelect
 export type LinkedInInsightRow = typeof linkedinInsightsTable.$inferSelect
+export type CompetitorRow = typeof competitorsTable.$inferSelect
+export type CompetitorInsightRow = typeof competitorInsightsTable.$inferSelect
 export type PostMetricRow = typeof postMetricsTable.$inferSelect
+export type PerformanceInsightRow = typeof performanceInsightsTable.$inferSelect
 export type NewPostMetricRow = typeof postMetricsTable.$inferInsert
 export type AiUsageRow = typeof aiUsageTable.$inferSelect
 export type Blog = typeof blogsTable.$inferSelect

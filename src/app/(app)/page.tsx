@@ -70,7 +70,7 @@ export default async function DashboardPage() {
       <div className="flex min-h-0 flex-1 flex-col">
         <PageHeader title="Dashboard" description="Your content generation workspace" />
         <div className="clear-help-button bg-background flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="mx-auto max-w-6xl space-y-6">
+          <div className="space-y-6">
             <CreateIdentityCard />
             {capabilities && <CapabilityPanel capabilities={capabilities} />}
           </div>
@@ -103,7 +103,7 @@ export default async function DashboardPage() {
       />
 
       <div className="clear-help-button bg-background flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-7xl space-y-6">
+        <div className="space-y-6">
           {data.publishFailures > 0 && (
             <PublishFailureNotice count={data.publishFailures} />
           )}

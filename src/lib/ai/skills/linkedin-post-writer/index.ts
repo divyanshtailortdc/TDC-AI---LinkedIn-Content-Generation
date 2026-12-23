@@ -4,11 +4,10 @@ import type { GenerationContext } from '@/lib/ai/context'
 import { runSkill } from '@/lib/ai/run-skill'
 import type { LinkedInIdeaItem } from '@/lib/ai/skills/linkedin-ideation/schema'
 import {
-  evaluateAndRefineLinkedInDraft,
-  type LinkedInJudgeVerdict
-} from '@/lib/ai/skills/linkedin-judge'
-import type { HumanizerResult } from '@/lib/linkedin-lint/humanizer'
-import { buildDraftPrompt, buildRevisionPrompt, INSTRUCTIONS } from './prompt'
+  runLinkedInHumanizerLint,
+  type HumanizerResult
+} from '@/lib/linkedin-lint/humanizer'
+import { buildDraftPrompt, INSTRUCTIONS } from './prompt'
 import {
   LinkedInPostWriterModelSchema,
   type LinkedInPostWriterOutput
@@ -18,7 +17,7 @@ export type { LinkedInPostWriterOutput } from './schema'
 
 const DRAFT_TIMEOUT_MS = 120_000
 
-/** Splits a flat revised post string back into hook / body / cta cleanly. */
+/** Joins hook / body / cta into one post string. */
 function joinDraft(d: Pick<LinkedInPostWriterOutput, 'hook' | 'body' | 'cta'>): string {
   return [d.hook.trim(), d.body.trim(), d.cta.trim()].filter(Boolean).join('\n\n')
 }
@@ -34,29 +33,19 @@ function collectSuppliedFigures(idea: LinkedInIdeaItem, extra?: string | null): 
 
 /**
  * Dedicated Phase 4 human-like LinkedIn post writer.
- * Runs deterministic zero-cost humanizer checks on every draft, and runs the
- * LLM quality judge + up to 2 revisions ONLY when opted in via preferences
- * (`postConstraints.linkedin_judge_enabled === true`).
+ * Runs deterministic zero-cost humanizer checks on every draft.
  */
 export async function writeLinkedInHumanPost(input: {
   ctx: GenerationContext
   idea: LinkedInIdeaItem
   suppliedPersonalContext?: string | null
   recentFormulaIds?: string[]
-  forceJudge?: boolean
 }): Promise<{
   post: LinkedInPostWriterOutput
   finalText: string
-  revisionsUsed: number
-  judgeRan: boolean
   humanizer: HumanizerResult
-  verdict: LinkedInJudgeVerdict | null
   modelUsed: string
 }> {
-  const evidenceSummary = input.idea.supportingEvidence
-    .map(e => `[${e.classification}] ${e.claim}${e.sourceUrl ? ` (${e.sourceUrl})` : ''}`)
-    .join('\n')
-
   const initial = await runSkill({
     stage: 'drafting',
     instructions: INSTRUCTIONS,
@@ -71,46 +60,23 @@ export async function writeLinkedInHumanPost(input: {
     maxRetries: 1
   })
 
-  let latestPost = initial.output
+  const latestPost = initial.output
   const hasSuppliedPersonalStory = Boolean(input.suppliedPersonalContext?.trim())
   const suppliedFigures = collectSuppliedFigures(
     input.idea,
     input.suppliedPersonalContext
   )
 
-  const refined = await evaluateAndRefineLinkedInDraft({
-    ctx: input.ctx,
-    initialDraft: joinDraft(latestPost),
-    evidenceSummary,
-    forceJudge: input.forceJudge,
-    humanizerOptions: {
-      hasSuppliedPersonalStory,
-      suppliedFigures
-    },
-    revise: async (currentDraft, feedback) => {
-      const next = await runSkill({
-        stage: 'drafting',
-        instructions: INSTRUCTIONS,
-        prompt: buildRevisionPrompt({
-          currentDraft,
-          feedback,
-          evidenceSummary
-        }),
-        schema: LinkedInPostWriterModelSchema,
-        timeoutMs: DRAFT_TIMEOUT_MS,
-        maxRetries: 1,
-        recordAs: 'linting'
-      })
-      latestPost = next.output
-      return joinDraft(latestPost)
-    }
+  const finalText = joinDraft(latestPost)
+  const humanizer = runLinkedInHumanizerLint(finalText, {
+    hasSuppliedPersonalStory,
+    suppliedFigures
   })
 
   const mergedFlags = Array.from(
     new Set([
       ...latestPost.humanReviewFlags,
-      ...refined.humanizer.needsHumanReview,
-      ...(refined.verdict?.needsHumanReview ?? [])
+      ...humanizer.needsHumanReview
     ])
   )
 
@@ -120,11 +86,8 @@ export async function writeLinkedInHumanPost(input: {
       needsHumanReview: latestPost.needsHumanReview || mergedFlags.length > 0,
       humanReviewFlags: mergedFlags
     },
-    finalText: refined.finalDraft,
-    revisionsUsed: refined.revisionsUsed,
-    judgeRan: refined.judgeRan,
-    humanizer: refined.humanizer,
-    verdict: refined.verdict,
+    finalText,
+    humanizer,
     modelUsed: `${initial.providerName} (${initial.modelId})`
   }
 }

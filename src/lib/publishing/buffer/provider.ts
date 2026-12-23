@@ -27,7 +27,8 @@ import {
   type BufferContext,
   type BufferPostState,
   createPost,
-  getPost
+  getPost,
+  getPostMetrics
 } from './api'
 import {
   BUFFER_PUBLISH_SCOPE,
@@ -393,6 +394,13 @@ function bufferProvider(
     },
 
     checkPost: async (ctx, postId) => toCheck(await getPost(buffer(ctx), postId)),
+
+    // Only Buffer's own post ids: posts published straight to LinkedIn
+    // before Buffer (urn:li:…) have no results there.
+    postMetrics: async (ctx, postId) =>
+      postId.startsWith('urn:')
+        ? { metrics: null, updatedAt: null }
+        : getPostMetrics(buffer(ctx), postId),
 
     // Buffer's link to the post comes with it once sent; an id alone is not one.
     postUrl: network.postUrl ?? (() => null)

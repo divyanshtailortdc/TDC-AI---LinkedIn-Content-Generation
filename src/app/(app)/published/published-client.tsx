@@ -30,6 +30,7 @@ import {
 } from '@/lib/published-content'
 import {
   ArrowRight,
+  BarChart3,
   BookOpenText,
   ExternalLink,
   Globe,
@@ -38,6 +39,9 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useId, useState } from 'react'
+import { PostResultsForm, ResultsLine, resultsSummary } from '@/components/post-results'
+import type { PostResults } from '@/lib/performance/store'
 import type { PublishedCounts } from './published-data'
 
 type TypeChoice = PublishedType | 'all'
@@ -51,12 +55,17 @@ const DESTINATION_ORDER: PublishedDestination[] = [
 ]
 
 export function PublishedClient({
+  accountId,
+  results,
   identityName,
   items,
   pageInfo,
   counts,
   filters
 }: {
+  accountId: string
+  /** Social posts' results, by post id. */
+  results: Record<string, PostResults>
   identityName: string
   items: PublishedItem[]
   pageInfo: PageInfo
@@ -104,7 +113,7 @@ export function PublishedClient({
         title="Published Content"
         description={`Everything ${identityName} has published`}
       />
-      <div className="clear-help-button min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button relative min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mx-auto max-w-5xl space-y-4">
           {counts.all > 0 && (
             <div className="space-y-2">
@@ -193,7 +202,12 @@ export function PublishedClient({
             <div className="border-border bg-surface overflow-hidden rounded-2xl border shadow-xs">
               <ul className="divide-border divide-y">
                 {items.map(item => (
-                  <PublishedRow key={item.key} item={item} />
+                  <PublishedRow
+                    key={item.key}
+                    item={item}
+                    accountId={accountId}
+                    results={item.type === 'social' ? (results[item.id] ?? null) : null}
+                  />
                 ))}
               </ul>
             </div>
@@ -221,8 +235,18 @@ function DestinationIcon({
   )
 }
 
-function PublishedRow({ item }: { item: PublishedItem }) {
+function PublishedRow({
+  item,
+  accountId,
+  results
+}: {
+  item: PublishedItem
+  accountId: string
+  results: PostResults | null
+}) {
   const mounted = useHasMounted()
+  const [editing, setEditing] = useState(false)
+  const formId = useId()
   const where =
     item.type === 'blog'
       ? item.destination === UNRECORDED_DESTINATION
@@ -230,7 +254,8 @@ function PublishedRow({ item }: { item: PublishedItem }) {
         : destinationLabel(item.destination)
       : null
   return (
-    <li className="flex items-center gap-3 px-4 py-3.5 sm:gap-4 sm:px-5">
+    <li className="px-4 py-3.5 sm:px-5">
+    <div className="flex items-center gap-3 sm:gap-4">
       <span
         aria-hidden
         className="border-border bg-background flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
@@ -273,7 +298,26 @@ function PublishedRow({ item }: { item: PublishedItem }) {
             </>
           )}
         </p>
+        {results && <ResultsLine results={results} className="mt-1 block" />}
       </div>
+      {item.type === 'social' && (
+        <button
+          type="button"
+          aria-expanded={editing}
+          aria-controls={formId}
+          onClick={() => setEditing(open => !open)}
+          className={buttonClassName({
+            variant: 'secondary',
+            size: 'sm',
+            className: cn('shrink-0', FOCUS_RING)
+          })}
+        >
+          <BarChart3 aria-hidden className="h-3.5 w-3.5" />
+          <span className="max-sm:sr-only">
+            {results && resultsSummary(results.values) ? 'Edit results' : 'Add results'}
+          </span>
+        </button>
+      )}
       {item.liveUrl && (
         <a
           href={item.liveUrl}
@@ -301,6 +345,17 @@ function PublishedRow({ item }: { item: PublishedItem }) {
         Open
         <ArrowRight aria-hidden className="h-3.5 w-3.5" />
       </Link>
+    </div>
+      {editing && (
+        <div id={formId} className="border-border mt-3 border-t pt-3 sm:ml-13">
+          <PostResultsForm
+            accountId={accountId}
+            postId={item.id}
+            results={results}
+            onDone={() => setEditing(false)}
+          />
+        </div>
+      )}
     </li>
   )
 }

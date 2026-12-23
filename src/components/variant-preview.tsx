@@ -22,7 +22,7 @@ import {
   ThumbsUp,
   ZoomIn
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 
 /**
  * How a post in any format other than LinkedIn reads where it will be
@@ -48,7 +48,12 @@ interface VariantPreviewProps {
   carousel?: ReactNode
   /** The post's video (made from the user's media), shown where the image goes. */
   video?: PreviewVideo | null
+  /** Opens with the whole text shown (after a change was applied to it). */
+  expandedByDefault?: boolean
 }
+
+/** Whether folded text starts open (VariantPreview's expandedByDefault). */
+const UnfoldedContext = createContext(false)
 
 /** A post's video as its preview shows it, in place of the image. */
 export interface PreviewVideo {
@@ -161,7 +166,7 @@ function Media({
 
 /** Text with a "more" fold at `fold` characters, as the platform shows it. */
 function Folded({ text, fold }: { text: string; fold: number | null }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(useContext(UnfoldedContext))
   if (!fold || text.length <= fold || open) {
     return <span className="whitespace-pre-wrap">{text}</span>
   }
@@ -213,6 +218,14 @@ function LinkNote({ label, text }: { label: string; text?: string | null }) {
 }
 
 export function VariantPreview(props: VariantPreviewProps) {
+  return (
+    <UnfoldedContext.Provider value={props.expandedByDefault ?? false}>
+      <VariantPreviewBody {...props} />
+    </UnfoldedContext.Provider>
+  )
+}
+
+function VariantPreviewBody(props: VariantPreviewProps) {
   const formatId: FormatId = isFormatId(props.formatId) ? props.formatId : 'x.post'
   const spec = FORMATS[formatId]
   const tags = hashtagLine(props.hashtags)

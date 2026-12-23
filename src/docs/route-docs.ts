@@ -30,6 +30,7 @@ const ROUTE_DOCS: Array<{ path: string; slug: string; exact?: boolean }> = [
   { path: '/posts', slug: 'publishing/posts/overview' },
   { path: '/schedule', slug: 'publishing/schedule' },
   { path: '/published', slug: 'publishing/published-content' },
+  { path: '/performance', slug: 'publishing/performance' },
   { path: '/settings/integrations', slug: 'settings/integrations' },
   { path: '/settings/theme', slug: 'settings/theme' },
   { path: '/settings', slug: 'settings/security' }

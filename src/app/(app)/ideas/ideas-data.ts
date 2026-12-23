@@ -114,6 +114,8 @@ export async function loadIdeasPage(
             formatFit: ideasTable.formatFit,
             // The skills picked when the idea was made: Create posts starts with them.
             skillIds: ideasTable.skillIds,
+            // The competitor-research opportunity it acts on, if any.
+            opportunity: ideasTable.opportunity,
             // The post an idea from "From a link" was made from; only where
             // it is and what it is reach the page, not its text.
             reference: sql<SharedPostRef | null>`case when ${ideasTable.reference} is null then null else jsonb_build_object('url', ${ideasTable.reference}->>'url', 'source', ${ideasTable.reference}->>'source', 'kind', ${ideasTable.reference}->>'kind', 'author', ${ideasTable.reference}->>'author') end`,

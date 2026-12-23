@@ -1,3 +1,4 @@
+import type { AiSkillId } from '@/lib/ai-skills/registry'
 import { IDENTITY_PATH } from '@/lib/identity-path'
 import {
   BookOpen,
@@ -5,6 +6,7 @@ import {
   Play,
   SlidersHorizontal,
   Sparkles,
+  Swords,
   Target,
   User,
   type LucideIcon
@@ -25,6 +27,8 @@ export type SetupStep = {
   optional?: boolean
   /** Its `data-tour` anchor for the getting-started tour. */
   tour?: string
+  /** Shown only while this AI capability is on (Settings → Configurations). */
+  capability?: AiSkillId
 }
 
 export const SETUP_STEPS: SetupStep[] = [
@@ -71,6 +75,17 @@ export const SETUP_STEPS: SetupStep[] = [
     description: 'What gets written, how it sounds, and what to avoid.'
   },
   {
+    key: 'competitors',
+    label: 'Competitors',
+    path: '/competitors',
+    icon: Swords,
+    title: 'Competitors',
+    description:
+      'Optional: competitors to research in the background, so ideas cover what they miss.',
+    optional: true,
+    capability: 'competitor_intelligence'
+  },
+  {
     key: 'skills',
     label: 'Skills',
     path: '/skills',
@@ -78,7 +93,8 @@ export const SETUP_STEPS: SetupStep[] = [
     title: 'Skills',
     description:
       'Your own rules for the AI: pick them when you write or regenerate, or keep them always on.',
-    optional: true
+    optional: true,
+    capability: 'custom_skills'
   },
   {
     key: 'runs',
@@ -90,10 +106,22 @@ export const SETUP_STEPS: SetupStep[] = [
   }
 ]
 
+/** The steps to show: a step tied to an AI capability only while it is on. */
+export function visibleSetupSteps(
+  states: Partial<Record<AiSkillId, boolean>>
+): SetupStep[] {
+  return SETUP_STEPS.filter(
+    step => !step.capability || states[step.capability] === true
+  )
+}
+
 /** Which step a pathname belongs to; falls back to the first step. */
-export function getStepIndex(pathname: string): number {
+export function getStepIndex(
+  pathname: string,
+  steps: SetupStep[] = SETUP_STEPS
+): number {
   const base = IDENTITY_PATH
-  const index = SETUP_STEPS.findIndex(
+  const index = steps.findIndex(
     step =>
       step.path !== '' &&
       (pathname === base + step.path ||

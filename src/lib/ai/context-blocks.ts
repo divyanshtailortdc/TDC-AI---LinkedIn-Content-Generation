@@ -24,6 +24,8 @@ import { goalActionsOf, goalCtasOf, type GoalCta } from '@/lib/goal-ctas'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
 import type { ActiveSkill } from '@/lib/skill-library'
+import { resolveAiSkills, type ResolvedAiSkills } from '@/lib/ai-skills/registry'
+import type { CompetitorIntel } from '@/lib/competitors/render'
 import {
   goalServes,
   isCasualStyle,
@@ -40,6 +42,8 @@ import { parseHashtagPolicy, type HashtagRange } from './hashtags'
 import { recurringMotifs, type Motif } from './recurring-motifs'
 import { renderLearnedBlock } from '@/lib/learning/render'
 import type { LearningContext, LearningSurface } from '@/lib/learning/types'
+import { renderPerformanceForIdeas, renderPerformanceForPosts } from '@/lib/performance/render'
+import type { PerformanceContext } from '@/lib/performance/types'
 
 export { parseHashtagPolicy }
 
@@ -135,6 +139,12 @@ export interface ResolvedPreferences {
   guardrails: Guardrails
   /** The formats this identity drafts and what it said about each platform. */
   channels: ResolvedChannels
+  /**
+   * Which built-in AI capabilities are on (src/lib/ai-skills). Optional so
+   * contexts built by hand keep compiling; read it through isAiSkillEnabled,
+   * which gives today's defaults when it is absent.
+   */
+  aiSkills?: ResolvedAiSkills
 }
 
 export interface HistoryDraft {
@@ -251,12 +261,24 @@ export interface GenerationContext {
    */
   platformInsights?: PlatformInsights
   /**
+   * The identity's competitor research summary (src/lib/competitors), set by
+   * ideation runs only while Competitor Intelligence is on and a brief
+   * exists. Absent, every prompt reads as it did without it.
+   */
+  competitorIntel?: CompetitorIntel
+  /**
    * What the author's own feedback taught (src/lib/learning): preferences
    * every prompt follows, and recent feedback in their words. Absent (tests,
    * a database without the learning tables) or turned off, prompts carry the
    * raw reviewer feedback they always did (renderReviewerFeedbackBlock).
    */
   learning?: LearningContext
+  /**
+   * What the results of its published posts taught, per platform
+   * (src/lib/performance): lessons, measured comparisons and the best posts'
+   * openings. Absent when nothing was learned: prompts read as before.
+   */
+  performance?: PerformanceContext
   /**
    * The identity's skills this generation uses (src/lib/skill-library): its
    * "always on" ones, or those picked for the work. Each prompt keeps those
@@ -301,6 +323,7 @@ type OptionalPreferenceColumns =
   | 'channelSettings'
   | 'identitySkills'
   | 'disabledSkills'
+  | 'aiSkills'
 
 export function resolvePreferences(
   // The channel columns are optional so a row read before they existed (or
@@ -327,7 +350,8 @@ export function resolvePreferences(
       hashtags: parseHashtagPolicy(hashtagPolicy)
     },
     guardrails: merge(DEFAULT_GUARDRAILS, row?.guardrails),
-    channels: resolveChannels(row)
+    channels: resolveChannels(row),
+    aiSkills: resolveAiSkills(row?.aiSkills)
   }
 }
 
@@ -1028,6 +1052,8 @@ export function renderIdeationHistoryBlock(
     )
   }
   if (learned) sections.push(learned)
+  const performed = renderPerformanceForIdeas(ctx.performance)
+  if (performed) sections.push(performed)
   return sections.join('\n\n')
 }
 
@@ -1072,12 +1098,16 @@ export function renderFeedbackSection(
   platform: string | null,
   heading: string
 ): string {
+  // What this platform's results taught, after the author's own feedback.
+  const performed =
+    surface === 'posts' ? renderPerformanceForPosts(ctx.performance, platform) : ''
+  const tail = performed ? `\n${performed}\n` : ''
   if (learningOn(ctx)) {
     const learned = renderLearnedBlock(ctx.learning, surface, platform)
-    return learned ? `\n${learned}\n` : ''
+    return (learned ? `\n${learned}\n` : '') + tail
   }
   const feedback = renderReviewerFeedbackBlock(ctx)
-  return feedback ? `\n${heading}\n${feedback}\n` : ''
+  return (feedback ? `\n${heading}\n${feedback}\n` : '') + tail
 }
 
 /**

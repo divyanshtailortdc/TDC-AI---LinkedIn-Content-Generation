@@ -176,6 +176,8 @@ import { PublishControls } from './publish-controls'
 // Every change below is called out with markDataChanged(): the actions no
 // longer revalidate the page (see RefreshOnBack).
 import { markDataChanged } from '@/components/refresh-on-back'
+import { PostGapPanel } from '@/components/content-gaps/post-gap-panel'
+import type { AppliedPostGap } from '@/lib/content-gaps/service'
 
 // Only shown when an image is zoomed, so it loads then.
 const ImageLightbox = dynamic(
@@ -296,6 +298,8 @@ export function PostDetailClient({
   // so once they land the editor starts afresh from it. A save or hook swap
   // keeps the buffer, and so whatever else in it is not saved yet.
   const [editorResets, setEditorResets] = useState(0)
+  // Content gaps applied: the preview opens in full so the change shows.
+  const [gapsApplied, setGapsApplied] = useState(0)
   // Regenerate or a version switch is writing a new text. The editor stays
   // shut until it lands, since it then starts afresh: anything typed
   // meanwhile would go.
@@ -1175,6 +1179,39 @@ export function PostDetailClient({
     )
     setViewedVersion(null)
     setEditorResets(n => n + 1)
+  }
+
+  // A content-gap suggestion was saved as a new version, now in use: the
+  // page and the editor take the saved text.
+  const handleGapApplied = (applied: AppliedPostGap) => {
+    setPosts(prev =>
+      prev.map(p =>
+        p.id === activePost?.id
+          ? {
+              ...p,
+              hook: applied.hook,
+              body: applied.body,
+              firstComment: applied.firstComment,
+              charCount: applied.charCount,
+              lintFindings: applied.lintFindings,
+              ...versionsAfterSave(p, applied.versionNumber)
+            }
+          : p
+      )
+    )
+    setEditorResets(n => n + 1)
+    setGapsApplied(n => n + 1)
+    showToast({
+      type: 'success',
+      title: 'Suggestion applied',
+      message: `Changed in the ${
+        applied.field === 'hook'
+          ? 'opening'
+          : applied.field === 'first_comment'
+            ? 'first comment'
+            : 'text'
+      }. Saved as Version ${applied.versionNumber}; the earlier version stays in the version list.`
+    })
   }
 
   const handleSaveEdits = async (draft: PostDraft) => {
@@ -2668,6 +2705,24 @@ export function PostDetailClient({
                       </div>
                     </div>
                   )}
+                  {/* Content Gap Finder: on the version in use, run on request,
+                      above the post. */}
+                  {!isEditing && !viewingOther && !textReplacing && (
+                    <PostGapPanel
+                      key={activePost.id}
+                      postId={activePost.id}
+                      text={{
+                        hook: activePost.hook || '',
+                        body: activePost.body || '',
+                        firstComment: activePost.firstComment || ''
+                      }}
+                      cta={activePost.cta ?? null}
+                      platformName={activePlatform.name}
+                      lockedReason={mediaLocked ? lockedReason : null}
+                      blocked={isSaving || hasUnsavedEdits}
+                      onApplied={handleGapApplied}
+                    />
+                  )}
                   {/* IN-PLACE TEXT EDITOR OR REALISTIC FEED PREVIEW */}
                   <PostTextEditor
                     // A new text in use (Regenerate, a version switch) or
@@ -2688,7 +2743,7 @@ export function PostDetailClient({
                     formatOf(activePost.formatId) !== 'linkedin.post' && (
                       <div className="flex w-full justify-center">
                         <VariantPreview
-                          key={activePost.id}
+                          key={`${activePost.id}-${gapsApplied}`}
                           formatId={formatOf(activePost.formatId)}
                           authorName={activePost.accountName}
                           authorInitials={authorInitials}
@@ -2707,6 +2762,7 @@ export function PostDetailClient({
                               ? () => setIsImageZoomOpen(true)
                               : undefined
                           }
+                          expandedByDefault={gapsApplied > 0}
                         />
                       </div>
                     )}
@@ -2714,7 +2770,7 @@ export function PostDetailClient({
                     formatOf(activePost.formatId) === 'linkedin.post' && (
                       <div className="flex w-full justify-center">
                         <PostPreview
-                          key={activePost.id}
+                          key={`${activePost.id}-${gapsApplied}`}
                           platform={activePlatform}
                           authorName={activePost.accountName}
                           authorHeadline={activePost.accountHeadline}
@@ -2745,7 +2801,8 @@ export function PostDetailClient({
                           firstComment={shownPost.firstComment || ''}
                           onCopyFirstComment={handleCopyComment}
                           firstCommentCopied={copiedComment}
-                          expandedByDefault={madeFromUpload}
+                          expandedByDefault={madeFromUpload || gapsApplied > 0}
+                          commentExpandedByDefault={gapsApplied > 0}
                         />
                       </div>
                     )}

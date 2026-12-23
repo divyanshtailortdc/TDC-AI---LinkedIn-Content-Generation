@@ -193,6 +193,14 @@ export type PostCheck = {
   errorCode?: PublicationErrorCode
 }
 
+/** What a provider read of a published post's results (postMetrics). */
+export type ProviderPostMetrics = {
+  /** Null when the service has no numbers for it yet. */
+  metrics: Array<{ type: string; value: number; unit: string }> | null
+  /** When the service last read the network. */
+  updatedAt: Date | null
+}
+
 export type PublishingProvider<C extends BaseConfig = PlatformConfig> = {
   platform: PlatformSpec
   /** The service posts go through, when not the platform's own API ("Buffer"). */
@@ -281,6 +289,15 @@ export type PublishingProvider<C extends BaseConfig = PlatformConfig> = {
   ) => Promise<CreatedPost>
   /** Where a `pending` post stands; only for providers that return one. */
   checkPost?: (ctx: ProviderContext<C>, postId: string) => Promise<PostCheck>
+  /**
+   * The numbers the network reports for a published post, as the service
+   * names them (src/lib/performance/numbers.ts reads them); absent when the
+   * provider cannot read results. Throws a PlatformApiError when refused.
+   */
+  postMetrics?: (
+    ctx: ProviderContext<C>,
+    postId: string
+  ) => Promise<ProviderPostMetrics>
   /** Adds the first comment; absent when the platform's posts carry none. */
   addComment?: (
     ctx: ProviderContext<C>,

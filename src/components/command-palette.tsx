@@ -2,7 +2,7 @@
 
 import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { switchIdentity } from '@/app/(app)/identity/actions'
-import { SETUP_STEPS } from '@/components/account-setup/steps'
+import { useSetupSteps } from '@/components/account-setup/setup-frame'
 import { openAssistant } from '@/components/assistant/open-assistant'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { showToast } from '@/components/toast-notification'
@@ -16,8 +16,10 @@ import {
   NEW_IDENTITY_PATH
 } from '@/lib/identity-path'
 import { pathAfterSwitch } from '@/lib/identity-switch-path'
+import { PERFORMANCE_PATH } from '@/lib/performance/path'
 import { PUBLISHED_PATH } from '@/lib/published-content'
 import {
+  CONFIGURATIONS_SETTINGS_PATH,
   INTEGRATIONS_SETTINGS_PATH,
   SECURITY_SETTINGS_PATH,
   THEME_SETTINGS_PATH
@@ -43,10 +45,12 @@ import {
   Plus,
   Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   SquarePen,
   Sun,
   SunMoon,
+  TrendingUp,
   Users,
   WandSparkles
 } from 'lucide-react'
@@ -163,6 +167,8 @@ function useCommands({
   const router = useRouter()
   const { resolvedTheme, setTheme } = useTheme()
   const [, startTransition] = useTransition()
+  // Setup steps of AI features turned off in Settings → Configurations are left out.
+  const setupSteps = useSetupSteps()
 
   return useMemo(() => {
     const go = (href: string) => () => router.push(href)
@@ -225,6 +231,7 @@ function useCommands({
       ['Blogs & Articles', '/blogs', BookOpenText],
       ['Schedule', '/schedule', CalendarDays, 'calendar plan'],
       ['Published Content', PUBLISHED_PATH, Send, 'posted live'],
+      ['Performance', PERFORMANCE_PATH, TrendingUp, 'results analytics engagement insights what works'],
       ['Run Details', '/runs', WandSparkles, 'runs history cost']
     ]
     for (const [label, href, icon, keywords] of pages) {
@@ -239,7 +246,7 @@ function useCommands({
       run: () => window.open('/docs', '_blank', 'noopener')
     })
 
-    for (const step of SETUP_STEPS) {
+    for (const step of setupSteps) {
       commands.push({
         id: `setup-${step.key}`,
         label: step.label,
@@ -329,6 +336,15 @@ function useCommands({
         run: go(INTEGRATIONS_SETTINGS_PATH)
       },
       {
+        id: 'settings-configurations',
+        label: 'Configurations',
+        group: 'Settings',
+        icon: SlidersHorizontal,
+        keywords:
+          'settings ai skills features competitor analysis intelligence gap finder trend humanization enable disable',
+        run: go(CONFIGURATIONS_SETTINGS_PATH)
+      },
+      {
         id: 'settings-security',
         label: 'Security',
         group: 'Settings',
@@ -346,7 +362,7 @@ function useCommands({
       }
     )
     return commands
-  }, [aiCapable, activeIdentityId, identities, resolvedTheme, router, setTheme])
+  }, [aiCapable, activeIdentityId, identities, resolvedTheme, router, setTheme, setupSteps])
 }
 
 /** Every typed word is in the command's words; labels that start with it first. */

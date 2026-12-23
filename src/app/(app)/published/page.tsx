@@ -4,6 +4,7 @@ import { db } from '@/db'
 import { getIdentity } from '@/lib/identity'
 import { parsePage } from '@/lib/pagination'
 import { parsePublishedFilters } from '@/lib/published-content'
+import { loadResultsForPosts, type PostResults } from '@/lib/performance/store'
 import { isPublishingConfigured } from '@/lib/publishing/config'
 import { latestPublications } from '@/lib/publishing/engine'
 import { isOnPlatform } from '@/lib/publishing/status'
@@ -42,8 +43,20 @@ export default async function PublishedPage({
     { liveUrls: isPublishingConfigured() ? liveUrlsOf : undefined }
   )
 
+  // Each social post's results, entered by hand or read from Buffer.
+  const results = await loadResultsForPosts(
+    db,
+    identity.id,
+    items.filter(item => item.type === 'social').map(item => item.id)
+  ).catch((error): Map<string, PostResults> => {
+    console.error('Could not read post results:', error)
+    return new Map()
+  })
+
   return (
     <PublishedClient
+      accountId={identity.id}
+      results={Object.fromEntries(results)}
       identityName={identity.name}
       items={items}
       pageInfo={pageInfo}

@@ -610,6 +610,13 @@
       "when": 1797834665597,
       "tag": "0086_agent_action_choices",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797922554132,
+      "tag": "0087_competitor_intelligence",
+      "breakpoints": true
     }
   ]
 }

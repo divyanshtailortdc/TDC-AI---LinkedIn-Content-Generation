@@ -364,6 +364,8 @@ function idea(overrides: Partial<Idea>): Idea {
     scorecard: null,
     reference: null,
     skillIds: null,
+    opportunity: null,
+    gapAnalysis: null,
     unsupportedClaims: [],
     sourceIds: [],
     risks: [],

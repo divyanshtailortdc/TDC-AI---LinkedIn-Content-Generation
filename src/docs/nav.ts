@@ -203,6 +203,13 @@ export const DOCS_NAV: DocNavSection[] = [
           'Everything published, posts and blogs together, by type and destination.'
       },
       {
+        title: 'Performance',
+        icon: 'trending',
+        slug: 'publishing/performance',
+        description:
+          'How published posts did, and what their results teach new ideas and posts.'
+      },
+      {
         title: 'Newsletters',
         icon: 'newspaper',
         items: [
