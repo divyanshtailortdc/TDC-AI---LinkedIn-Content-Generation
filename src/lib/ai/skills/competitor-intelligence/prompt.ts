@@ -48,7 +48,20 @@ export interface BuildCompetitorPromptInput {
 const MAX_SNIPPET_CHARS = 400
 const MAX_SITE_CHARS = 1800
 
-export function buildPrompt(input: BuildCompetitorPromptInput): string {
+/** Which half of the brief a call writes; see schema.ts for why it is split. */
+export type CompetitorBriefPart = 'profiles' | 'landscape'
+
+const PART_ASK: Record<CompetitorBriefPart, string> = {
+  profiles:
+    'Write the competitor profiles of the brief. One entry in "competitors" for each competitor above, using its label as competitorRef. The landscape (summary, shared themes, opportunities, angles) is written separately from the same sources.',
+  landscape:
+    'Write the landscape of the brief across all the competitors above: summary, shared themes, emerging topics, content patterns, audience insights, overlooked topics, opportunities and recommended angles. The per-competitor profiles are written separately from the same sources.'
+}
+
+export function buildPrompt(
+  input: BuildCompetitorPromptInput,
+  part: CompetitorBriefPart
+): string {
   const { ctx, competitors, sources, websiteText, generatedAt } = input
   const activeGoals = ctx.goals.filter(g => g.isActive)
 
@@ -107,5 +120,5 @@ ${competitorBlock}
 ${sourceBlock}
 </sources>
 
-Write the brief. One entry in "competitors" for each competitor above, using its label as competitorRef.`
+${PART_ASK[part]}`
 }
