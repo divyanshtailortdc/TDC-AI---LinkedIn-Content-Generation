@@ -98,7 +98,7 @@ export function IdentitiesClient({
         description="Every person and brand you write for. Switch, edit or delete them here."
         actions={newIdentity}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         {identities.length === 0 ? (
           <EmptyState
             icon={UsersRound}

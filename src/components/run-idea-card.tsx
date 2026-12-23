@@ -27,7 +27,11 @@ import {
   hasWeakSources,
   type IdeaScorecard
 } from '@/lib/idea-scorecard'
-import { rateSource, type SourceRating } from '@/lib/research/source-credibility'
+import {
+  rateSource,
+  type EvidenceFile,
+  type SourceRating
+} from '@/lib/research/source-credibility'
 import { describeReference } from '@/lib/reference-post/render'
 import type { SharedPostRef } from '@/lib/reference-post/types'
 
@@ -39,6 +43,7 @@ interface EvidenceItem {
   credibility?: SourceRating
   publisher?: string
   kind?: string
+  file?: EvidenceFile
 }
 
 /** What a trend-scan source was for, as the evidence list says it. */
@@ -575,6 +580,13 @@ export function RunIdeaCard({
                             )}
                             {ev.factType === 'inferred' && (
                               <span>· inferred</span>
+                            )}
+                            {ev.file?.page && <span>· page {ev.file.page}</span>}
+                            {ev.file && !ev.file.checked && (
+                              <span className="text-amber-700 dark:text-amber-400">
+                                · read by the AI from an image or scan, not
+                                checked
+                              </span>
                             )}
                           </span>
                         )}

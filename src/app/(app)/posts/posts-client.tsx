@@ -23,6 +23,7 @@ import { PlatformMark } from '@/components/platform-mark'
 import { PlatformTabs } from '@/components/platform-tabs'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { HeaderHelpLink } from '@/docs/components/help-button'
 import { showToast } from '@/components/toast-notification'
 import type { LintFinding } from '@/lib/lint/run-linter'
 import { SIMILAR_POST_ENABLED } from '@/lib/reference-post/types'
@@ -665,21 +666,26 @@ export function PostsClientInner({
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
-  // ⌘K (Ctrl+K elsewhere) jumps to the search box.
+  // "/" jumps to the search box, unless typing somewhere already. (⌘K and
+  // Ctrl+K open the app's command palette, on every page.)
   const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        searchRef.current?.focus()
-        searchRef.current?.select()
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (
+        target?.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
+      ) {
+        return
       }
+      event.preventDefault()
+      searchRef.current?.focus()
+      searchRef.current?.select()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
-  const isMac =
-    hasMounted && /Mac|iPhone|iPad/.test(window.navigator.userAgent)
 
   // A filter change starts the list again from its first page.
   const setFilters = (changes: Record<string, string | null>) =>
@@ -1174,7 +1180,7 @@ export function PostsClientInner({
         ref={scrollRef}
         // Thumbnails find this as their scroll root (see Thumbnail).
         data-posts-scroll
-        className="bg-background @container min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-6 sm:px-6"
+        className="clear-help-button bg-background @container min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-6 sm:px-6"
       >
         <div className="space-y-4">
           {/* TITLE: in the page itself (not the shared top bar), with the
@@ -1251,6 +1257,8 @@ export function PostsClientInner({
                 <span className="hidden sm:inline">Create Post</span>
                 <span className="sr-only sm:hidden">Create Post</span>
               </Link>
+              {/* As in the shared bar (AppHeaderBar) of every other page. */}
+              <HeaderHelpLink />
               <ThemeToggle />
             </div>
           </div>
@@ -1325,7 +1333,7 @@ export function PostsClientInner({
                   onKeyDown={e => e.key === 'Escape' && e.currentTarget.blur()}
                   placeholder="Search posts..."
                   aria-label="Search posts"
-                  title={`Search posts (${isMac ? '⌘K' : 'Ctrl+K'})`}
+                  title="Search posts (/)"
                   className={cn(FIELD_CLASS, 'bg-surface h-9 py-1.5 pr-3 pl-9 text-[13px]')}
                 />
               </div>
@@ -1638,9 +1646,17 @@ function loadLink<T>(
   return pending
 }
 
-/** What the media routes answer: { imageUrl }, { videoUrl } or { imageUrls }. */
+/**
+ * What the media routes answer: { imageUrl, thumbUrl }, { videoUrl } or
+ * { imageUrls }. A card shows the small copy when there is one (a stored
+ * image), so a page of posts does not download every full-size picture.
+ */
 const pickImage = (body: LinkBody) =>
-  typeof body.imageUrl === 'string' ? body.imageUrl : null
+  typeof body.thumbUrl === 'string'
+    ? body.thumbUrl
+    : typeof body.imageUrl === 'string'
+      ? body.imageUrl
+      : null
 const pickVideo = (body: LinkBody) =>
   typeof body.videoUrl === 'string' ? body.videoUrl : null
 const pickSlides = (body: LinkBody) => {

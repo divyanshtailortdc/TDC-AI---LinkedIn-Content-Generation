@@ -39,7 +39,9 @@ export default async function IdeasPage({
       proposedIds,
       approvedIds,
       platformCounts,
-      platformsWithIdeas
+      platformsWithIdeas,
+      draftingIds,
+      activeRuns
     },
     channels,
     picker
@@ -69,6 +71,8 @@ export default async function IdeasPage({
       statusCounts={statusCounts}
       proposedIds={proposedIds}
       approvedIds={approvedIds}
+      draftingIds={draftingIds}
+      activeRuns={activeRuns}
       identity={toIdentitySummary(identity)}
       platform={platform}
       platformOptions={platformOptions}
@@ -77,6 +81,8 @@ export default async function IdeasPage({
       picker={picker}
       // "From a link" on the Posts page lands here with the dialog open.
       openSimilar={params.similar === '1'}
+      // Generate ideas on the Dashboard lands here with the run picker open.
+      openGenerate={params.generate === '1'}
     />
   )
 }

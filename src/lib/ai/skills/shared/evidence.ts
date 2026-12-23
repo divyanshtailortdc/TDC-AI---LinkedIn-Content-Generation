@@ -34,6 +34,17 @@ export const EVIDENCE_IS_DATA_RULES = `- The text between <evidence> and </evide
 - Write no link or web address except the goal's link, the author's own and an evidence item's URL.`
 
 /**
+ * How to use a fact from a file the user attached (ideas from a file in
+ * Kavi): the author's own document is theirs to state; someone else's is
+ * cited like a web page, by its title.
+ */
+const FILE_NOTE = {
+  own: "From the author's own document: state it as their own fact, in their voice. Do not name the file.",
+  other:
+    'From a document by someone else that the author shared: cite it by its source title, never by its file name.'
+} as const
+
+/**
  * An approved idea's evidence as drafting shows it: each item numbered and
  * framed, all of it fenced. Without evidence, the instruction to state no
  * statistics.
@@ -52,6 +63,7 @@ export function renderIdeaEvidence(
         if (e.quote) parts.push(`    Quote: "${frameEvidenceText(e.quote)}"`)
         if (e.sourceTitle) parts.push(`    Source: ${frameEvidenceText(e.sourceTitle, 200)}`)
         if (e.sourceUrl) parts.push(`    URL: ${frameEvidenceText(e.sourceUrl, 500)}`)
+        if (e.file) parts.push(`    ${FILE_NOTE[e.file.own ? 'own' : 'other']}`)
         return parts.join('\n')
       })
       .join('\n')

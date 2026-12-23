@@ -7,6 +7,7 @@ import { ideaGoalIds } from '@/lib/skill-library'
 import { formatsOfPlatform, PLATFORM_IDS, type PlatformId } from '@/lib/formats'
 import { inKnownFormat } from '@/lib/known-formats'
 import { loadPage, PAGE_SIZE } from '@/lib/pagination'
+import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { accountNameAtRunSql, runGoalTitlesSql } from '../runs/runs-data'
 import { statusFilterCounts, type StatusFilter } from './status-filter'
@@ -67,7 +68,15 @@ export async function loadIdeasPage(
     )
   )
 
-  const [{ rows, pageInfo }, statusCounts, statusRows, undecided, goals] = await Promise.all([
+  const [
+    { rows, pageInfo },
+    statusCounts,
+    statusRows,
+    undecided,
+    goals,
+    drafting,
+    activeRuns
+  ] = await Promise.all([
     loadPage({
       page,
       pageSize: PAGE_SIZE,
@@ -132,7 +141,28 @@ export async function loadIdeasPage(
     db
       .select({ id: goalsTable.id, title: goalsTable.title })
       .from(goalsTable)
-      .where(eq(goalsTable.accountId, accountId))
+      .where(eq(goalsTable.accountId, accountId)),
+    // Every idea still being drafted, on whatever page or platform it is, so
+    // a batch started before the reviewer left shows as still under way.
+    db
+      .select({ id: ideasTable.id })
+      .from(ideasTable)
+      .where(and(ofAccount, eq(ideasTable.status, 'drafting'))),
+    // Runs still making ideas, shown as under way above the list.
+    db
+      .select({
+        id: runsTable.id,
+        createdAt: runsTable.createdAt,
+        channel: runsTable.channel
+      })
+      .from(runsTable)
+      .where(
+        and(
+          eq(runsTable.accountId, accountId),
+          inArray(runsTable.status, ACTIVE_RUN_STATUSES)
+        )
+      )
+      .orderBy(desc(runsTable.createdAt))
   ])
 
   // The formats each drafted idea on the page has posts in: shown on its
@@ -179,6 +209,8 @@ export async function loadIdeasPage(
     pageInfo,
     statusCounts,
     proposedIds: undecided.filter(i => i.status === 'proposed').map(i => i.id),
-    approvedIds: undecided.filter(i => i.status === 'approved').map(i => i.id)
+    approvedIds: undecided.filter(i => i.status === 'approved').map(i => i.id),
+    draftingIds: drafting.map(i => i.id),
+    activeRuns
   }
 }

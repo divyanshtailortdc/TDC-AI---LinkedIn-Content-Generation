@@ -1,12 +1,21 @@
 # Dashboard
 
-The Dashboard is the home page of the Content Engine. It shows how much AI work has been done for the identity you are working on, and which services the app can use.
+The Dashboard is the home page of the Content Engine. It shows what is waiting for you, which posts go out next, and the quickest ways to make something new. Further down it adds up the AI work done so far.
 
 Everything here is about the active identity, the one picked in the identity switcher at the top of the sidebar. Switch identity and the numbers change with it.
 
 <Eyebrow href="/">Dashboard</Eyebrow>
 
 ## See the dashboard in context
+
+### See what needs you
+
+The four cards under **Needs you** count what is waiting for you. Click a card to open that list.
+
+<Screenshot
+  name="dashboard"
+  alt="The Needs you cards on the Dashboard, boxed in red"
+/>
 
 ### Check what the AI work has cost
 
@@ -16,6 +25,43 @@ The summary cards add up the AI work done for the active identity and how much o
   name="dashboard-usage"
   alt="The AI usage cards on the Dashboard, boxed in red"
 />
+
+## Needs you
+
+| Card                  | What it counts                                                                   | Opens                                |
+| --------------------- | -------------------------------------------------------------------------------- | ------------------------------------ |
+| **Ideas to review**   | Ideas a run proposed that you have not approved or rejected yet.                 | Ideas, showing only those to review. |
+| **Posts to review**   | Drafted posts awaiting your review.                                              | Social Media Posts, awaiting review. |
+| **Ready to schedule** | Approved posts with no day planned and nothing queued to publish.                | Schedule, where you give them a day. |
+| **Blog drafts**       | Finished blogs and articles not marked published yet, and any being written now. | Blogs & Articles.                    |
+
+A card is highlighted while it has something waiting. When the first three are all at zero, **All caught up** appears next to the heading.
+
+If a post could not be published, a red notice above the cards says how many. **Open schedule** takes you to them, where you can see what went wrong and try again.
+
+## Up next
+
+**Up next** lists the next posts planned for a day, soonest first, with their platform, opening line and status. **Today** and **Tomorrow** are shown by name, and a post queued for a time shows that time. A post whose day has passed without it going out stays at the top for a week, marked **Missed its day**, so you can publish or move it. Click a post to open it, or **Open schedule** for the full calendar.
+
+## Recent runs
+
+**Recent runs** shows the identity's latest runs with their status, how they were started, how many ideas each produced and when. Click a run to see its research and ideas, or **All runs** for the full list.
+
+## Create
+
+The **Create** card starts new work:
+
+- **Generate ideas** opens the run picker on the Ideas page.
+- **Post from a photo or video** writes posts from something you upload.
+- **Short video** turns your clips into a Reel or Short.
+- **Blog or article** starts a new long-form piece.
+- **Ask Kavi** opens the assistant at the side of the page.
+
+**Generate ideas** is also at the top right of the Dashboard. It and **Ask Kavi** appear only when the app's AI service is set up.
+
+## Search and jump anywhere
+
+Press <Kbd>Ctrl</Kbd> + <Kbd>K</Kbd> (<Kbd>⌘</Kbd> + <Kbd>K</Kbd> on a Mac) on any page, or click **Search…** at the top of the sidebar, to open the command palette. Type a few letters of a page or an action, such as "sched" or "blog", then press <Kbd>Enter</Kbd>. It lists every page, the actions in the **Create** card, the account setup steps, your other identities to switch to, and the light or dark theme. The arrow keys move through the list and <Kbd>Esc</Kbd> closes it.
 
 ## Getting started tour
 
@@ -32,7 +78,7 @@ The page stays usable while the tour is showing: click the highlighted control a
 
 **Skip tour**, or the cross in the corner of the card, puts the tour away for good in that browser. **Start tour**, at the top right when you create an identity, plays all four steps again with **Back** and **Next**, whatever you have already set up. It also goes away by itself once your identity has its first ideas, so if you already have ideas you never see it.
 
-Without an identity, the Dashboard shows only **Create your identity** and the capabilities; the token usage and identity sections appear once it exists.
+Without an identity, the Dashboard shows only **Create your identity**; the other sections appear once it exists.
 
 ## Token usage
 
@@ -81,11 +127,11 @@ The first two limits count spending across every identity you own, so a busy ide
 
 ## Your identity
 
-The **Your identity** card shows the identity's initials, name, type and headline. Click the name or **Edit** to open its Profile.
+The identity card, under **Create**, shows the identity's initials, name, type and headline. Click the name or **Edit** to open its Profile.
 
 ## Capabilities
 
-The **Capabilities** panel lists the outside services this installation of the app is set up to use:
+Admins also see a **Capabilities** panel at the bottom, listing the outside services this installation of the app is set up to use:
 
 | Service                | What it is for                            |
 | ---------------------- | ----------------------------------------- |

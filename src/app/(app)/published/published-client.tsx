@@ -104,7 +104,7 @@ export function PublishedClient({
         title="Published Content"
         description={`Everything ${identityName} has published`}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mx-auto max-w-5xl space-y-4">
           {counts.all > 0 && (
             <div className="space-y-2">

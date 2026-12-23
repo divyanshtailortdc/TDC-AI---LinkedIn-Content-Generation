@@ -8,7 +8,7 @@ import { HEADING_SEPARATOR } from './index/chunk'
 import type { KnowledgeScope } from './scope'
 import type { PageType } from './types'
 
-/** The most text one read returns (Robin's inline limit); longer pages are read by section. */
+/** The most text one read returns (Kavi's inline limit); longer pages are read by section. */
 export const MAX_SECTION_CHARS = 5000
 
 /** What a section without a heading is called (the text before the first heading). */

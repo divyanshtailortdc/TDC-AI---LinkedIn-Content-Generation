@@ -575,6 +575,41 @@
       "when": 1797500501867,
       "tag": "0081_post_version_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797586900000,
+      "tag": "0082_linkedin_insights",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797673300000,
+      "tag": "0083_post_metrics",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797663535675,
+      "tag": "0084_kind_ink",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797829852277,
+      "tag": "0085_robin_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797834665597,
+      "tag": "0086_agent_action_choices",
+      "breakpoints": true
     }
   ]
 }

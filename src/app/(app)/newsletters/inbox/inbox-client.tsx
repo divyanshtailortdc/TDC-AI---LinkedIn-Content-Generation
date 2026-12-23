@@ -145,7 +145,7 @@ export function InboxClient({ inbox }: { inbox: InboxData | null }) {
 
 function NotSetUp() {
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Inbox"
         description="The emails your identity receives."
@@ -353,7 +353,7 @@ function IdentityInbox({
   if (filter) pagerQuery.status = filter
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Inbox"
         description="Newsletters sent to your address."

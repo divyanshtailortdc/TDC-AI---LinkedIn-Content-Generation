@@ -17,6 +17,7 @@ import {
   type Blueprint
 } from '@/lib/media/canvas/blueprint'
 import { ICON_NAMES } from '@/lib/media/canvas/icon-names'
+import type { EvidenceFile } from '@/lib/research/source-credibility'
 import {
   CANVAS_LAYOUTS,
   DIAGRAM_FORMS,
@@ -123,6 +124,8 @@ export interface EvidenceSource {
   sourceUrl?: string
   isFresh?: boolean
   verified?: boolean
+  /** From a file the user attached in Kavi. */
+  file?: EvidenceFile
 }
 
 export interface BriefGuardResult {

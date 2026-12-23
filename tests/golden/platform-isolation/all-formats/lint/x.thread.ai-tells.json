@@ -1,0 +1,86 @@
+[
+  {
+    "rule": "char_limit",
+    "severity": "error",
+    "message": "Post 2 of the thread is 556 characters, over the 280 limit. Trim 276.",
+    "passed": false
+  },
+  {
+    "rule": "thread_length",
+    "severity": "warning",
+    "message": "The thread has 2 posts; aim for 3 to 7.",
+    "passed": false
+  },
+  {
+    "rule": "no_markdown_leakage",
+    "severity": "info",
+    "message": "No markdown syntax detected.",
+    "passed": true
+  },
+  {
+    "rule": "link_placement",
+    "severity": "info",
+    "message": "Link placement matches the configured strategy.",
+    "passed": true
+  },
+  {
+    "rule": "banned_words",
+    "severity": "warning",
+    "message": "Contains banned or cliché wording: \"delve\", \"leverage\", \"unlock\", \"game-changer\", \"revolutionize\", \"synergy\".",
+    "passed": false
+  },
+  {
+    "rule": "hashtag_count",
+    "severity": "warning",
+    "message": "8 hashtags present, but the voice asks for 0–1.",
+    "passed": false
+  },
+  {
+    "rule": "emoji_policy",
+    "severity": "info",
+    "message": "Emoji use matches the configured policy.",
+    "passed": true
+  },
+  {
+    "rule": "engagement_bait",
+    "severity": "warning",
+    "message": "Engagement bait detected. X penalises posts that ask for interactions this way.",
+    "passed": false
+  },
+  {
+    "rule": "grounded_citations",
+    "severity": "info",
+    "message": "2 numeric claims backed by 2 citations.",
+    "passed": true
+  },
+  {
+    "rule": "unsupported_figures",
+    "severity": "error",
+    "message": "\"73%\", \"$2.4m\" do not appear in this post's evidence or the author's details. Remove them or use a figure from the evidence.",
+    "passed": false
+  },
+  {
+    "rule": "invented_story",
+    "severity": "info",
+    "message": "No first-hand story beyond the sources.",
+    "passed": true
+  },
+  {
+    "rule": "invented_product",
+    "severity": "info",
+    "message": "Every product named is in the evidence or the author's details.",
+    "passed": true
+  },
+  {
+    "rule": "unsourced_news",
+    "severity": "error",
+    "message": "\"Yesterday\" presents something as current, but none of this post's sources is recent. Remove it, or state it without the timing.",
+    "passed": false
+  },
+  {
+    "rule": "ai_cliche",
+    "severity": "warning",
+    "message": "\"the truth?\", \"here's why:\", \"let that sink in\", \"let's dive in\", \"this changes everything\", \"no spreadsheets. no guesswork. no surprises\" read as machine-written. Say it the way the author would, in plain words.",
+    "passed": false
+  }
+]

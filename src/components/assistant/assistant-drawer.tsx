@@ -1,5 +1,6 @@
 'use client'
 
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import {
   deleteAssistantChat,
   listAssistantChats,
@@ -8,9 +9,15 @@ import {
 import { Button } from '@/components/button'
 import { FormAlert } from '@/components/form-alert'
 import { markDataChanged } from '@/components/refresh-on-back'
-import { FIELD_CLASS } from '@/components/ui/field'
+import { TextArea } from '@/components/ui/field'
 import { TimeAgo } from '@/components/ui/time-ago'
-import { shouldContinue } from '@/lib/assistant/continue'
+import { FOCUS_RING } from '@/components/ui/tone'
+import {
+  CHAT_FILE_ACCEPT,
+  CHAT_FILE_LIMITS,
+  chatFilesOf
+} from '@/lib/assistant/chat-files'
+import { endedOnTools, shouldContinue } from '@/lib/assistant/continue'
 import { cn } from '@/lib/cn'
 import { useChat } from '@ai-sdk/react'
 import {
@@ -20,14 +27,23 @@ import {
   type UIMessage
 } from 'ai'
 import {
+  ArrowUp,
+  CalendarClock,
+  FileSearch,
   History,
   Loader2,
+  MessageSquare,
   MessageSquarePlus,
-  Send,
+  Paperclip,
+  PenLine,
+  Play,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
-  X
+  Upload,
+  X,
+  type LucideIcon
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import {
@@ -40,54 +56,52 @@ import {
 } from 'react'
 import { browserTimeZone } from './approval-cards'
 import { AssistantToolPart, changedData } from './assistant-tool-part'
+import {
+  AttachmentTray,
+  MessageFiles,
+  useAttachments
+} from './chat-attachments'
 import { ChatMarkdown } from './chat-markdown'
-import { OPEN_ASSISTANT_EVENT } from './open-assistant'
 
 /** As the server cuts a longer one (ASSISTANT_HISTORY_LIMITS.maxUserChars). */
 const MAX_QUESTION_CHARS = 4000
 
-const STARTERS = [
-  'Write 3 LinkedIn posts for this week',
-  'What do we sell, and what does it cost?',
-  'Schedule my approved posts'
+/** Shown in the text box once the counter appears. */
+const COUNT_FROM = MAX_QUESTION_CHARS - 600
+
+/** Ready-made first requests on an empty chat. "attach" opens the file picker. */
+const STARTERS: Array<{
+  text: string
+  hint: string
+  icon: LucideIcon
+  attach?: boolean
+}> = [
+  {
+    text: 'Write 3 LinkedIn posts for this week',
+    hint: 'Ideas, writing and checks, then your approval',
+    icon: PenLine
+  },
+  {
+    text: 'What do we sell, and what does it cost?',
+    hint: 'Answered from your knowledge base, with sources',
+    icon: MessageSquare
+  },
+  {
+    text: 'Schedule my approved posts',
+    hint: 'You confirm each time before anything goes out',
+    icon: CalendarClock
+  },
+  {
+    text: 'Find post ideas in this file',
+    hint: 'Attach a PDF or image to turn into posts',
+    icon: FileSearch,
+    attach: true
+  }
 ]
 
 export interface AssistantIdentity {
   id: string
   name: string
-}
-
-/**
- * Robin, on every app page: a panel at the side that takes a request to
- * published posts through the app's pipeline, and answers from the
- * identity's knowledge base (src/lib/assistant/agent.ts). Opened from the
- * help button's row. Chats are saved on the server after every reply; the
- * tab remembers which one is open, per identity.
- */
-export function AssistantDrawer({ identity }: { identity: AssistantIdentity }) {
-  const [open, setOpen] = useState(false)
-  // Mounted on first open and kept, so an answer (or a run being followed)
-  // goes on while the panel is closed.
-  const [started, setStarted] = useState(false)
-  const returnFocus = useRef<HTMLElement | null>(null)
-
-  useEffect(() => {
-    const onOpen = () => {
-      returnFocus.current = document.activeElement as HTMLElement | null
-      setStarted(true)
-      setOpen(true)
-    }
-    window.addEventListener(OPEN_ASSISTANT_EVENT, onOpen)
-    return () => window.removeEventListener(OPEN_ASSISTANT_EVENT, onOpen)
-  }, [])
-
-  const close = () => {
-    setOpen(false)
-    returnFocus.current?.focus?.()
-  }
-
-  if (!started) return null
-  return <RobinPanel identity={identity} open={open} onClose={close} />
 }
 
 /** "Acme's", or "Acme Widgets'" for a name ending in s. */
@@ -103,7 +117,12 @@ function newId(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
-const storageKey = (identityId: string) => `robin-chat:${identityId}`
+const storageKey = (identityId: string) => `assistant-chat:${identityId}`
+
+/** The page behind the panel, as the server reads it (page-context.ts). */
+function currentPagePath(): string {
+  return `${window.location.pathname}${window.location.search}`.slice(0, 500)
+}
 
 function storedChatId(identityId: string): string | null {
   try {
@@ -134,7 +153,11 @@ function errorText(error: Error): string {
 
 type OpenChat = { id: string; messages: UIMessage[] }
 
-function RobinPanel({
+/**
+ * Kavi's chat panel. Loaded on first open by AssistantDrawer
+ * (assistant-launcher.tsx), which every app page mounts.
+ */
+export function AssistantPanel({
   identity,
   open,
   onClose
@@ -199,7 +222,7 @@ function RobinPanel({
   return (
     <aside
       role="dialog"
-      aria-label="Robin"
+      aria-label={ASSISTANT_NAME}
       hidden={!open}
       onKeyDown={e => {
         if (e.key === 'Escape') {
@@ -207,19 +230,26 @@ function RobinPanel({
           onClose()
         }
       }}
-      className="border-border bg-surface fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-[460px]"
+      className="border-border bg-background fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l shadow-2xl sm:w-120"
     >
-      <header className="border-border flex items-center justify-between gap-3 border-b px-4 py-3">
-        <div className="min-w-0">
-          <h2 className="text-foreground flex items-center gap-2 text-sm font-semibold">
-            <Sparkles aria-hidden className="text-brand h-4 w-4 shrink-0" />
-            Robin
+      <header className="border-border bg-surface flex items-center gap-3 border-b px-4 py-3">
+        <AssistantMark size="md" busy={busy} />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-foreground flex items-center gap-2 text-[15px] leading-tight font-semibold">
+            {ASSISTANT_NAME}
+            <span className="border-brand/30 bg-brand/10 text-brand-strong rounded-md border px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase">
+              AI
+            </span>
           </h2>
-          <p className="text-muted truncate text-xs">
-            Content assistant for {identity.name}
+          <p className="text-muted mt-0.5 truncate text-xs" aria-live="polite">
+            {busy ? (
+              <span className="text-brand-strong font-medium">Working…</span>
+            ) : (
+              <>Content assistant · {identity.name}</>
+            )}
           </p>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <HeaderButton label="New chat" onClick={newChat} disabled={busy}>
             <MessageSquarePlus aria-hidden className="h-4 w-4" />
           </HeaderButton>
@@ -231,7 +261,8 @@ function RobinPanel({
           >
             <History aria-hidden className="h-4 w-4" />
           </HeaderButton>
-          <HeaderButton label="Close Robin" onClick={onClose}>
+          <span aria-hidden className="bg-border mx-1 h-5 w-px" />
+          <HeaderButton label={`Close ${ASSISTANT_NAME}`} onClick={onClose}>
             <X aria-hidden className="h-4 w-4" />
           </HeaderButton>
         </div>
@@ -243,6 +274,8 @@ function RobinPanel({
           currentId={chat?.id ?? null}
           problem={loadProblem}
           onOpen={id => void openChat(id)}
+          onNew={newChat}
+          busy={busy}
           onDeleted={id => {
             if (id === chat?.id) newChat()
           }}
@@ -258,13 +291,56 @@ function RobinPanel({
             onBusyChange={setBusy}
           />
         ) : (
-          <p className="text-muted flex items-center gap-2 p-4 text-xs">
+          <p className="text-muted flex flex-1 items-center justify-center gap-2 p-4 text-xs">
             <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
             Opening your chat…
           </p>
         )}
       </div>
     </aside>
+  )
+}
+
+/** Kavi's mark: the avatar on its answers and in the header. */
+function AssistantMark({
+  size = 'sm',
+  busy
+}: {
+  size?: 'sm' | 'md' | 'lg'
+  /** Shows a small live dot while Kavi works. */
+  busy?: boolean
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'border-brand/30 from-brand/25 to-brand/5 text-brand-strong relative flex shrink-0 items-center justify-center border bg-linear-to-br',
+        size === 'sm' && 'h-7 w-7 rounded-lg',
+        size === 'md' && 'h-9 w-9 rounded-xl',
+        size === 'lg' && 'h-12 w-12 rounded-2xl'
+      )}
+    >
+      <Sparkles
+        className={cn(
+          size === 'sm' && 'h-3.5 w-3.5',
+          size === 'md' && 'h-4 w-4',
+          size === 'lg' && 'h-5 w-5'
+        )}
+      />
+      {busy !== undefined && (
+        <span className="border-surface absolute -right-0.5 -bottom-0.5 flex h-2.5 w-2.5 rounded-full border-2">
+          {busy && (
+            <span className="bg-brand absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 motion-reduce:animate-none" />
+          )}
+          <span
+            className={cn(
+              'relative inline-flex h-full w-full rounded-full',
+              busy ? 'bg-brand' : 'bg-emerald-500'
+            )}
+          />
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -290,7 +366,8 @@ function HeaderButton({
       aria-label={label}
       aria-pressed={pressed}
       className={cn(
-        'text-muted hover:bg-surface-hover hover:text-foreground rounded-lg p-1.5 transition-colors disabled:opacity-40',
+        'text-muted hover:bg-surface-hover hover:text-foreground flex h-9 w-9 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8',
+        FOCUS_RING,
         pressed && 'bg-surface-hover text-foreground'
       )}
     >
@@ -305,12 +382,17 @@ function ChatHistory({
   currentId,
   problem,
   onOpen,
+  onNew,
+  busy,
   onDeleted
 }: {
   identityId: string
   currentId: string | null
   problem?: string
   onOpen: (chatId: string) => void
+  onNew: () => void
+  /** Kavi is answering: a new chat would cut it off. */
+  busy: boolean
   onDeleted: (chatId: string) => void
 }) {
   const [chats, setChats] =
@@ -344,32 +426,58 @@ function ChatHistory({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-2 py-3 text-sm">
-      <h3 className="text-muted px-2 pb-2 text-xs font-medium">Past chats</h3>
+    <div className="flex-1 overflow-y-auto px-3 py-4 text-sm">
+      <div className="flex items-center justify-between gap-2 px-1 pb-3">
+        <h3 className="text-foreground text-[13px] font-semibold">
+          Past chats
+          {chats && chats.length > 0 && (
+            <span className="text-muted ml-1.5 font-normal">
+              {chats.length}
+            </span>
+          )}
+        </h3>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={onNew}
+          disabled={busy}
+        >
+          <MessageSquarePlus aria-hidden className="h-3.5 w-3.5" />
+          New chat
+        </Button>
+      </div>
       {(problem || error) && (
-        <div className="px-2 pb-2">
+        <div className="pb-3">
           <FormAlert>{problem ?? error}</FormAlert>
         </div>
       )}
       {!chats ? (
         !error && (
-          <p className="text-muted flex items-center gap-2 px-2 text-xs">
-            <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
-            Loading…
-          </p>
+          <ul className="space-y-1.5" aria-label="Loading your chats">
+            {[0, 1, 2].map(i => (
+              <li
+                key={i}
+                className="border-border bg-surface h-14 animate-pulse rounded-xl border motion-reduce:animate-none"
+              />
+            ))}
+          </ul>
         )
       ) : chats.length === 0 ? (
-        <p className="text-muted px-2 text-xs">
-          No saved chats yet. Each chat is saved after Robin answers.
-        </p>
+        <div className="border-border text-muted flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center text-xs">
+          <History aria-hidden className="h-5 w-5" />
+          No saved chats yet. Each chat is saved after {ASSISTANT_NAME} answers.
+        </div>
       ) : (
-        <ul className="space-y-0.5">
+        <ul className="space-y-1.5">
           {chats.map(c => (
-            <li key={c.id} className="group flex items-center gap-1">
+            <li key={c.id} className="group relative">
               {confirming === c.id ? (
-                <div className="bg-surface-hover flex flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs">
-                  <span className="min-w-0 truncate">Delete “{c.title}”?</span>
-                  <span className="flex shrink-0 gap-1">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs">
+                  <span className="text-foreground min-w-0 truncate">
+                    Delete “{c.title}”?
+                  </span>
+                  <span className="flex shrink-0 gap-1.5">
                     <Button
                       type="button"
                       size="sm"
@@ -396,24 +504,43 @@ function ChatHistory({
                     onClick={() => onOpen(c.id)}
                     aria-current={c.id === currentId ? 'true' : undefined}
                     className={cn(
-                      'hover:bg-surface-hover min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left transition-colors',
-                      c.id === currentId && 'bg-surface-hover'
+                      'flex w-full min-w-0 items-center gap-3 rounded-xl border py-2.5 pr-11 pl-3 text-left transition-colors',
+                      FOCUS_RING,
+                      c.id === currentId
+                        ? 'border-brand/40 bg-brand/[0.07]'
+                        : 'border-border bg-surface hover:bg-surface-hover'
                     )}
                   >
-                    <span className="text-foreground block truncate">
-                      {c.title}
-                    </span>
-                    <TimeAgo
-                      value={c.updatedAt}
-                      className="text-muted block text-[11px]"
+                    <MessageSquare
+                      aria-hidden
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        c.id === currentId ? 'text-brand-strong' : 'text-muted'
+                      )}
                     />
+                    <span className="min-w-0 flex-1">
+                      <span className="text-foreground block truncate text-[13px] font-medium">
+                        {c.title}
+                      </span>
+                      <span className="text-muted flex items-center gap-1.5 text-[11px]">
+                        <TimeAgo value={c.updatedAt} />
+                        {c.id === currentId && (
+                          <span className="text-brand-strong font-medium">
+                            · Open now
+                          </span>
+                        )}
+                      </span>
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirming(c.id)}
                     aria-label={`Delete the chat “${c.title}”`}
                     title="Delete"
-                    className="text-muted hover:text-foreground hover:bg-surface-hover rounded-lg p-1.5 opacity-60 transition group-hover:opacity-100 focus-visible:opacity-100"
+                    className={cn(
+                      'text-muted absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg opacity-70 transition group-hover:opacity-100 hover:bg-rose-500/10 hover:text-rose-600 focus-visible:opacity-100 dark:hover:text-rose-400',
+                      FOCUS_RING
+                    )}
                   >
                     <Trash2 aria-hidden className="h-3.5 w-3.5" />
                   </button>
@@ -444,8 +571,17 @@ function ChatSession({
     const timezone = browserTimeZone()
     return new DefaultChatTransport({
       api: '/api/assistant/chat',
+      // The server keeps the chat: only the newest message goes, a question
+      // or the last answer with a card answered, with the page open behind
+      // the panel so "this post" means something.
       prepareSendMessagesRequest: ({ messages }) => ({
-        body: { identityId: identity.id, chatId: chat.id, messages, timezone }
+        body: {
+          identityId: identity.id,
+          chatId: chat.id,
+          message: messages.at(-1),
+          timezone,
+          page: { path: currentPagePath() }
+        }
       })
     })
   })
@@ -459,13 +595,16 @@ function ChatSession({
     error,
     clearError
   } = useChat({
-    id: `robin-${chat.id}`,
+    id: `assistant-${chat.id}`,
     messages: chat.messages,
     transport,
     generateId: newId,
     sendAutomaticallyWhen: shouldContinue
   })
   const busy = status === 'submitted' || status === 'streaming'
+  const files = useAttachments({ identityId: identity.id, chatId: chat.id })
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   // Calls that changed something are refreshed once; those in a chat opened
@@ -511,12 +650,17 @@ function ChatSession({
     if (open) endRef.current?.scrollIntoView({ block: 'end' })
   }, [open, messages, status])
 
+  const canSend = !busy && !files.uploading
   const ask = (value: string) => {
     const trimmed = value.trim().slice(0, MAX_QUESTION_CHARS)
-    if (!trimmed || busy) return
+    const attached = files.parts
+    if ((!trimmed && attached.length === 0) || !canSend) return
     clearError()
     setQuestion('')
-    void sendMessage({ text: trimmed })
+    files.clear()
+    void sendMessage(
+      trimmed ? { text: trimmed, files: attached } : { files: attached }
+    )
   }
 
   const onSubmit = (e: FormEvent) => {
@@ -536,72 +680,157 @@ function ChatSession({
   )
 
   const newest = messages.at(-1)
+  // The answer used up its steps right after a tool: Kavi picks up from there.
+  const canContinue = status === 'ready' && !error && endedOnTools({ messages })
+
+  const startWith = (starter: (typeof STARTERS)[number]) => {
+    if (!starter.attach) {
+      ask(starter.text)
+      return
+    }
+    // Asks for the file first: the request goes once it is attached.
+    setQuestion(starter.text)
+    inputRef.current?.focus()
+    fileInputRef.current?.click()
+  }
+
+  const empty = !question.trim() && files.parts.length === 0
+  const counting = question.length >= COUNT_FROM
 
   return (
     <>
       <div
-        className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-sm"
+        className="flex-1 overflow-y-auto px-4 py-5 text-sm"
         aria-live="polite"
         aria-busy={busy}
       >
         {messages.length === 0 ? (
-          <div className="space-y-3">
-            <p className="text-muted text-sm leading-relaxed">
-              Ask Robin for posts and it takes them all the way: it finds ideas,
-              you pick the ones to write, the posts are written and checked, and
-              you approve each post and when it goes out. It also answers
-              questions from {possessive(identity.name)} knowledge base, with
-              links to the pages.
-            </p>
-            <ul className="space-y-2">
-              {STARTERS.map(starter => (
-                <li key={starter}>
-                  <button
-                    type="button"
-                    onClick={() => ask(starter)}
-                    className="border-border bg-background hover:bg-surface-hover w-full rounded-xl border px-3 py-2 text-left text-sm transition-colors"
-                  >
-                    {starter}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <Welcome
+            name={identity.name}
+            disabled={!canSend}
+            onStart={startWith}
+          />
         ) : (
-          messages.map(message => (
-            <Message
-              key={message.id}
-              message={message}
-              identityId={identity.id}
-              isNewest={message === newest}
-              busy={busy}
-              onRespond={onRespond}
-              onOutput={onOutput}
-            />
-          ))
+          <div className="space-y-6">
+            {messages.map(message => (
+              <Message
+                key={message.id}
+                message={message}
+                identityId={identity.id}
+                chatId={chat.id}
+                isNewest={message === newest}
+                busy={busy}
+                onRespond={onRespond}
+                onOutput={onOutput}
+              />
+            ))}
+          </div>
         )}
-        {status === 'submitted' && (
-          <p className="text-muted flex items-center gap-2 text-xs">
-            <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
-            Thinking…
-          </p>
+        {status === 'submitted' && <Thinking />}
+        {canContinue && (
+          <div className="border-border bg-surface mt-4 ml-9.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs">
+            <span className="text-muted">
+              {ASSISTANT_NAME} paused after many steps.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                clearError()
+                void sendMessage()
+              }}
+            >
+              <Play aria-hidden className="h-3.5 w-3.5" />
+              Continue
+            </Button>
+          </div>
         )}
-        {error && <FormAlert>{errorText(error)}</FormAlert>}
+        {error && (
+          <div className="mt-4">
+            <FormAlert className="text-xs">{errorText(error)}</FormAlert>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 
-      <form onSubmit={onSubmit} className="border-border border-t p-3">
-        <div className="flex items-end gap-2">
-          <label htmlFor="robin-question" className="sr-only">
+      <form
+        onSubmit={onSubmit}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+            setDragging(false)
+        }}
+        onDrop={e => {
+          if (e.dataTransfer.files.length === 0) return
+          e.preventDefault()
+          setDragging(false)
+          files.add([...e.dataTransfer.files])
+        }}
+        className="bg-background px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4"
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={CHAT_FILE_ACCEPT}
+          className="hidden"
+          onChange={e => {
+            files.add([...(e.target.files ?? [])])
+            e.target.value = ''
+          }}
+        />
+        <div
+          className={cn(
+            'border-border bg-surface relative rounded-2xl border shadow-sm transition-[border-color,box-shadow]',
+            'focus-within:border-brand/60 focus-within:ring-brand/15 focus-within:ring-3',
+            dragging && 'border-brand ring-brand/15 border-dashed ring-3'
+          )}
+        >
+          {dragging && (
+            <div className="bg-surface/95 text-brand-strong pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-2xl text-sm font-medium">
+              <Upload aria-hidden className="h-5 w-5" />
+              Drop PDFs or images here
+              <span className="text-muted text-[11px] font-normal">
+                Up to {CHAT_FILE_LIMITS.perMessage} files,{' '}
+                {CHAT_FILE_LIMITS.maxBytes / (1024 * 1024)} MB each
+              </span>
+            </div>
+          )}
+          <AttachmentTray
+            attachments={files.attachments}
+            problem={files.problem}
+            onRemove={files.remove}
+            onRetry={files.retry}
+          />
+          <label htmlFor="assistant-question" className="sr-only">
             Your message
           </label>
-          <textarea
-            id="robin-question"
+          <TextArea
+            id="assistant-question"
             ref={inputRef}
-            rows={2}
+            rows={1}
+            maxRows={8}
             value={question}
             maxLength={MAX_QUESTION_CHARS}
             onChange={e => setQuestion(e.target.value)}
+            onPaste={e => {
+              const pasted = [...e.clipboardData.files]
+              if (pasted.length === 0) return
+              // Text copied from Word, Excel or a slide often comes with a
+              // picture of itself: paste the text, not the picture. A file
+              // copied in Finder or Explorer carries only its name as text.
+              const text = e.clipboardData.getData('text/plain').trim()
+              const names = new Set(pasted.map(f => f.name))
+              if (text && !text.split('\n').every(l => names.has(l.trim())))
+                return
+              e.preventDefault()
+              files.add(pasted)
+            }}
             onKeyDown={e => {
               if (
                 e.key === 'Enter' &&
@@ -612,42 +841,186 @@ function ChatSession({
                 ask(question)
               }
             }}
-            placeholder="Ask Robin…"
-            className={cn(FIELD_CLASS, 'max-h-36 min-h-11 flex-1 resize-none')}
+            placeholder={
+              files.attachments.length > 0
+                ? 'Say what to do with the files…'
+                : `Ask ${ASSISTANT_NAME} anything, or ask for posts…`
+            }
+            className="border-0 bg-transparent px-3.5 pt-3 pb-1 shadow-none hover:border-0 focus:border-0 focus:ring-0"
           />
-          {busy ? (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => void stop()}
-              aria-label="Stop the answer"
-              title="Stop"
-            >
-              <Square aria-hidden className="h-4 w-4" />
-            </Button>
-          ) : (
-            <Button
-              type="submit"
-              disabled={!question.trim()}
-              aria-label="Send"
-              title="Send"
-            >
-              <Send aria-hidden className="h-4 w-4" />
-            </Button>
-          )}
+          <div className="flex items-center justify-between gap-2 px-2 pb-2">
+            <div className="flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={
+                  files.attachments.length >= CHAT_FILE_LIMITS.perMessage
+                }
+                aria-label="Attach a PDF or image"
+                title="Attach a PDF or image"
+                className={cn(
+                  'text-muted hover:bg-surface-hover hover:text-foreground flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                  FOCUS_RING
+                )}
+              >
+                <Paperclip aria-hidden className="h-4 w-4" />
+                <span className="hidden sm:inline">Attach</span>
+              </button>
+              {files.uploading && (
+                <span className="text-muted flex items-center gap-1 truncate text-[11px]">
+                  <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+                  Uploading…
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {counting && (
+                <span
+                  className={cn(
+                    'text-[11px] tabular-nums',
+                    question.length >= MAX_QUESTION_CHARS
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-muted'
+                  )}
+                  aria-live="polite"
+                >
+                  {question.length.toLocaleString()}/
+                  {MAX_QUESTION_CHARS.toLocaleString()}
+                </span>
+              )}
+              {busy ? (
+                <button
+                  type="button"
+                  onClick={() => void stop()}
+                  aria-label="Stop the answer"
+                  title="Stop"
+                  className={cn(
+                    'border-border bg-surface-hover text-foreground hover:bg-border flex h-8 w-8 items-center justify-center rounded-full border transition-colors',
+                    FOCUS_RING
+                  )}
+                >
+                  <Square aria-hidden className="h-3 w-3 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={files.uploading || empty}
+                  aria-label="Send"
+                  title={
+                    files.uploading ? 'Waiting for the files to upload' : 'Send'
+                  }
+                  className={cn(
+                    'bg-accent text-background hover:bg-accent-hover flex h-8 w-8 items-center justify-center rounded-full transition-colors',
+                    'disabled:bg-surface-hover disabled:text-muted disabled:cursor-not-allowed',
+                    FOCUS_RING
+                  )}
+                >
+                  <ArrowUp aria-hidden className="h-4 w-4" strokeWidth={2.5} />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
-        <p className="text-muted mt-1.5 text-[11px]">
-          Enter sends, Shift+Enter starts a new line. Nothing is approved or
-          published until you click.
+        <p className="text-muted mt-2 flex items-center justify-center gap-1.5 text-center text-[11px]">
+          <ShieldCheck aria-hidden className="h-3 w-3 shrink-0" />
+          <span>
+            Nothing is approved or published until you click.
+            <span className="hidden sm:inline">
+              {' '}
+              Shift+Enter for a new line.
+            </span>
+          </span>
         </p>
       </form>
     </>
   )
 }
 
+/** An empty chat: what Kavi does, and a few requests to start with. */
+function Welcome({
+  name,
+  disabled,
+  onStart
+}: {
+  name: string
+  disabled: boolean
+  onStart: (starter: (typeof STARTERS)[number]) => void
+}) {
+  return (
+    <div className="flex min-h-full flex-col justify-center gap-6 py-2">
+      <div className="flex flex-col items-center text-center">
+        <AssistantMark size="lg" />
+        <h3 className="text-foreground mt-3 text-base font-semibold">
+          How can I help {name} today?
+        </h3>
+        <p className="text-muted mt-1.5 max-w-sm text-xs leading-relaxed">
+          I take a request all the way to published posts: I find ideas, you
+          pick the ones to write, I write and check them, and you approve them
+          and when they go out. I also answer questions from{' '}
+          {possessive(name)} knowledge base, with links to the pages.
+        </p>
+      </div>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {STARTERS.map(starter => {
+          const Icon = starter.icon
+          return (
+            <li key={starter.text}>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onStart(starter)}
+                className={cn(
+                  'group border-border bg-surface hover:border-brand/40 hover:bg-surface-hover flex h-full w-full items-start gap-2.5 rounded-xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                  FOCUS_RING
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="bg-brand/10 text-brand-strong group-hover:bg-brand/15 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors"
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="text-foreground block text-[13px] leading-snug font-medium">
+                    {starter.text}
+                  </span>
+                  <span className="text-muted mt-0.5 block text-[11px] leading-snug">
+                    {starter.hint}
+                  </span>
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+/** While the answer has not started: Kavi's mark and three moving dots. */
+function Thinking() {
+  return (
+    <div className="mt-6 flex items-center gap-2.5" role="status">
+      <AssistantMark />
+      <span className="border-border bg-surface flex h-8 items-center gap-1 rounded-xl border px-3">
+        {[0, 150, 300].map(delay => (
+          <span
+            key={delay}
+            aria-hidden
+            className="bg-muted h-1.5 w-1.5 animate-bounce rounded-full motion-reduce:animate-none"
+            style={{ animationDelay: `${delay}ms` }}
+          />
+        ))}
+        <span className="sr-only">{ASSISTANT_NAME} is thinking…</span>
+      </span>
+    </div>
+  )
+}
+
 function Message({
   message,
   identityId,
+  chatId,
   isNewest,
   busy,
   onRespond,
@@ -655,6 +1028,7 @@ function Message({
 }: {
   message: UIMessage
   identityId: string
+  chatId: string
   isNewest: boolean
   busy: boolean
   onRespond: (approvalId: string, approved: boolean, reason?: string) => void
@@ -666,35 +1040,49 @@ function Message({
       .map(p => p.text)
       .join('\n')
     return (
-      <div className="flex justify-end">
-        <p className="bg-accent text-background max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2 whitespace-pre-wrap">
-          {content}
-        </p>
+      <div className="flex flex-col items-end gap-2">
+        <MessageFiles
+          identityId={identityId}
+          chatId={chatId}
+          files={chatFilesOf(message)}
+        />
+        {content.trim() && (
+          <p className="border-brand/25 bg-brand/10 text-foreground max-w-[85%] rounded-2xl rounded-br-md border px-3.5 py-2 leading-relaxed break-words whitespace-pre-wrap">
+            {content}
+          </p>
+        )}
       </div>
     )
   }
   if (message.role !== 'assistant') return null
   return (
-    <div className="space-y-2">
-      {message.parts.map((part, i) => {
-        if (isTextUIPart(part))
-          return part.text.trim() ? (
-            <ChatMarkdown key={i} text={part.text} />
-          ) : null
-        if (isToolUIPart(part))
-          return (
-            <AssistantToolPart
-              key={part.toolCallId}
-              part={part}
-              identityId={identityId}
-              isNewest={isNewest}
-              busy={busy}
-              onRespond={onRespond}
-              onOutput={onOutput}
-            />
-          )
-        return null
-      })}
+    <div className="flex gap-2.5">
+      <AssistantMark />
+      <div className="min-w-0 flex-1 space-y-2.5">
+        <p className="text-foreground text-xs leading-7 font-semibold">
+          {ASSISTANT_NAME}
+        </p>
+        {message.parts.map((part, i) => {
+          if (isTextUIPart(part))
+            return part.text.trim() ? (
+              <ChatMarkdown key={i} text={part.text} />
+            ) : null
+          if (isToolUIPart(part))
+            return (
+              <AssistantToolPart
+                key={part.toolCallId}
+                part={part}
+                identityId={identityId}
+                chatId={chatId}
+                isNewest={isNewest}
+                busy={busy}
+                onRespond={onRespond}
+                onOutput={onOutput}
+              />
+            )
+          return null
+        })}
+      </div>
     </div>
   )
 }

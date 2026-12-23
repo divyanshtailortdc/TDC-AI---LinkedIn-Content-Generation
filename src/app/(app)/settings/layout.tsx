@@ -14,7 +14,7 @@ export default function SettingsLayout({
         description="Your account, how you sign in, publishing integrations, and the app's colours."
         bottomContent={<SettingsTabs />}
       />
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="clear-help-button flex-1 overflow-y-auto p-4">
         <div className="space-y-4">{children}</div>
       </div>
     </div>

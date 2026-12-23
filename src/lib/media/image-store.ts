@@ -263,14 +263,100 @@ export async function createUploadTarget(
   accountId: string,
   file: { mediaType: string; extension: string }
 ): Promise<{ value: string; uploadUrl: string }> {
+  return signedUploadTarget(
+    `${uploadPrefix(accountId)}${randomUUID()}.${file.extension}`,
+    file.mediaType
+  )
+}
+
+/** A signed link that PUTs one file of this type to `key`, for 15 minutes. */
+async function signedUploadTarget(
+  key: string,
+  mediaType: string
+): Promise<{ value: string; uploadUrl: string }> {
   const bucket = requireBucket()
-  const key = `${uploadPrefix(accountId)}${randomUUID()}.${file.extension}`
   const uploadUrl = await getSignedUrl(
     client(),
-    new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: file.mediaType }),
+    new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: mediaType }),
     { expiresIn: 15 * 60 }
   )
   return { value: `${PREFIX}${key}`, uploadUrl }
+}
+
+/**
+ * Files attached to one of Kavi's chats (src/lib/assistant/chat-files.ts)
+ * sit under the chat's own prefix, inside its identity's, so a file id from
+ * the browser can only ever name a file of that chat, and deleting the chat
+ * deletes them together.
+ */
+const chatFilePrefix = (accountId: string, chatId: string) =>
+  `assistant/${accountId}/${chatId}/`
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const isUuidText = (value: string) => new RegExp(`^${UUID}$`).test(value)
+const isFileId = (value: string) =>
+  new RegExp(`^${UUID}\\.[a-z0-9]{2,5}$`).test(value)
+
+/** A chat file's stored value from its id ("<uuid>.<ext>"); null for an id that is not one. */
+export function chatFileValueOf(
+  accountId: string,
+  chatId: string,
+  fileId: string
+): string | null {
+  return isUuidText(accountId) && isUuidText(chatId) && isFileId(fileId)
+    ? `${PREFIX}${chatFilePrefix(accountId, chatId)}${fileId}`
+    : null
+}
+
+/**
+ * A new chat file's id and the signed link the browser PUTs it to. The link
+ * signs the file's type and exact size, so the bucket refuses any other file
+ * sent to it (a page passed off as a PDF, or a far larger file).
+ */
+export async function createChatFileTarget(
+  accountId: string,
+  chatId: string,
+  file: { mediaType: string; extension: string; size: number }
+): Promise<{ fileId: string; uploadUrl: string }> {
+  if (!isUuidText(accountId) || !isUuidText(chatId))
+    throw new Error('A chat file needs an identity and a chat.')
+  if (!Number.isSafeInteger(file.size) || file.size <= 0)
+    throw new Error('A chat file needs its size.')
+  const fileId = `${randomUUID()}.${file.extension}`
+  const uploadUrl = await getSignedUrl(
+    client(),
+    new PutObjectCommand({
+      Bucket: requireBucket(),
+      Key: `${chatFilePrefix(accountId, chatId)}${fileId}`,
+      ContentType: file.mediaType,
+      ContentLength: file.size
+    }),
+    {
+      expiresIn: 15 * 60,
+      signableHeaders: new Set(['content-type', 'content-length'])
+    }
+  )
+  return { fileId, uploadUrl }
+}
+
+/**
+ * A link that opens a chat file in the browser, served as `mediaType`
+ * whatever the bucket holds, so a file can never open as a web page.
+ */
+export async function chatFileViewUrl(
+  value: string,
+  mediaType: string
+): Promise<string> {
+  return getSignedUrl(
+    client(),
+    new GetObjectCommand({
+      Bucket: requireBucket(),
+      Key: storedImageKey(value),
+      ResponseContentType: mediaType,
+      ResponseContentDisposition: 'inline'
+    }),
+    { expiresIn: LINK_LIFETIME_SECONDS }
+  )
 }
 
 /** Stores an upload the server fetched itself (a shared link). */
@@ -523,6 +609,12 @@ async function deletePrefix(prefix: string, what: string) {
 /** Deletes every stored image of a draft, after its media rows are gone. */
 export async function deleteDraftImages(draftId: string) {
   await deletePrefix(draftPrefix(draftId), `draft ${draftId}`)
+}
+
+/** Deletes every file attached to one of Kavi's chats, after the chat is gone. */
+export async function deleteChatFiles(accountId: string, chatId: string) {
+  if (!isUuidText(accountId) || !isUuidText(chatId)) return
+  await deletePrefix(chatFilePrefix(accountId, chatId), `chat ${chatId}`)
 }
 
 /** Deletes every stored image of a blog (its featured images), after it is gone. */

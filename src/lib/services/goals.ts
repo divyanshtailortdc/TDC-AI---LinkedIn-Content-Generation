@@ -10,6 +10,11 @@ import {
   suggestGoals,
   type GoalSuggestion
 } from '@/lib/ai/skills/goal-suggestions'
+import { suggestLinkedInGoals } from '@/lib/ai/skills/linkedin-goals'
+import { isLinkedInOnlyRun } from '@/lib/linkedin-insights/cache'
+import { getLinkedInInsightsRow } from '@/lib/linkedin-insights/store'
+import { loadAndAnalyzeLinkedIn } from '@/lib/linkedin-analytics/store'
+import { postDraftsTable } from '@/db/schema'
 import { withAiSpend } from '@/lib/ai/spend'
 import type { AiSpendSource } from '@/lib/ai/spend-sources'
 import { cleanGoalPlatforms } from '@/lib/formats'
@@ -304,7 +309,54 @@ export async function suggestGoalsForActor(
         accountId: actor.accountId,
         userId: actor.userId
       },
-      () => suggestGoals(ctx)
+      async (): Promise<GoalSuggestion[]> => {
+        // Automatic LinkedIn-only goals mode (Phase 3): uses cached Phase 1
+        // research brief + Phase 2 analytics + recent hooks. Non-LinkedIn and
+        // multi-platform identities keep the exact existing suggestGoals flow.
+        if (isLinkedInOnlyRun(ctx.prefs.channels.platforms)) {
+          try {
+            const [insightsRow, analyticsReport, recentDrafts] =
+              await Promise.all([
+                getLinkedInInsightsRow(db, actor.accountId),
+                loadAndAnalyzeLinkedIn(db, actor.accountId),
+                db
+                  .select({ hook: postDraftsTable.hook })
+                  .from(postDraftsTable)
+                  .where(
+                    and(
+                      eq(postDraftsTable.accountId, actor.accountId),
+                      eq(postDraftsTable.platform, 'linkedin')
+                    )
+                  )
+                  .orderBy(desc(postDraftsTable.createdAt))
+                  .limit(10)
+              ])
+            const linkedIn = await suggestLinkedInGoals(ctx, {
+              researchBrief: insightsRow?.brief ?? null,
+              analyticsReport,
+              recentPublishedHooks: recentDrafts.map(d => d.hook)
+            })
+            if (linkedIn.goals.length > 0) {
+              return linkedIn.goals.map(g => ({
+                title: g.title,
+                objectiveType: g.objectiveType,
+                keyMessage: g.keyMessage,
+                desiredAction: g.desiredAction,
+                targetUrl: g.targetUrl,
+                basedOn: g.measurementHint
+                  ? `${g.basedOn} (measure: ${g.measurementHint})`
+                  : g.basedOn
+              }))
+            }
+          } catch (err) {
+            console.warn(
+              'LinkedIn goals skill failed; falling back to default goal suggestions:',
+              err
+            )
+          }
+        }
+        return suggestGoals(ctx)
+      }
     )
     if (suggestions.length === 0) {
       return {

@@ -1,24 +1,27 @@
 'use client'
 
 import { assistantDraftProgress } from '@/app/(app)/assistant-actions'
-import { AlertCircle, Check, FileText, Loader2 } from 'lucide-react'
-import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
+import { ProgressBar } from '@/components/ui/meter'
+import { StatusChip } from '@/components/ui/status-chip'
+import { AlertCircle, Check, FileText, Loader2, PenLine } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { FixChoice, fixSummary } from './fix-choice'
+import {
+  draftIdeaSettled,
+  draftProgressSettled,
+  type DraftStage
+} from '@/lib/assistant/progress'
 import {
   Card,
   Line,
+  PostLinks,
+  plural,
   record,
   strings,
   text,
   type ToolCardProps
 } from './tool-line'
-
-type Progress = Extract<
-  Awaited<ReturnType<typeof assistantDraftProgress>>,
-  { success: true }
->
-
-const POLL_MS = 4000
+import { FAST_POLL_MS, usePoll } from './use-poll'
 
 type WrittenPost = {
   postId: string
@@ -27,14 +30,60 @@ type WrittenPost = {
   problems: string[]
 }
 
+type Progress = Extract<
+  Awaited<ReturnType<typeof assistantDraftProgress>>,
+  { success: true }
+>
+
+/** What a post still being written is doing, after "1 post". */
+const STAGE_NOTES: Record<DraftStage, string> = {
+  writing: 'being written',
+  checking: 'being checked',
+  picture: 'getting its picture'
+}
+
+/** "1 post being checked · 2 posts getting their pictures", in stage order. */
+function stagesLine(stages: readonly DraftStage[]): string {
+  return (Object.keys(STAGE_NOTES) as DraftStage[])
+    .map(stage => ({ stage, n: stages.filter(s => s === stage).length }))
+    .filter(({ n }) => n > 0)
+    .map(({ stage, n }) =>
+      `${plural(n, 'post')} ${
+        stage === 'picture' && n > 1 ? 'getting their pictures' : STAGE_NOTES[stage]
+      }`
+    )
+    .join(' · ')
+}
+
+/** waitForPosts' result: the posts, the ideas not written, and the posts to fix. */
+function writingResult(progress: Progress, idsKey: string, fix: string[]) {
+  const found = new Map(progress.ideas.map(idea => [idea.id, idea]))
+  return {
+    posts: progress.posts.slice(0, 40),
+    failed: idsKey
+      .split(',')
+      .filter(Boolean)
+      .filter(id => !progress.posts.some(p => p.ideaId === id))
+      .map(id => ({
+        ideaId: id,
+        error:
+          found.get(id)?.error ??
+          (found.has(id) ? 'It could not be written.' : 'This idea was not found.')
+      })),
+    fix
+  }
+}
+
 /**
- * Follows the posts writePosts started. Once no idea is still being written,
- * the posts, with what the app's checks found in each, are the tool's result:
- * Robin fixes the problems and then asks the user to approve each post.
+ * Follows the posts writePosts started. It waits until each idea has a post
+ * or a reported failure. Then, if the checks found problems, the user ticks
+ * the posts Kavi should fix (nothing is ticked for them); the results, with
+ * those posts as `fix`, go to Kavi. With no problems they go at once.
  */
 export function DraftProgressCard({
   part,
   identityId,
+  chatId,
   isNewest,
   busy,
   onOutput
@@ -42,60 +91,58 @@ export function DraftProgressCard({
   const ideaIds = strings(record(part.input).ideaIds)
   const idsKey = ideaIds.join(',')
   const open = part.state === 'input-available' && isNewest
-  const [progress, setProgress] = useState<Progress>()
-  const [problem, setProblem] = useState<string>()
   const answered = useRef(false)
-
-  const done =
-    progress !== undefined &&
-    progress.ideas.every(idea => idea.status !== 'drafting')
-
-  useEffect(() => {
-    if (!open || done) return
-    let live = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const check = async () => {
+  // When the card first saw each idea approved with no error, so it stops
+  // waiting on one whose error never comes (draftIdeaSettled).
+  const approvedSince = useRef(new Map<string, number>())
+  const { value: progress, problem } = usePoll({
+    // Only once the reply has finished: Kavi can call the work and this
+    // card in one step, and a check made before the work has started
+    // would read it as already over.
+    active: open && !busy,
+    key: idsKey,
+    load: async () => {
       const res = await assistantDraftProgress(
         identityId,
-        idsKey.split(',').filter(Boolean)
-      ).catch(() => null)
-      if (!live) return
-      if (res && !res.success) {
-        setProblem(res.error)
-        return
+        idsKey.split(',').filter(Boolean),
+        chatId
+      )
+      if (!res.success) return res
+      const now = Date.now()
+      const since = approvedSince.current
+      return {
+        ...res,
+        ideas: res.ideas.map(idea => {
+          if (idea.status !== 'approved' || idea.error) {
+            since.delete(idea.id)
+            return idea
+          }
+          const first = since.get(idea.id) ?? now
+          since.set(idea.id, first)
+          return { ...idea, approvedForMs: now - first }
+        })
       }
-      if (res?.success) {
-        setProgress(res)
-        if (res.ideas.every(idea => idea.status !== 'drafting')) return
-      }
-      timer = setTimeout(check, POLL_MS)
-    }
-    void check()
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [open, done, identityId, idsKey])
+    },
+    done: res => draftProgressSettled(res.ideas),
+    everyMs: FAST_POLL_MS
+  })
+  const done =
+    progress !== undefined && draftProgressSettled(progress.ideas)
 
+  const written = progress?.posts.slice(0, 40) ?? []
+  const flagged = written.filter(p => p.problems.length > 0)
+  const answer = (fix: string[]) => {
+    if (!progress || answered.current) return
+    answered.current = true
+    onOutput(part.toolCallId, 'waitForPosts', writingResult(progress, idsKey, fix))
+  }
+
+  // Nothing to decide: every post passed the checks, or none was written.
   useEffect(() => {
     if (!open || busy || !done || answered.current || !progress) return
+    if (progress.posts.slice(0, 40).some(p => p.problems.length > 0)) return
     answered.current = true
-    const found = new Map(progress.ideas.map(idea => [idea.id, idea]))
-    onOutput(part.toolCallId, 'waitForPosts', {
-      posts: progress.posts.slice(0, 40),
-      failed: idsKey
-        .split(',')
-        .filter(Boolean)
-        .filter(id => !progress.posts.some(p => p.ideaId === id))
-        .map(id => ({
-          ideaId: id,
-          error:
-            found.get(id)?.error ??
-            (found.has(id)
-              ? 'It could not be written.'
-              : 'This idea was not found.')
-        }))
-    })
+    onOutput(part.toolCallId, 'waitForPosts', writingResult(progress, idsKey, []))
   }, [open, busy, done, progress, idsKey, onOutput, part.toolCallId])
 
   if (part.state === 'input-streaming')
@@ -111,43 +158,29 @@ export function DraftProgressCard({
       p => record(p) as unknown as WrittenPost
     )
     const failed = Array.isArray(output.failed) ? output.failed.length : 0
+    const fixing = fixSummary(strings(output.fix))
     return (
-      <div className="space-y-1">
+      <div>
         <Line
           icon={posts.length ? Check : AlertCircle}
           tone={posts.length ? 'done' : 'error'}
         >
           {posts.length === 0
             ? 'No post could be written.'
-            : `${posts.length} ${posts.length === 1 ? 'post' : 'posts'} written${failed ? `; ${failed} ${failed === 1 ? 'idea' : 'ideas'} could not be written` : ''}`}
+            : `${plural(posts.length, 'post')} written${failed ? `; ${plural(failed, 'idea')} could not be written` : ''}`}
+          {fixing && ` · ${fixing}`}
         </Line>
-        {posts.length > 0 && (
-          <ul className="border-border ml-1.5 space-y-1 border-l pl-3 text-xs">
-            {posts.map(p => (
-              <li
-                key={p.postId}
-                className="flex min-w-0 items-baseline gap-1.5"
-              >
-                <FileText
-                  aria-hidden
-                  className="text-muted h-3 w-3 shrink-0 self-center"
-                />
-                <Link
-                  href={`/posts/${p.postId}`}
-                  className="text-brand-strong min-w-0 truncate hover:underline"
-                >
-                  {text(p.format)}: {text(p.opening)}
-                </Link>
-                {Array.isArray(p.problems) && p.problems.length > 0 && (
-                  <span className="shrink-0 text-amber-700 dark:text-amber-300">
-                    {p.problems.length}{' '}
-                    {p.problems.length === 1 ? 'problem' : 'problems'}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        <PostLinks
+          posts={posts.map(p => {
+            const problems = Array.isArray(p.problems) ? p.problems.length : 0
+            return {
+              postId: p.postId,
+              label: `${text(p.format)}: ${text(p.opening)}`,
+              note: problems ? plural(problems, 'problem') : 'Passes checks',
+              noteTone: problems ? 'warning' : 'success'
+            }
+          })}
+        />
       </div>
     )
   }
@@ -161,22 +194,59 @@ export function DraftProgressCard({
       </Line>
     )
 
+  if (done && flagged.length > 0)
+    return (
+      <FixChoice
+        title={`${plural(written.length, 'post')} written`}
+        posts={flagged.map(p => ({
+          postId: p.postId,
+          label: `${p.format}: ${p.opening}`,
+          problems: p.problems
+        }))}
+        passing={written.length - flagged.length}
+        busy={busy}
+        onAnswer={answer}
+      />
+    )
+
   const finished = progress
-    ? progress.ideas.filter(idea => idea.status !== 'drafting').length
+    ? progress.ideas.filter(draftIdeaSettled).length
     : 0
+  const total = progress?.ideas.length ?? ideaIds.length
+  const stages = progress?.writing ?? []
+  const stillDrafting = progress
+    ? progress.ideas.some(idea => idea.status === 'drafting')
+    : false
+  // A post shows up in `writing` once its first call ends (the text).
+  const now =
+    stages.length > 0
+      ? stagesLine(stages)
+      : stillDrafting
+        ? 'writing the text'
+        : null
   return (
-    <Card label="Writing posts">
-      <p className="text-foreground flex items-center gap-1.5 font-medium">
-        <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />
-        Writing posts
-        {progress
-          ? `: ${finished} of ${progress.ideas.length} ${progress.ideas.length === 1 ? 'idea' : 'ideas'} done`
-          : '…'}
-      </p>
-      <p className="text-muted mt-1">
-        Each post is written from its idea and checked against the
-        platform&apos;s rules. This takes a minute or two per idea.
-      </p>
+    <Card
+      label="Writing posts"
+      icon={PenLine}
+      title="Writing posts"
+      subtitle="Each post is written from its idea and checked against the platform's rules. This takes a minute or two per idea."
+      status={
+        <StatusChip tone="brand" spinning>
+          {progress ? `${finished} of ${plural(total, 'idea')}` : 'Starting'}
+        </StatusChip>
+      }
+    >
+      <ProgressBar
+        value={finished}
+        max={Math.max(total, 1)}
+        indeterminate={!progress || finished === 0}
+        label="How many ideas are written"
+      />
+      {now && (
+        <p className="text-muted mt-2 text-xs" aria-live="polite">
+          Now: {now}
+        </p>
+      )}
     </Card>
   )
 }

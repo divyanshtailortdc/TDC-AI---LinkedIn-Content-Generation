@@ -92,7 +92,8 @@ export function AiDraftingStatus({
           </p>
           <p className="mt-0.5 text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
             This can take a moment for multiple ideas — grounded copy, voice matching and platform
-            checks all run before a post is ready to review.
+            checks all run before a post is ready to review. It keeps going if you leave this
+            page.
           </p>
 
           <ul className="mt-3 space-y-1.5">

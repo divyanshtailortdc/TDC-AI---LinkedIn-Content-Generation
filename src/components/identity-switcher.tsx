@@ -7,7 +7,7 @@ import { cn } from '@/lib/cn'
 import { IDENTITIES_PATH, NEW_IDENTITY_PATH } from '@/lib/identity-path'
 import { pathAfterSwitch } from '@/lib/identity-switch-path'
 import { Check, ChevronsUpDown, Loader2, Plus, Settings2 } from 'lucide-react'
-import Link from 'next/link'
+import { IntentLink } from '@/components/intent-link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useRef, useState, useTransition } from 'react'
 
@@ -223,7 +223,7 @@ export function IdentitySwitcher({
           })}
         </div>
         <div role="separator" className="bg-border mx-1 my-1.5 h-px" />
-        <Link
+        <IntentLink
           href={NEW_IDENTITY_PATH}
           role="menuitem"
           onClick={close}
@@ -231,8 +231,8 @@ export function IdentitySwitcher({
         >
           <Plus aria-hidden className="text-muted h-4 w-4" />
           New identity
-        </Link>
-        <Link
+        </IntentLink>
+        <IntentLink
           href={IDENTITIES_PATH}
           role="menuitem"
           onClick={close}
@@ -240,7 +240,7 @@ export function IdentitySwitcher({
         >
           <Settings2 aria-hidden className="text-muted h-4 w-4" />
           Manage identities
-        </Link>
+        </IntentLink>
       </div>
     </div>
   )

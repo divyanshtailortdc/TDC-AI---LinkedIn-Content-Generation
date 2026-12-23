@@ -1,6 +1,18 @@
 /** Run statuses where the pipeline is still working and the row will change on its own. */
 export const ACTIVE_RUN_STATUSES = ['queued', 'running', 'researching', 'ideating']
 
+/** Why a run failed when it wrote ideas but none passed the checks. */
+export const NO_IDEAS_RUN_REASON = 'No idea survived grounding and novelty checks'
+export const NO_IDEAS_RUN_ERROR = `${NO_IDEAS_RUN_REASON}. Add knowledge base sources or relax the research policy, then run again.`
+
+/**
+ * Whether a failed run's error says it found no ideas worth keeping, not
+ * that something broke: the assistant offers what to try next instead of
+ * reporting a failure.
+ */
+export const isNoIdeasRunError = (error: string | null | undefined) =>
+  Boolean(error?.startsWith(NO_IDEAS_RUN_REASON))
+
 /** What a run is once some of its ideas have been drafted. */
 export type DraftingRunStatus =
   | 'drafting'

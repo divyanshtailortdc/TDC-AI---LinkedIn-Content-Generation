@@ -193,7 +193,7 @@ export function NewBlogForm({
     options.aiAvailable && hasTopic && !caseMissing && !videoBusy && !pending
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         breadcrumbs={[{ label: 'Blogs & Articles', href: '/blogs' }]}
         title="New blog or article"

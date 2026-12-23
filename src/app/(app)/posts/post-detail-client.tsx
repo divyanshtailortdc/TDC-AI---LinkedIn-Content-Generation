@@ -2449,7 +2449,7 @@ export function PostDetailClient({
           With two columns, each card scrolls on its own inside the screen's
           height, so no card runs past the bottom of the screen. */}
       <div className="bg-surface-hover/30 @container flex min-h-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 sm:px-6 @3xl:overflow-hidden">
+        <div className="clear-help-button flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 sm:px-6 @3xl:overflow-hidden @3xl:after:hidden">
           {statusStrip}
           {/* The idea's versions (LinkedIn, X…), and Add a version */}
           <IdeaVersions
@@ -2796,7 +2796,9 @@ export function PostDetailClient({
                   )}
               </div>
 
-              <div className="min-h-0 @3xl:overflow-y-auto">
+              {/* Its scrolling end clears the round help button over this
+                  corner (globals.css), once the columns scroll on their own. */}
+              <div className="clear-help-button min-h-0 after:hidden @3xl:overflow-y-auto @3xl:after:block">
                 {/* Zoom viewer — portals to <body>, so its position here is irrelevant */}
                 {isImageZoomOpen && activePost.media?.imageUrl && (
                   <ImageLightbox

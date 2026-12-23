@@ -8,7 +8,7 @@ import Link from 'next/link'
  */
 export function NoIdentity({ title }: { title: string }) {
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader title={title} />
       <div className="flex flex-1 items-center justify-center p-8">
         <div className="border-border bg-surface max-w-sm rounded-2xl border-2 border-dashed p-10 text-center">

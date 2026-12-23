@@ -1,7 +1,8 @@
 import { requireIdentityId } from '@/lib/identity'
 import { getSessionUser } from '@/lib/session'
 import { isUuid } from '~/lib/ids'
-import { loadMediaImageUrl } from '~/lib/media/media-image'
+import { viewableImageUrl } from '~/lib/media/image-store'
+import { loadMediaImageValue, thumbnailUrlOf } from '~/lib/media/media-image'
 import { publicErrorMessage } from '@/lib/public-error'
 
 /**
@@ -32,12 +33,14 @@ export async function GET(
   }
 
   try {
-    const imageUrl = await loadMediaImageUrl(accountId, id)
-    if (!imageUrl) return fail(404, 'Image not found')
+    const value = await loadMediaImageValue(accountId, id)
+    if (!value) return fail(404, 'Image not found')
+    const imageUrl = await viewableImageUrl(value)
     // A signed link expires, and the page keeps the one it got; nothing to
-    // cache here.
+    // cache here. thumbUrl is the small copy Posts cards show (null when the
+    // image is a link to another site).
     return Response.json(
-      { success: true, imageUrl },
+      { success: true, imageUrl, thumbUrl: thumbnailUrlOf(id, value) },
       { headers: { 'Cache-Control': 'private, no-store' } }
     )
   } catch (err: any) {

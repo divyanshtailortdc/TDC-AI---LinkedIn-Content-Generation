@@ -83,26 +83,14 @@ const SHOTS = [
   {
     name: 'dashboard',
     path: '/',
-    keep: ['onboarding'],
-    // The getting-started checklist is taller than the usual window.
-    height: 1400,
-    targets: async page => {
-      // The getting-started checklist when the onboarding guide is on; the
-      // identity card's setup checklist otherwise.
-      const onboarding = page.locator('section[aria-labelledby="onboarding-title"]')
-      if (await onboarding.count()) return [onboarding]
-      return [page.getByText('Setup checklist', { exact: true }).locator('xpath=../..')]
-    },
-    context: async page => {
-      const onboarding = page.locator('section[aria-labelledby="onboarding-title"]')
-      if (await onboarding.count()) return []
-      return [page.getByRole('heading', { name: 'Your identity' }).locator('xpath=..')]
-    }
+    header: true,
+    // What waits on the user, with the title above it.
+    targets: page => [page.locator('section[aria-labelledby="needs-you-heading"]')]
   },
   {
     name: 'dashboard-usage',
     path: '/',
-    header: true,
+    height: 1600,
     targets: page => [page.getByRole('heading', { name: 'Token usage' }).locator('xpath=../..')]
   },
   {

@@ -11,7 +11,7 @@ function Bar({ className = '' }: { className?: string }) {
 /** The Schedule page's shape while it loads: month bar, figures, calendar. */
 export default function Loading() {
   return (
-    <div role="status" aria-label="Loading" className="flex h-[calc(100vh-4rem)] flex-col">
+    <div role="status" aria-label="Loading" className="flex min-h-0 flex-1 flex-col">
       <AppHeaderBar>
         <div className="min-w-0 flex-1 space-y-2">
           <Bar className="h-6 w-48" />

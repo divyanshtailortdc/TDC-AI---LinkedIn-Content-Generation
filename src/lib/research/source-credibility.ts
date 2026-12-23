@@ -33,6 +33,68 @@ export type SourceTier = (typeof SOURCE_TIERS)[number]
 /** What a piece of research is for: a fact, the news, a trend, or what people say. */
 export type SignalKind = 'background' | 'news' | 'trend' | 'conversation'
 
+/**
+ * Where a fact from a file the user attached in Kavi comes from
+ * (src/lib/ai/skills/file-ideation): kept on the idea's evidence.
+ */
+export type EvidenceFile = {
+  /** The file's name as it was attached. */
+  name: string
+  /** The PDF page its quote is on. */
+  page?: number
+  /** The author's own document, so its facts are theirs; else someone else's (a report, an article). */
+  own: boolean
+  /** Its quote was found in the file's text. False for an image or a scanned PDF: the AI read it, nothing checked it. */
+  checked: boolean
+}
+
+/** The files an idea's facts come from, and how many of those facts nothing could check. */
+export function fileSourcesOf(
+  evidence: ReadonlyArray<{ file?: EvidenceFile }> | null | undefined
+): { files: string[]; unchecked: number } {
+  const facts = (evidence ?? []).flatMap(e => (e.file ? [e.file] : []))
+  return {
+    files: [...new Set(facts.map(f => f.name))],
+    unchecked: facts.filter(f => !f.checked).length
+  }
+}
+
+/** A fact an idea takes from a file, as the pick card shows it. */
+export interface FileFact {
+  claim: string
+  quote: string
+  file: string
+  page: number | null
+  checked: boolean
+}
+
+/** Most facts one idea shows on the pick card. */
+const MAX_FILE_FACTS = 8
+
+/** The facts an idea takes from files, with where each comes from. */
+export function fileFactsOf(
+  evidence:
+    | ReadonlyArray<{ claim?: string; quote?: string; file?: EvidenceFile }>
+    | null
+    | undefined
+): FileFact[] {
+  return (evidence ?? [])
+    .flatMap(e =>
+      e.file
+        ? [
+            {
+              claim: (e.claim ?? '').slice(0, 400),
+              quote: (e.quote ?? '').slice(0, 400),
+              file: e.file.name,
+              page: e.file.page ?? null,
+              checked: e.file.checked
+            }
+          ]
+        : []
+    )
+    .slice(0, MAX_FILE_FACTS)
+}
+
 export type SourceRating = {
   tier: SourceTier
   /** 0-100: how far the source can be trusted for a fact. */

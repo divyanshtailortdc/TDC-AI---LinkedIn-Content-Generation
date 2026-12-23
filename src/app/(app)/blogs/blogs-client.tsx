@@ -131,7 +131,7 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
   }
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Blogs & Articles"
         description="Long-form, SEO-ready pieces for your own website"
@@ -153,7 +153,7 @@ export function BlogsClient({ blogs }: { blogs: BlogListItem[] }) {
           </div>
         }
       />
-      <div className="bg-background flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button bg-background flex-1 overflow-y-auto p-4 sm:p-6">
         {remainingBlogs.length === 0 ? (
           <EmptyState />
         ) : (

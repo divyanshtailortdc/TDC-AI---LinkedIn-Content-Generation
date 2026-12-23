@@ -2,7 +2,7 @@ import 'server-only'
 
 import { db } from '@/db'
 import { runsTable } from '@/db/schema'
-import { FORMAT_IDS, formatOf, FORMATS } from '@/lib/formats'
+import { FORMAT_IDS, formatOf, FORMATS, isFormatId } from '@/lib/formats'
 import { PLATFORM_IDS } from '@/lib/platforms'
 import { postFullText } from '@/lib/post-text'
 import { publicErrorMessage } from '@/lib/public-error'
@@ -31,29 +31,56 @@ import { listSkills } from '@/lib/skill-library/server'
 import { tool, type ToolSet } from 'ai'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
+import { modelIdSchema } from '@/lib/ids'
 import { RunInProgressError } from '~/jobs/run-guard'
-import { ASSISTANT_SKILLS, skillOfTool } from './skills'
+import type { ActionLog } from './actions'
+import {
+  choosePosts,
+  chosenTime,
+  decodeApprovalChoices,
+  decodeRewriteChoice,
+  decodeRunChoices
+} from './approval-choices'
+import { CHAT_FILE_LIMITS } from './chat-files'
+import {
+  chooseChatFiles,
+  ideasFromChatFiles,
+  type ChatFileAccess
+} from './file-ideas'
+import type { RewriteApprovals } from './rewrite-approvals'
+import { loadedSkill } from './skills'
 import {
   ASSISTANT_SKILL_IDS,
+  MAX_BATCH_POSTS,
   MAX_PICKED_IDEAS,
-  skillRefusal,
   type AssistantSkillId
-} from './tool-names'
+} from './tool-registry'
 import { localDateTime } from './when'
 
 /**
- * Robin's tools for the content pipeline (the steps are in ./skills.ts).
+ * Kavi's tools for the content pipeline (the steps are in ./skills.ts).
  * Each calls the same service the app's pages call (src/lib/services), for
- * the identity the chat was opened for; no tool takes an identity id.
+ * the identity the chat was opened for; no tool takes an identity id. The
+ * skill gate and the action log are around every tool (./tool-guard.ts).
  *
- * - The work that takes minutes (an idea run, writing posts) starts in the
- *   background once the reply is sent (`schedule`); two tools the browser
- *   answers (pickIdeas, waitForPosts) show its progress as a card and hand
- *   back what the user picked, or the finished posts.
- * - writePosts writes only ideas the user picked on a pick card.
- * - approvePost and publishPost run only after the user approves them in the
- *   chat (toolApproval in ./agent.ts); the card shows the post from the
- *   server, not from anything the model wrote.
+ * - The work that takes minutes (an idea run, writing posts, rewriting a
+ *   post) starts in the background once the reply is sent (`schedule`);
+ *   tools the browser answers (pickIdeas, waitForPosts, waitForRevisions)
+ *   show its progress as a card and hand back what the user picked, or the
+ *   finished posts.
+ * - Kavi suggests; the user picks. startIdeaRun and ideasFromFile run only
+ *   after the user approves them on the find-ideas card, with the goals,
+ *   platform and skills ticked there, not the ones Kavi suggested.
+ * - writePosts writes only a pick the user made on a pick card: those ideas,
+ *   in those formats, with those skills (read back from the action log).
+ * - revisePost runs only after the user approves it: on its own card, or on
+ *   an earlier one (Fix these, Change it; ./rewrite-approvals.ts), and then
+ *   with what the user approved, not with Kavi's words.
+ * - approvePosts and publishPosts run only after the user approves them in
+ *   the chat (toolApproval in ./agent.ts); the card shows the posts from the
+ *   server, not from anything the model wrote, and the user can leave posts
+ *   out of what runs or change their times (./approval-choices.ts), never
+ *   add any.
  */
 
 export interface ContentToolContext {
@@ -64,11 +91,19 @@ export interface ContentToolContext {
   loadedSkills: Set<AssistantSkillId>
   /** Ideas the user picked on a pick card in this chat. */
   pickedIdeaIds: ReadonlySet<string>
-  /** Starts work once the reply has been sent (a run, drafting). */
+  /** Starts work once the reply has been sent (a run, drafting, a rewrite). */
   schedule: BackgroundScheduler
+  /** Where a background rewrite records how it ended. */
+  actions: ActionLog
+  /** The reason the user gave with each approval answered in this turn, by call id. */
+  approvalReasons: ReadonlyMap<string, string | undefined>
+  /** The files attached in this chat; absent outside a chat. */
+  chatFiles?: ChatFileAccess
+  /** Rewrites the user already said yes to on a card this turn. */
+  rewrites?: RewriteApprovals
 }
 
-const uuid = z.string().uuid()
+const uuid = modelIdSchema()
 const formatId = z.enum(FORMAT_IDS)
 
 /**
@@ -105,33 +140,48 @@ const formatLabel = (id: string | null | undefined) =>
 
 type Finding = { severity: string; passed: boolean; message: string }
 
+/**
+ * At most this many problems per post, each at most this long: what the
+ * browser hands back for waitForPosts and waitForRevisions must fit their
+ * outputSchema, or the server refuses the card's answer and the chat stops.
+ */
+const MAX_PROBLEMS = 30
+const MAX_PROBLEM_CHARS = 500
+
 /** What the app's checks still find wrong with a post: the blocking findings. */
 export function problemsOf(findings: Finding[]): string[] {
   return findings
     .filter(f => f.severity === 'error' && !f.passed)
-    .map(f => f.message)
+    .slice(0, MAX_PROBLEMS)
+    .map(f =>
+      f.message.length > MAX_PROBLEM_CHARS
+        ? `${f.message.slice(0, MAX_PROBLEM_CHARS - 1)}…`
+        : f.message
+    )
+}
+
+/** The words for a failure the model can pass on; anything else is logged. */
+function problemOf(toolName: string, err: unknown): string {
+  const message = publicErrorMessage(err, PROBLEM_FALLBACK)
+  if (message === PROBLEM_FALLBACK)
+    console.error(`Kavi's ${toolName} failed:`, err)
+  return message
 }
 
 /**
- * A tool's work, refused until its skill is loaded. A user-facing error from
- * a service ("Turn on X posts first", a spending limit) goes back to the
- * model as text; anything about the server's workings is logged instead.
+ * A tool's work, with its failures as text for the model: a user-facing
+ * error from a service ("Turn on X posts first", a spending limit) goes back
+ * as it is; anything about the server's workings is logged instead.
  */
-export function gated<I, O>(
-  loadedSkills: ReadonlySet<AssistantSkillId>,
+export function safely<I, O>(
   toolName: string,
-  work: (input: I) => Promise<O>
-): (input: I) => Promise<O | { error: string }> {
-  const skill = skillOfTool(toolName)
-  return async input => {
-    if (skill && !loadedSkills.has(skill)) return skillRefusal(skill)
+  work: (input: I, call: { toolCallId: string }) => Promise<O>
+): (input: I, call: { toolCallId: string }) => Promise<O | { error: string }> {
+  return async (input, call) => {
     try {
-      return await work(input)
+      return await work(input, call)
     } catch (err) {
-      const message = publicErrorMessage(err, PROBLEM_FALLBACK)
-      if (message === PROBLEM_FALLBACK)
-        console.error(`Robin's ${toolName} failed:`, err)
-      return { error: message }
+      return { error: problemOf(toolName, err) }
     }
   }
 }
@@ -164,11 +214,57 @@ function publishOutcome(result: PublishResult) {
   }
 }
 
+/** What the checks still find in a post, read again after a rewrite. */
+async function revisionResult(actor: ActorContext, postId: string) {
+  const post = await getPostDetailForActor(actor, postId)
+  if (!post) throw new Error('Post not found.')
+  return {
+    postId,
+    opening: post.hook.slice(0, 300),
+    problems: problemsOf(post.lintFindings)
+  }
+}
+
+/** The choices that came with this call's approval; null when they cannot be read. */
+const choicesFor = (ctx: ContentToolContext, toolCallId: string) =>
+  decodeApprovalChoices(ctx.approvalReasons.get(toolCallId))
+
+const UNREADABLE_CHOICES =
+  'The choices on the card could not be read, so nothing was done. Ask again.'
+
+/** What the model does when a file gave no ideas: offer, not apologise. */
+const NO_IDEAS_NEXT =
+  'Not an error. Do not call pickIdeas. Say in one sentence why no ideas came out, then offer what to try: another file, or what the posts should be about.'
+
+const uniquePosts = (ids: string[]) => new Set(ids).size === ids.length
+
+/** The goals the user ticked that are this identity's active goals. */
+async function ownActiveGoals(accountId: string, ids: string[]) {
+  if (ids.length === 0) return []
+  const active = new Set(
+    (await listIdentityGoals(accountId)).filter(g => g.isActive).map(g => g.id)
+  )
+  return [...new Set(ids)].filter(id => active.has(id))
+}
+
+/** The rewriter's limit on an instruction (regeneratePostForActor). */
+const MAX_INSTRUCTION_CHARS = 1000
+
+/** "Fix these problems", from what the checks find now, not from Kavi. */
+export function fixInstruction(problems: string[]): string {
+  const said = `Fix these problems: ${problems.map(p => `"${p}"`).join('; ')}`
+  return said.length > MAX_INSTRUCTION_CHARS
+    ? `${said.slice(0, MAX_INSTRUCTION_CHARS - 1)}…`
+    : said
+}
+
+/** Skills the user ticked on a card, added to the always-on ones; none: the default. */
+const tickedSkills = (accountId: string, ids: string[]) =>
+  skillChoiceOf(accountId, ids.length > 0 ? ids : undefined)
+
 export function contentTools(ctx: ContentToolContext): ToolSet {
   const { actor } = ctx
   const accountId = actor.accountId
-  const gate = <I, O>(name: string, work: (input: I) => Promise<O>) =>
-    gated(ctx.loadedSkills, name, work)
 
   return {
     loadSkill: tool({
@@ -177,11 +273,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       inputSchema: z.object({ skill: z.enum(ASSISTANT_SKILL_IDS) }),
       execute: async ({ skill }) => {
         ctx.loadedSkills.add(skill)
-        return {
-          skill,
-          instructions: ASSISTANT_SKILLS[skill].instructions,
-          tools: ASSISTANT_SKILLS[skill].tools
-        }
+        return loadedSkill(skill)
       }
     }),
 
@@ -189,7 +281,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       description:
         "List the identity's goals: what its posts are for. Runs use active goals.",
       inputSchema: z.object({}),
-      execute: gate('listGoals', async () => ({
+      execute: safely('listGoals', async () => ({
         goals: (await listIdentityGoals(accountId)).map(g => ({
           goalId: g.id,
           title: g.title,
@@ -205,7 +297,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       description:
         "List the identity's skills: its own rules for the AI, used when writing ideas, posts, carousels, video scripts, images or blogs. alwaysOn skills apply by themselves; the others only when passed as skillIds.",
       inputSchema: z.object({}),
-      execute: gate('listSkills', async () => ({
+      execute: safely('listSkills', async () => ({
         skills: (await listSkills(accountId))
           .filter(s => s.active)
           .map(s => ({
@@ -232,7 +324,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .default('all'),
         runId: uuid.optional()
       }),
-      execute: gate('listIdeas', async ({ status, runId }) => {
+      execute: safely('listIdeas', async ({ status, runId }) => {
         const { ideas } = await listIdeasForIdentity(accountId, {
           status,
           runId,
@@ -261,7 +353,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .default('all'),
         platform: z.enum(PLATFORM_IDS).optional()
       }),
-      execute: gate('listPosts', async ({ status, platform }) => ({
+      execute: safely('listPosts', async ({ status, platform }) => ({
         posts: (
           await listPostsSummaryForIdentity(accountId, {
             status,
@@ -283,7 +375,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       description:
         'Read one post: its text, status, the problems the checks found, and whether it is scheduled or published.',
       inputSchema: z.object({ postId: uuid }),
-      execute: gate('getPost', async ({ postId }) => {
+      execute: safely('getPost', async ({ postId }) => {
         const post = await getPostDetailForActor(actor, postId)
         if (!post) return { error: 'Post not found.' }
         return {
@@ -307,27 +399,45 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
 
     startIdeaRun: tool({
       description:
-        'Start an idea run: research and idea writing for the chosen goals, in the background for a few minutes. Then call pickIdeas with its runId.',
+        'Start an idea run: research and idea writing, in the background for a few minutes. The app first shows the user a card with their goals, platforms and skills, with yours marked as suggestions; they tick what to use, and it starts only when they click. Then call pickIdeas with its runId.',
       inputSchema: z.object({
-        goalIds: z.array(uuid).min(1).max(5),
+        goalIds: z
+          .array(uuid)
+          .max(5)
+          .optional()
+          .describe(
+            'Goals from listGoals that fit the request, suggested on the card. The user ticks the goals to use.'
+          ),
         platform: z
           .enum(PLATFORM_IDS)
           .optional()
           .describe('Only when the user names one platform'),
         skillIds: skillIdsInput
       }),
-      execute: gate('startIdeaRun', async ({ goalIds, platform, skillIds }) => {
+      execute: safely('startIdeaRun', async (_input, { toolCallId }) => {
+        // What the user ticked on the card, not what Kavi suggested.
+        const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
+        if (!choices) return { error: UNREADABLE_CHOICES }
+        const goalIds = await ownActiveGoals(accountId, choices.goalIds)
+        if (goalIds.length === 0)
+          return {
+            error:
+              'None of the goals ticked is an active goal, so no run was started.'
+          }
         try {
           const run = await startRunForIdentity(
             { accountId },
             goalIds,
-            platform ?? null,
+            choices.platform,
             ctx.schedule,
-            await skillChoiceOf(accountId, skillIds)
+            await tickedSkills(accountId, choices.skillIds)
           )
           return {
             runId: run.id,
-            status: 'Started. The pick card shows its progress.'
+            goalIds,
+            platform: choices.platform ?? 'every platform',
+            status:
+              'Started with what the user ticked. The pick card shows its progress.'
           }
         } catch (err) {
           if (!(err instanceof RunInProgressError)) throw err
@@ -340,11 +450,100 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       })
     }),
 
+    ideasFromFile: tool({
+      description:
+        'Make ideas for posts from files the user attached in this chat (PDFs, images): it reads them and saves ideas whose facts are quoted from them. The app first shows the user a card with the files, their goals and platforms (yours marked as suggestions) and how many ideas; it reads only when they click, with what they ticked. Takes up to a minute. Then call pickIdeas with the ideaIds it returns: the pick card shows each idea\'s facts.',
+      inputSchema: z.object({
+        files: z
+          .array(z.string().min(1).max(200))
+          .min(1)
+          .max(CHAT_FILE_LIMITS.perMessage)
+          .optional()
+          .describe(
+            'The names of the attached files to use, exactly as attached. Leave out for the files on the newest message that has files.'
+          ),
+        count: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_PICKED_IDEAS)
+          .default(3)
+          .describe('How many posts the user asked for; 3 if they did not say'),
+        goalIds: z
+          .array(uuid)
+          .min(1)
+          .max(5)
+          .optional()
+          .describe(
+            'Goals from listGoals that fit the request, suggested on the card. Leave out when none fits. The user ticks the goals, or none.'
+          ),
+        platform: z
+          .enum(PLATFORM_IDS)
+          .optional()
+          .describe('Only when the user names one platform'),
+        request: z
+          .string()
+          .max(500)
+          .default('')
+          .describe(
+            'What the user asked the posts to be about or do, in their words. Empty when they only asked for posts from the file.'
+          ),
+        skillIds: skillIdsInput
+      }),
+      execute: safely(
+        'ideasFromFile',
+        async ({ files, count, request }, { toolCallId }) => {
+          // What the user ticked on the card, not what Kavi suggested.
+          const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
+          if (!choices) return { error: UNREADABLE_CHOICES }
+          if (!ctx.chatFiles)
+            return { error: 'Files can only be read in a chat.' }
+          const chosen = chooseChatFiles(ctx.chatFiles, files)
+          if ('error' in chosen) return chosen
+          const goalIds = await ownActiveGoals(accountId, choices.goalIds)
+          if (choices.goalIds.length > 0 && goalIds.length === 0)
+            return {
+              error: 'None of the goals ticked is an active goal, so the file was not read.'
+            }
+          const result = await ideasFromChatFiles({
+            actor,
+            files: chosen,
+            read: ctx.chatFiles.read,
+            count: choices.count ?? count,
+            goalIds,
+            platform: choices.platform ?? undefined,
+            request,
+            skills: await tickedSkills(accountId, choices.skillIds)
+          })
+          if ('error' in result) return result
+          if ('noIdeas' in result)
+            return { noIdeas: result.noIdeas, next: NO_IDEAS_NEXT }
+          const unchecked = result.ideas.some(i => i.unchecked > 0)
+          return {
+            ideaIds: result.ideas.map(i => i.ideaId),
+            ideas: result.ideas,
+            ...(result.dropped > 0
+              ? {
+                  dropped: `${result.dropped} more ${result.dropped === 1 ? 'idea was' : 'ideas were'} left out: their facts could not be found in the file.`
+                }
+              : {}),
+            ...(unchecked
+              ? {
+                  unchecked:
+                    'Some facts were read from an image or a scanned page, so they could not be checked against the file; the pick card marks them. Tell the user to check those figures.'
+                }
+              : {}),
+            next: 'Call pickIdeas with these ideaIds.'
+          }
+        }
+      )
+    }),
+
     // Answered by the browser: a card waits for the run, then the user
     // ticks the ideas and formats to write.
     pickIdeas: tool({
       description:
-        'Show the user ideas to pick from, as a card in the chat; they tick the ideas to write and the formats. Give runId (the card waits for the run to finish) or ideaIds (existing ideas). Returns what they picked. Never pick for them.',
+        'Show the user ideas to pick from, as a card in the chat. Nothing is ticked for them: they tick the ideas, the formats and any skills you suggest, and can edit or reject an idea. Give runId (the card waits for the run to finish) or ideaIds (existing ideas). Returns what they picked, or noIdeas when there was nothing to pick (not an error). Never pick for them.',
       inputSchema: z
         .object({
           runId: uuid.optional(),
@@ -360,7 +559,14 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             .array(formatId)
             .max(6)
             .optional()
-            .describe('The post formats the user asked for')
+            .describe('The post formats the user asked for'),
+          skillIds: z
+            .array(uuid)
+            .max(30)
+            .optional()
+            .describe(
+              'Only when the user asked for particular skills: their skillIds from listSkills, shown on the card for the user to tick. The always-on skills apply anyway.'
+            )
         })
         .refine(
           v => Boolean(v.runId) !== Boolean(v.ideaIds),
@@ -369,27 +575,42 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
       outputSchema: z.union([
         z.object({
           ideaIds: z.array(uuid).max(MAX_PICKED_IDEAS),
-          formats: z.array(formatId).max(6)
+          formats: z.array(formatId).max(6),
+          /** Skills the user ticked, besides the always-on ones. */
+          skillIds: z.array(uuid).max(30).optional(),
+          /** Ideas the user edited or rejected on the card. */
+          edited: z.array(uuid).max(12).optional(),
+          rejected: z.array(uuid).max(12).optional()
         }),
+        /** Nothing to pick (the run's ideas all failed the checks): not an error. */
+        z.object({ noIdeas: z.string().max(500) }),
         z.object({ error: z.string().max(500) })
       ])
     }),
 
     writePosts: tool({
       description:
-        'Write posts for the ideas the user picked on the pick card, in the formats they picked. Runs in the background; then call waitForPosts.',
+        'Write posts for the ideas the user picked on a pick card: the app writes them in the formats and with the skills the user picked there. Runs in the background; then call waitForPosts.',
       inputSchema: z.object({
-        ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS),
-        formats: z.array(formatId).min(1).max(6),
-        skillIds: skillIdsInput
+        ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS)
       }),
-      execute: gate('writePosts', async ({ ideaIds, formats, skillIds }) => {
-        if (ideaIds.some(id => !ctx.pickedIdeaIds.has(id))) {
+      execute: safely('writePosts', async ({ ideaIds }) => {
+        // The user's pick, as the server recorded it: Kavi cannot change
+        // the formats or skills, or add an idea.
+        const pick = ideaIds.every(id => ctx.pickedIdeaIds.has(id))
+          ? (await ctx.actions.picks()).find(p =>
+              ideaIds.every(id => p.ideaIds.includes(id))
+            )
+          : undefined
+        if (!pick) {
           return {
             error:
-              'Posts are written only for ideas the user picked on a pick card. Call pickIdeas first.'
+              'Posts are written only for ideas the user picked together on a pick card. Call pickIdeas first.'
           }
         }
+        const formats = pick.formats.filter(isFormatId)
+        if (formats.length === 0)
+          return { error: 'No format was picked. Call pickIdeas again.' }
         // Proposed ideas become approved, as on the run's page; drafted
         // ones (a new format for an idea with posts) are left as they are.
         await approveManyIdeasForIdentity(accountId, ideaIds)
@@ -398,9 +619,9 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           {
             ideaIds,
             formats,
-            // Absent: each idea keeps its own skills (its run's).
-            ...(skillIds !== undefined && {
-              skillIds: await skillChoiceOf(accountId, skillIds)
+            // None ticked: each idea keeps its own skills (its run's).
+            ...(pick.skillIds.length > 0 && {
+              skillIds: await skillChoiceOf(accountId, pick.skillIds)
             }),
             strictAccountScope: true
           },
@@ -409,6 +630,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         if (!result.success) return { error: result.error }
         return {
           writing: result.queuedIds,
+          formats: formats.map(formatLabel),
           ...(result.note ? { note: result.note } : {})
         }
       })
@@ -418,7 +640,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     // posts with what the checks found.
     waitForPosts: tool({
       description:
-        'Wait for the posts writePosts started, as a card showing their progress. Returns each post with the problems the checks found, and any idea that could not be written.',
+        'Wait for the posts writePosts started, as a card showing their progress. Returns each post with the problems the checks found, any idea that could not be written, and fix: the posts the user chose to have fixed.',
       inputSchema: z.object({
         ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS)
       }),
@@ -436,75 +658,202 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .max(40),
         failed: z
           .array(z.object({ ideaId: uuid, error: z.string().max(500) }))
-          .max(MAX_PICKED_IDEAS)
+          .max(MAX_PICKED_IDEAS),
+        /** Posts the user chose to have fixed: call revisePost for each. */
+        fix: z.array(uuid).max(40).optional()
       })
     }),
 
     revisePost: tool({
       description:
-        "Rewrite a post with the app's writer, saying what to change: the checks' problems, or the user's words. The checks run again; returns the problems left. The post goes back to review.",
+        "Rewrite a post with the app's writer. For a post the user chose to fix (fix, on the writing or rewriting card) or asked to change on the approve card, leave instruction out: the app uses what they approved, with no second card. Any other rewrite shows the user a card with the post and your instruction, which they can edit, and runs only if they approve. Runs in the background; call it for every post to rewrite, then waitForRevisions with their postIds. The post goes back to review.",
       inputSchema: z.object({
         postId: uuid,
-        instruction: z.string().min(3).max(1000),
+        instruction: z
+          .string()
+          .min(3)
+          .max(MAX_INSTRUCTION_CHARS)
+          .optional()
+          .describe(
+            'What to change, for a rewrite the user asked for in the chat. Leave out for posts they chose to fix or change on a card.'
+          ),
         skillIds: skillIdsInput
       }),
-      execute: gate('revisePost', async ({ postId, instruction, skillIds }) => {
-        await regeneratePostForActor(
-          actor,
-          postId,
-          instruction,
-          'posts',
-          await skillChoiceOf(accountId, skillIds)
-        )
-        const post = await getPostDetailForActor(actor, postId)
-        if (!post) return { error: 'Post not found.' }
-        return {
-          postId,
-          opening: post.hook.slice(0, 300),
-          problems: problemsOf(post.lintFindings)
+      execute: safely(
+        'revisePost',
+        async ({ postId, instruction: suggested, skillIds }, { toolCallId }) => {
+          const post = await getPostDetailForActor(actor, postId)
+          if (!post) return { error: 'Post not found.' }
+          // What the user approved, not Kavi's words: the change they typed
+          // or "fix the problems" from an earlier card, else this call's
+          // card, as they left it.
+          let instruction: string
+          const earlier = ctx.rewrites?.forCall(toolCallId)
+          if (earlier) {
+            const problems = problemsOf(post.lintFindings)
+            if (!earlier.instruction && problems.length === 0)
+              return {
+                error:
+                  'The checks find no problems left in this post, so it was not rewritten.'
+              }
+            instruction = earlier.instruction ?? fixInstruction(problems)
+          } else {
+            const choice = decodeRewriteChoice(
+              ctx.approvalReasons.get(toolCallId)
+            )
+            if (!choice) return { error: UNREADABLE_CHOICES }
+            const chosen = choice.instruction ?? suggested
+            if (!chosen) return { error: 'Say what to change in the post.' }
+            instruction = chosen
+          }
+          const skills = await skillChoiceOf(accountId, skillIds)
+          ctx.schedule(async () => {
+            try {
+              await regeneratePostForActor(
+                actor,
+                postId,
+                instruction,
+                'posts',
+                skills
+              )
+              await ctx.actions.finish(toolCallId, {
+                result: await revisionResult(actor, postId)
+              })
+            } catch (err) {
+              await ctx.actions.finish(toolCallId, {
+                error: problemOf('revisePost', err)
+              })
+            }
+          })
+          return {
+            postId,
+            instruction,
+            status:
+              'Rewriting in the background. Call waitForRevisions with the postIds.'
+          }
         }
-      })
+      )
     }),
 
-    approvePost: tool({
+    // Answered by the browser: a card follows the rewrites and returns the
+    // posts with what the checks still find.
+    waitForRevisions: tool({
       description:
-        'Ask the user to approve a post. The app shows them the post and what the checks found, with Approve and Change it; it runs only if they approve. Declined with a reason: they want that changed.',
-      inputSchema: z.object({ postId: uuid }),
-      execute: gate('approvePost', async ({ postId }) => {
-        await approveDraftForIdentity(accountId, postId)
-        return { postId, status: 'approved' }
-      })
-    }),
-
-    publishPost: tool({
-      description:
-        'Publish an approved post now, or schedule it, through Buffer. The app shows the user the post, the account it goes out on and the time, with Approve; it runs only if they approve.',
+        'Wait for the rewrites revisePost started, as a card showing their progress. Returns each post with the problems the checks still find, any rewrite that failed, and fix: the posts the user chose to have fixed again.',
       inputSchema: z.object({
-        postId: uuid,
-        when: z
-          .string()
-          .max(20)
-          .describe(
-            '"now", or a date and time in the user\'s time zone as YYYY-MM-DDTHH:mm'
-          )
+        postIds: z.array(uuid).min(1).max(MAX_BATCH_POSTS)
       }),
-      execute: gate('publishPost', async ({ postId, when }) => {
-        if (when.trim().toLowerCase() === 'now') {
-          return publishOutcome(
-            await publishPostNowForActor(actor, postId, {
-              timezone: ctx.timezone
+      outputSchema: z.object({
+        posts: z
+          .array(
+            z.object({
+              postId: uuid,
+              opening: z.string().max(300),
+              problems: z.array(z.string().max(500)).max(30)
             })
           )
+          .max(MAX_BATCH_POSTS),
+        failed: z
+          .array(z.object({ postId: uuid, error: z.string().max(500) }))
+          .max(MAX_BATCH_POSTS),
+        /** Posts the user chose to have fixed again: call revisePost for each. */
+        fix: z.array(uuid).max(MAX_BATCH_POSTS).optional()
+      })
+    }),
+
+    approvePosts: tool({
+      description: `Ask the user to approve posts, on one card (at most ${MAX_BATCH_POSTS}). The app shows each post and what the checks found; the user approves, asks for a change or leaves out each one, and it runs only when they click. Returns the posts approved, the changes asked for (call revisePost for each, without an instruction: the app uses the user's words), and the posts left out.`,
+      inputSchema: z.object({
+        postIds: z
+          .array(uuid)
+          .min(1)
+          .max(MAX_BATCH_POSTS)
+          .refine(uniquePosts, 'Give each post once')
+      }),
+      execute: safely('approvePosts', async ({ postIds }, { toolCallId }) => {
+        const choices = choicesFor(ctx, toolCallId)
+        if (!choices) return { error: UNREADABLE_CHOICES }
+        const { run, skipped, changes } = choosePosts(postIds, choices)
+        // The changes typed on this card are rewrites the user asked for:
+        // revisePost runs them with their words, with no second card.
+        for (const change of changes)
+          ctx.rewrites?.allow({ postId: change.postId, instruction: change.request })
+        const approved: string[] = []
+        const failed: Array<{ postId: string; error: string }> = []
+        for (const postId of run) {
+          try {
+            await approveDraftForIdentity(accountId, postId)
+            approved.push(postId)
+          } catch (err) {
+            failed.push({ postId, error: problemOf('approvePosts', err) })
+          }
         }
-        const at = localDateTime(when, ctx.timezone)
-        if (!at)
-          return { error: 'Give the time as YYYY-MM-DDTHH:mm, or "now".' }
-        return publishOutcome(
-          await schedulePostForActor(actor, postId, at.toISOString(), {
-            timezone: ctx.timezone
-          })
+        return {
+          approved,
+          changes,
+          skipped,
+          ...(failed.length > 0 ? { failed } : {})
+        }
+      })
+    }),
+
+    publishPosts: tool({
+      description: `Publish approved posts now, or schedule them, through the identity's publishing service, on one card (at most ${MAX_BATCH_POSTS}). The app shows each post, the account it goes out on and your time as a suggestion, with Approve; the user can change a time or leave posts out, and it runs only when they click, with their times. Returns what happened to each post.`,
+      inputSchema: z.object({
+        posts: z
+          .array(
+            z.object({
+              postId: uuid,
+              when: z
+                .string()
+                .max(20)
+                .describe(
+                  '"now", or a date and time in the user\'s time zone as YYYY-MM-DDTHH:mm'
+                )
+            })
+          )
+          .min(1)
+          .max(MAX_BATCH_POSTS)
+          .refine(
+            posts => uniquePosts(posts.map(p => p.postId)),
+            'Give each post once'
+          )
+      }),
+      execute: safely('publishPosts', async ({ posts }, { toolCallId }) => {
+        const choices = choicesFor(ctx, toolCallId)
+        if (!choices) return { error: UNREADABLE_CHOICES }
+        const { run, skipped } = choosePosts(
+          posts.map(p => p.postId),
+          choices
         )
+        const results = []
+        for (const { postId, when } of posts) {
+          if (!run.includes(postId)) continue
+          results.push({
+            postId,
+            ...(await publishOne(postId, chosenTime(postId, when, choices)))
+          })
+        }
+        return { results, skipped }
       })
     })
+  }
+
+  /** One post published now, or scheduled at a time in the user's zone. */
+  async function publishOne(postId: string, when: string) {
+    if (when.trim().toLowerCase() === 'now') {
+      return publishOutcome(
+        await publishPostNowForActor(actor, postId, {
+          timezone: ctx.timezone
+        })
+      )
+    }
+    const at = localDateTime(when, ctx.timezone)
+    if (!at) return { error: 'Give the time as YYYY-MM-DDTHH:mm, or "now".' }
+    return publishOutcome(
+      await schedulePostForActor(actor, postId, at.toISOString(), {
+        timezone: ctx.timezone
+      })
+    )
   }
 }

@@ -59,6 +59,12 @@ import {
 } from '../../ideas/actions'
 import { AiDraftingStatus, DraftingStatus } from '~/components/ai-drafting-status'
 import { useDraftingPoll } from '../../ideas/use-drafting-poll'
+import {
+  followDrafting,
+  forgetDrafting,
+  forgetRun,
+  trackGenerationPage
+} from '../../ideas/background-generation'
 import { isSelectableIdea, RunIdeaCard } from '~/components/run-idea-card'
 import {
   EvidenceSection,
@@ -263,6 +269,14 @@ export function RunDetailClient({
   const [draftTargetIds, setDraftTargetIds] = useState<string[]>(pollIds)
 
   const isRunning = ACTIVE_STATUSES.includes(run.status)
+
+  // This page follows its run and drafting itself while it is open; once the
+  // run has ended here, it needs no toast from the background (see
+  // background-generation).
+  useEffect(() => trackGenerationPage(), [])
+  useEffect(() => {
+    if (!isRunning) forgetRun(run.id)
+  }, [isRunning, run.id])
 
   // Polling while run is active
   useEffect(() => {
@@ -538,6 +552,8 @@ export function RunDetailClient({
       }
       setOpenPostsWhenDone(true)
       setPollIds(res.queuedIds ?? [])
+      // Followed in the background too, should the reviewer go elsewhere.
+      followDrafting(run.accountId, res.queuedIds ?? [], res.postsBefore ?? {})
     } catch (err: any) {
       await fail(err?.message || 'Something went wrong while drafting posts.')
     }
@@ -553,6 +569,7 @@ export function RunDetailClient({
       ),
     onDone: (rows) => {
       setPollIds([])
+      forgetDrafting(pollIds)
       setIsDrafting(false)
       // The run's status and stage list catch up with the finished batch.
       void resyncFromServer(rows.map((r) => r.id)).catch(() => {})
@@ -817,7 +834,7 @@ export function RunDetailClient({
         }
       />
 
-      <div className="relative min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button relative min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="space-y-6">
           <AiDraftingStatus
             status={draftStatus}

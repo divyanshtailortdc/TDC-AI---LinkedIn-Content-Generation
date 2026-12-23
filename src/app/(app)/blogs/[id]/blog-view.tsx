@@ -36,13 +36,13 @@ export function BlogView({
           ? 'Generation stopped'
           : 'Being written'
     return (
-      <div className="flex h-[calc(100vh-4rem)] flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <PageHeader
           breadcrumbs={[{ label: 'Blogs & Articles', href: '/blogs' }]}
           title={initial.brief.topic}
           description={description}
         />
-        <div className="bg-background relative flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="clear-help-button bg-background relative flex-1 overflow-y-auto p-4 sm:p-6">
           <BlogProgress
             blogId={initial.id}
             brief={initial.brief}

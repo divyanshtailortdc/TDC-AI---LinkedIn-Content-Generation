@@ -30,8 +30,9 @@ import { useOnboarding } from './onboarding-provider'
  * - platforms: the platform picker of the create-identity wizard,
  * - nav-goals: the sidebar's Goals link (only while its group is open) or
  *   the Goals step in the account setup stepper,
- * - suggest-goals: the Goals page's Suggest Goals button (its panel's
- *   Suggest button, suggest-goals-run, completes the step),
+ * - suggest-goals: the Goals page's Suggest Goals menu (its Suggest
+ *   directly action or its panel's Suggest button, both
+ *   suggest-goals-run, complete the step),
  * - nav-ideas: the sidebar's Ideas link,
  * - generate-ideas: Generate ideas on the Goals page or the Ideas page.
  * Without a visible anchor (another page, the drawer closed on a phone) the
@@ -320,7 +321,7 @@ export function GettingStartedTour({ userId }: { userId: string }) {
   const platformsBody =
     'Pick every network you post on. Each one gets its own writing style, and you can change them later in Preferences.'
   const goalsBody = onGoals
-    ? 'Click Suggest Goals, then Suggest, and the AI proposes goals from your identity. Pick one, adjust it and save it, or add your own with New Goal.'
+    ? 'Click Suggest Goals and choose Suggest directly (or Suggest by skills to pick skills first), and the AI proposes goals from your identity. Pick one, adjust it and save it, or add your own with New Goal.'
     : hasIdentity
       ? 'Goals say what your posts are for, such as winning clients or building a reputation. Every idea is written for one. Head to Goals to set your first.'
       : 'Once your identity is created, open Goals and click Suggest Goals: the AI proposes goals that say what your posts are for.'
@@ -560,7 +561,7 @@ export function GettingStartedTour({ userId }: { userId: string }) {
         aria-labelledby={titleId}
         className={cn(
           'border-border bg-surface text-foreground fixed z-61 rounded-2xl border p-4 shadow-2xl',
-          !placement && 'right-4 bottom-13 left-4 sm:left-auto sm:w-80'
+          !placement && 'right-4 bottom-4 left-4 sm:left-auto sm:w-80 lg:bottom-13'
         )}
         style={
           placement

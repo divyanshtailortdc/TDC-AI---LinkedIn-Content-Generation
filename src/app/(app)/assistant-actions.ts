@@ -1,46 +1,171 @@
 'use server'
 
 import { db } from '@/db'
-import { postDraftsTable } from '@/db/schema'
-import { deleteChat, listChats, loadChat } from '@/lib/assistant/chats'
+import {
+  ideasTable,
+  knowledgeDocumentsTable,
+  knowledgeSourcesTable,
+  postDraftsTable
+} from '@/db/schema'
+import { revisionActions, writingCalls } from '@/lib/assistant/actions'
+import {
+  CHAT_FILE_LIMITS,
+  chatFileIdOf,
+  chatFileProblem,
+  chatFileTypeByExtension,
+  chatFileTypeOf,
+  chatFileUrl
+} from '@/lib/assistant/chat-files'
+import {
+  canAttachToChat,
+  deleteChat,
+  listChats,
+  loadChat
+} from '@/lib/assistant/chats'
 import { problemsOf } from '@/lib/assistant/content-tools'
-import { MAX_PICKED_IDEAS } from '@/lib/assistant/tool-names'
+import {
+  ASSISTANT_RUN_WAIT_MS,
+  draftStages,
+  revisionProgress,
+  runWait,
+  type DraftStage
+} from '@/lib/assistant/progress'
+import {
+  MAX_BATCH_POSTS,
+  MAX_PICKED_IDEAS
+} from '@/lib/assistant/tool-registry'
 import { localDateTime } from '@/lib/assistant/when'
 import { loadChannels } from '@/lib/channels'
 import { CREATABLE_FORMATS, formatOf, FORMATS } from '@/lib/formats'
 import { isUuid } from '@/lib/ids'
+import {
+  canStoreUploads,
+  chatFileValueOf,
+  chatFileViewUrl,
+  createChatFileTarget,
+  statStoredFile
+} from '@/lib/media/image-store'
+import {
+  GOAL_OBJECTIVES,
+  OBJECTIVE_LABELS,
+  type GoalObjective
+} from '@/lib/goal-objectives'
 import { findOwnedAccount } from '@/lib/ownership'
 import { getPlatform } from '@/lib/platforms'
 import { postFullText } from '@/lib/post-text'
+import { fileFactsOf, fileSourcesOf } from '@/lib/research/source-credibility'
 import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
 import {
   assertCanPublish,
   ConnectionError,
   getConnection
 } from '@/lib/publishing/connection'
-import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
+import { PROVIDER_NAMES } from '@/lib/publishing/provider-settings'
 import { isValidTimeZone } from '@/lib/schedule-time'
+import type { ActorContext } from '@/lib/services/context'
+import { listIdentityGoals } from '@/lib/services/goals'
 import {
+  editIdeaForUser,
   fetchIdeaStatusesForIdentity,
-  listIdeasForIdentity
+  listIdeasForIdentity,
+  rejectIdeaForUser
 } from '@/lib/services/ideas'
 import { getPostDetailForActor } from '@/lib/services/posts'
-import { pollRunsForIdentity } from '@/lib/services/runs'
+import { pollRunProgressForUser, stopRunForUser } from '@/lib/services/runs'
+import { isNoIdeasRunError } from '@/lib/run-status'
 import { requireUser } from '@/lib/session'
+import { listSkills } from '@/lib/skill-library/server'
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { after } from 'next/server'
 
 /**
- * What Robin's chat cards read (src/components/assistant): saved chats, an
- * idea run's progress, the ideas to pick from, the posts being written, and
- * a post with its account before the user approves it. Each takes the
- * identity the chat was opened for and checks it is the user's.
+ * What Kavi's chat cards read (src/components/assistant): saved chats, an
+ * idea run's progress, the ideas to pick from, the posts being written or
+ * rewritten, and posts with their account before the user approves them;
+ * and where a file attached to a message goes, and links to view it.
+ * Each takes the identity the chat was opened for and checks it is the
+ * user's.
  */
 
 const NOT_FOUND = 'This identity was not found.'
 
 async function ownIdentity(userId: string, identityId: string) {
   return findOwnedAccount(db, userId, identityId)
+}
+
+const CHAT_NOT_FOUND = 'This chat was not found.'
+
+/**
+ * Where a file the user attaches goes: a signed link the browser PUTs it to,
+ * under this chat's own place in the bucket, and the url its message part
+ * holds (src/lib/assistant/chat-files.ts). The chat may not be saved yet.
+ */
+export async function startAssistantFileUpload(
+  identityId: string,
+  chatId: string,
+  file: { mediaType: string; size: number }
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!(await canAttachToChat(user.id, identity.id, chatId)))
+    return { success: false as const, error: CHAT_NOT_FOUND }
+  if (!canStoreUploads())
+    return {
+      success: false as const,
+      error: 'Attaching files is not set up on this server.'
+    }
+  const mediaType = typeof file?.mediaType === 'string' ? file.mediaType : ''
+  const size = typeof file?.size === 'number' ? file.size : 0
+  const problem = chatFileProblem({ type: mediaType, size })
+  const type = chatFileTypeOf(mediaType)
+  if (problem || !type)
+    return { success: false as const, error: problem ?? 'That file cannot be attached.' }
+  const target = await createChatFileTarget(identity.id, chatId, {
+    ...type,
+    size
+  })
+  return {
+    success: true as const,
+    url: chatFileUrl(target.fileId),
+    mediaType: type.mediaType,
+    uploadUrl: target.uploadUrl
+  }
+}
+
+/** Links to view a chat's attached files (by the urls their parts hold), for the chat panel. */
+export async function assistantFileLinks(
+  identityId: string,
+  chatId: string,
+  urls: string[]
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(chatId) || !(await canAttachToChat(user.id, identity.id, chatId)))
+    return { success: false as const, error: CHAT_NOT_FOUND }
+  const wanted = (Array.isArray(urls) ? urls : []).slice(
+    0,
+    CHAT_FILE_LIMITS.perMessage * 10
+  )
+  const links: Record<string, string> = {}
+  await Promise.all(
+    wanted.map(async url => {
+      const fileId = chatFileIdOf(url)
+      const value = fileId && chatFileValueOf(identity.id, chatId, fileId)
+      const type =
+        fileId && chatFileTypeByExtension(fileId.slice(fileId.lastIndexOf('.') + 1))
+      if (!value || !type) return
+      // Only a file stored as the type it was attached as gets a link, and
+      // the link serves it as that type. One that cannot be checked or
+      // signed is left without a link.
+      const stat = await statStoredFile(value).catch(() => null)
+      if (stat?.contentType !== type.mediaType) return
+      const link = await chatFileViewUrl(value, type.mediaType).catch(() => null)
+      if (link) links[url] = link
+    })
+  )
+  return { success: true as const, links }
 }
 
 export async function listAssistantChats(identityId: string) {
@@ -73,20 +198,52 @@ export async function deleteAssistantChat(identityId: string, chatId: string) {
     : { success: false as const, error: 'This chat was not found.' }
 }
 
-/** An idea run's status, for the pick card while it waits. */
+const RUN_TOO_LONG = `The run has not finished after ${Math.round(ASSISTANT_RUN_WAIT_MS / 60_000)} minutes. Look at it on its page, or start a new one.`
+
+/**
+ * An idea run's status, for the pick card while it waits. A run whose server
+ * stopped is settled here, as its own page does; one still marked in
+ * progress after far longer than any run takes is given up on.
+ */
 export async function assistantRunProgress(identityId: string, runId: string) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
   if (!identity) return { success: false as const, error: NOT_FOUND }
-  const { runs } = await pollRunsForIdentity(identity.id, [runId])
-  const run = runs[0]
-  if (!run) return { success: false as const, error: 'This run was not found.' }
+  const progress = await pollRunProgressForUser(user.id, runId, false, {
+    accountId: identity.id
+  })
+  if (!progress)
+    return { success: false as const, error: 'This run was not found.' }
+  const { run } = progress
+  const wait = runWait(run)
   return {
     success: true as const,
     status: run.status,
-    running: ACTIVE_RUN_STATUSES.includes(run.status),
-    error: run.error
+    running: wait.running,
+    timedOut: wait.timedOut,
+    // Failed only because none of its ideas passed the checks: the card
+    // says so calmly and offers what to try, rather than an error.
+    noIdeas:
+      !wait.timedOut && run.status === 'failed' && isNoIdeasRunError(run.error),
+    error: wait.timedOut ? RUN_TOO_LONG : run.error
   }
+}
+
+/**
+ * Stops the idea run a pick card is waiting on, when the user clicks Stop on
+ * it. Only a run of this identity; the card then reads it as stopped and
+ * tells Kavi.
+ */
+export async function stopAssistantRun(identityId: string, runId: string) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(runId))
+    return { success: false as const, error: 'This run was not found.' }
+  const res = await stopRunForUser(user.id, runId, { accountId: identity.id })
+  return res.success
+    ? { success: true as const }
+    : { success: false as const, error: res.error }
 }
 
 /**
@@ -103,12 +260,13 @@ export async function assistantIdeaChoices(
   const wanted = Array.isArray(from.ideaIds)
     ? from.ideaIds.filter(isUuid).slice(0, 12)
     : null
-  const [listed, channels] = await Promise.all([
+  const [listed, channels, skills] = await Promise.all([
     listIdeasForIdentity(identity.id, {
       runId: from.runId && isUuid(from.runId) ? from.runId : undefined,
       limit: 30
     }),
-    loadChannels(identity.id)
+    loadChannels(identity.id),
+    listSkills(identity.id)
   ])
   const ideas = listed.ideas
     .filter(i =>
@@ -117,29 +275,70 @@ export async function assistantIdeaChoices(
         : i.status === 'proposed' || i.status === 'approved'
     )
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-    .map(i => ({
+  // Ideas made from a file Kavi read: which file, and facts nothing checked.
+  const evidence = new Map(
+    ideas.length === 0
+      ? []
+      : (
+          await db
+            .select({
+              id: ideasTable.id,
+              supportingEvidence: ideasTable.supportingEvidence
+            })
+            .from(ideasTable)
+            .where(
+              and(
+                eq(ideasTable.accountId, identity.id),
+                inArray(
+                  ideasTable.id,
+                  ideas.map(i => i.id)
+                )
+              )
+            )
+        ).map(row => [row.id, row.supportingEvidence])
+  )
+  return {
+    success: true as const,
+    ideas: ideas.map(i => ({
       id: i.id,
       title: i.title,
       hook: i.hook,
       angle: i.angle,
       score: i.score,
       status: i.status,
-      goals: i.goalTitles
-    }))
-  return {
-    success: true as const,
-    ideas,
+      goals: i.goalTitles,
+      ...fileSourcesOf(evidence.get(i.id)),
+      facts: fileFactsOf(evidence.get(i.id))
+    })),
     formats: channels.enabledFormats
       .filter(f => CREATABLE_FORMATS.includes(f))
-      .map(f => ({ id: f, label: FORMATS[f].label })),
+      .map(f => ({
+        id: f,
+        label: FORMATS[f].label,
+        platform: getPlatform(FORMATS[f].platform).name
+      })),
+    // The skills the posts are written with: the always-on ones, and the
+    // others for the card to offer when Kavi suggests them.
+    skills: {
+      alwaysOn: skills
+        .filter(s => s.active && s.mode === 'always')
+        .map(s => s.name),
+      onRequest: skills
+        .filter(s => s.active && s.mode !== 'always')
+        .map(s => ({ id: s.id, name: s.name }))
+    },
     maxPicked: MAX_PICKED_IDEAS
   }
 }
 
-/** Where the posts for these ideas stand, with what the checks found in each. */
+/**
+ * Where the posts for these ideas stand, with what the checks found in each,
+ * and, while some are still being written in `chatId`, the stage each is at.
+ */
 export async function assistantDraftProgress(
   identityId: string,
-  ideaIds: string[]
+  ideaIds: string[],
+  chatId?: string
 ) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
@@ -171,8 +370,20 @@ export async function assistantDraftProgress(
             )
           )
           .orderBy(desc(postDraftsTable.createdAt))
+  const writing: DraftStage[] =
+    isUuid(chatId) && statuses.some(s => s.status === 'drafting')
+      ? draftStages(
+          await writingCalls({
+            userId: user.id,
+            accountId: identity.id,
+            threadId: chatId
+          }),
+          new Set(posts.map(p => p.id))
+        ).slice(0, 40)
+      : []
   return {
     success: true as const,
+    writing,
     ideas: statuses.map(s => ({
       id: s.id,
       status: s.status,
@@ -189,28 +400,91 @@ export async function assistantDraftProgress(
 }
 
 /**
- * A post as the approval cards show it: its text and what the checks found,
- * and for publishing, the account it goes out on and the time it would.
+ * Where the rewrites Kavi started in this chat stand, for the rewrite card:
+ * from the action log, where each rewrite records how it ended.
  */
-export async function assistantPostPreview(
+export async function assistantRevisionProgress(
   identityId: string,
-  postId: string,
-  publish?: { when: string; timezone: string }
+  chatId: string,
+  postIds: string[]
 ) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
   if (!identity) return { success: false as const, error: NOT_FOUND }
-  const post = await getPostDetailForActor(
-    { userId: user.id, accountId: identity.id },
-    postId
+  if (!isUuid(chatId))
+    return { success: false as const, error: 'This chat was not found.' }
+  const ids = Array.isArray(postIds)
+    ? postIds.filter(isUuid).slice(0, MAX_BATCH_POSTS)
+    : []
+  const actions = await revisionActions({
+    userId: user.id,
+    accountId: identity.id,
+    threadId: chatId,
+    postIds: ids
+  })
+  return { success: true as const, posts: revisionProgress(actions, ids) }
+}
+
+export interface PreviewItem {
+  postId: string
+  /** For publishing: "now", or YYYY-MM-DDTHH:mm in `timezone`. */
+  when?: string
+}
+
+/**
+ * Posts as the approval cards show them: their text and what the checks
+ * found, and for publishing, the account each goes out on, through which
+ * service, and the time it would.
+ */
+export async function assistantPostsPreview(
+  identityId: string,
+  items: PreviewItem[],
+  timezone?: string
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  const list = (Array.isArray(items) ? items : [])
+    .filter(item => isUuid(item?.postId))
+    .slice(0, MAX_BATCH_POSTS)
+  const zone = isValidTimeZone(timezone) ? timezone : 'UTC'
+  const publishing = list.some(item => typeof item.when === 'string')
+  // Through the identity's active provider (Buffer unless it chose another).
+  const via = publishing ? await activeProviderOf(user.id, identity.id) : null
+  const actor = { userId: user.id, accountId: identity.id }
+  const posts = await Promise.all(
+    list.map(item => previewPost(actor, item, zone, via))
   )
+  return {
+    success: true as const,
+    posts,
+    provider: via ? PROVIDER_NAMES[via] : null
+  }
+}
+
+type Provider = Awaited<ReturnType<typeof activeProviderOf>>
+
+async function previewPost(
+  actor: ActorContext,
+  item: PreviewItem,
+  zone: string,
+  via: Provider | null
+) {
+  const post = await getPostDetailForActor(actor, item.postId)
   if (!post)
-    return { success: false as const, error: 'This post was not found.' }
+    return {
+      postId: item.postId,
+      post: null,
+      error: 'This post was not found.',
+      publish: null
+    }
   const findings = post.lintFindings
   const preview = {
     id: post.id,
     format: FORMATS[formatOf(post.formatId)].label,
     platform: getPlatform(post.platform).name,
+    /** For the platform's logo on the card. */
+    platformId: getPlatform(post.platform).id,
     status: post.status,
     text: postFullText(post),
     hashtags: post.hashtags,
@@ -225,14 +499,12 @@ export async function assistantPostPreview(
         ? 'carousel'
         : null
   }
-  if (!publish) return { success: true as const, post: preview }
+  if (typeof item.when !== 'string' || !via)
+    return { postId: item.postId, post: preview, error: null, publish: null }
 
-  const now = publish.when.trim().toLowerCase() === 'now'
-  const zone = isValidTimeZone(publish.timezone) ? publish.timezone : 'UTC'
-  const at = now ? null : localDateTime(publish.when, zone)
+  const now = item.when.trim().toLowerCase() === 'now'
+  const at = now ? null : localDateTime(item.when, zone)
   let account: { ready: boolean; name: string | null; problem: string | null }
-  // Through the identity's active provider (Buffer unless it chose another).
-  const via = await activeProviderOf(user.id, identity.id)
   if (!configuredPlatformsFor(via).some(p => p === post.platform)) {
     account = {
       ready: false,
@@ -240,7 +512,12 @@ export async function assistantPostPreview(
       problem: `Publishing to ${preview.platform} is not set up on this server.`
     }
   } else {
-    const connection = await getConnection(db, identity.id, post.platform, via)
+    const connection = await getConnection(
+      db,
+      actor.accountId,
+      post.platform,
+      via
+    )
     try {
       assertCanPublish(connection, post.platform)
       account = { ready: true, name: connection.name, problem: null }
@@ -254,8 +531,9 @@ export async function assistantPostPreview(
     }
   }
   return {
-    success: true as const,
+    postId: item.postId,
     post: preview,
+    error: null,
     publish: {
       now,
       at: at?.toISOString() ?? null,
@@ -263,4 +541,201 @@ export async function assistantPostPreview(
       account
     }
   }
+}
+
+/**
+ * What the find-ideas card offers (startIdeaRun, ideasFromFile): the
+ * identity's active goals, the platforms it writes for, and its skills, so
+ * the user ticks what the run or the file reading uses. Kavi's suggestions
+ * come from the card's own call; nothing here is ticked for the user.
+ */
+export async function assistantRunSetup(identityId: string) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  const [goals, channels, skills] = await Promise.all([
+    listIdentityGoals(identity.id),
+    loadChannels(identity.id),
+    listSkills(identity.id)
+  ])
+  const platforms = [
+    ...new Set(
+      channels.enabledFormats
+        .filter(f => CREATABLE_FORMATS.includes(f))
+        .map(f => FORMATS[f].platform)
+    )
+  ]
+  const active = skills.filter(s => s.active)
+  return {
+    success: true as const,
+    goals: goals
+      .filter(g => g.isActive)
+      .map(g => ({
+        id: g.id,
+        title: g.title,
+        // "lead_gen" as the Goals page says it.
+        objective: isGoalObjective(g.objective)
+          ? OBJECTIVE_LABELS[g.objective]
+          : g.objective
+      })),
+    platforms: platforms.map(id => ({ id, label: getPlatform(id).name })),
+    skills: active
+      .filter(s => s.mode !== 'always')
+      .map(s => ({ id: s.id, name: s.name, description: s.description })),
+    alwaysOn: active.filter(s => s.mode === 'always').map(s => s.name)
+  }
+}
+
+const isGoalObjective = (value: unknown): value is GoalObjective =>
+  typeof value === 'string' &&
+  (GOAL_OBJECTIVES as readonly string[]).includes(value)
+
+const IDEA_EDIT_MAX = 600
+
+/**
+ * The user edits an idea on the pick card: its angle and its hook, as on
+ * the Ideas page. Only ideas not written yet.
+ */
+export async function assistantEditIdea(
+  identityId: string,
+  ideaId: string,
+  edit: { angle?: string; hookConcept?: string }
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(ideaId))
+    return { success: false as const, error: 'This idea was not found.' }
+  const clean = (value: unknown) =>
+    typeof value === 'string' && value.trim()
+      ? value.trim().slice(0, IDEA_EDIT_MAX)
+      : undefined
+  const angle = clean(edit.angle)
+  const hookConcept = clean(edit.hookConcept)
+  if (!angle && !hookConcept)
+    return { success: false as const, error: 'Write the angle or the hook first.' }
+  try {
+    await editIdeaForUser(
+      user.id,
+      ideaId,
+      { ...(angle && { angle }), ...(hookConcept && { hookConcept }) },
+      { accountId: identity.id }
+    )
+    return { success: true as const }
+  } catch (err) {
+    return {
+      success: false as const,
+      error: err instanceof Error ? err.message : 'The idea could not be saved.'
+    }
+  }
+}
+
+/**
+ * The user rejects an idea on the pick card, with an optional reason the
+ * app learns from, as on the Ideas page. Only ideas not written yet.
+ */
+export async function assistantRejectIdea(
+  identityId: string,
+  ideaId: string,
+  reason?: string
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (!isUuid(ideaId))
+    return { success: false as const, error: 'This idea was not found.' }
+  try {
+    await rejectIdeaForUser(
+      user.id,
+      ideaId,
+      typeof reason === 'string' ? reason.trim().slice(0, IDEA_EDIT_MAX) : undefined,
+      { accountId: identity.id }
+    )
+    return { success: true as const }
+  } catch (err) {
+    return {
+      success: false as const,
+      error: err instanceof Error ? err.message : 'The idea could not be rejected.'
+    }
+  }
+}
+
+/**
+ * What a website card asks the user to approve, from the server's own data
+ * (not from Kavi's words): the website, the page, or the changes.
+ */
+export async function assistantWebsitePreview(
+  identityId: string,
+  request:
+    | { tool: 'addKnowledgeSource'; url: string; isOwn: boolean }
+    | { tool: 'updateKnowledgeSource'; sourceId: string }
+    | { tool: 'excludeKnowledgePage'; documentId: string }
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  if (request.tool === 'addKnowledgeSource') {
+    const url = typeof request.url === 'string' ? request.url.trim() : ''
+    const [existing] = url
+      ? await db
+          .select({ label: knowledgeSourcesTable.label })
+          .from(knowledgeSourcesTable)
+          .where(
+            and(
+              eq(knowledgeSourcesTable.accountId, identity.id),
+              eq(knowledgeSourcesTable.url, url)
+            )
+          )
+          .limit(1)
+      : []
+    return {
+      success: true as const,
+      url,
+      ...(existing && { already: existing.label })
+    }
+  }
+  if (request.tool === 'updateKnowledgeSource') {
+    if (!isUuid(request.sourceId))
+      return { success: false as const, error: 'This website was not found.' }
+    const [source] = await db
+      .select({
+        label: knowledgeSourcesTable.label,
+        url: knowledgeSourcesTable.url
+      })
+      .from(knowledgeSourcesTable)
+      .where(
+        and(
+          eq(knowledgeSourcesTable.accountId, identity.id),
+          eq(knowledgeSourcesTable.id, request.sourceId)
+        )
+      )
+      .limit(1)
+    if (!source)
+      return {
+        success: false as const,
+        error: "This website is not in this identity's knowledge base."
+      }
+    return { success: true as const, label: source.label, url: source.url }
+  }
+  if (!isUuid(request.documentId))
+    return { success: false as const, error: 'This page was not found.' }
+  const [page] = await db
+    .select({
+      title: knowledgeDocumentsTable.title,
+      url: knowledgeDocumentsTable.sourceUrl
+    })
+    .from(knowledgeDocumentsTable)
+    .where(
+      and(
+        eq(knowledgeDocumentsTable.accountId, identity.id),
+        eq(knowledgeDocumentsTable.id, request.documentId)
+      )
+    )
+    .limit(1)
+  if (!page)
+    return {
+      success: false as const,
+      error: "This page is not in this identity's knowledge base."
+    }
+  return { success: true as const, title: page.title, url: page.url }
 }

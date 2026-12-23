@@ -12,14 +12,17 @@ import {
   knowledgeCrawlsTable,
   knowledgeDocumentsTable,
   knowledgeSourcesTable,
+  linkedinInsightsTable,
   newslettersTable,
   offeringsTable,
   postCitationsTable,
   postDraftsTable,
   postMediaTable,
+  postMetricsTable,
   postSlidesTable,
   postVariantsTable,
   preferencesTable,
+  publicationsTable,
   researchFindingsTable,
   runStepsTable,
   runsTable,
@@ -34,6 +37,7 @@ export const accountsRelations = relations(accountsTable, ({ one, many }) => ({
   voiceConfig: one(voiceConfigsTable),
   preferences: one(preferencesTable),
   schedule: one(schedulesTable),
+  linkedinInsights: one(linkedinInsightsTable),
   offerings: many(offeringsTable),
   samplePosts: many(samplePostsTable),
   writingExampleImports: many(writingExampleImportsTable),
@@ -311,5 +315,30 @@ export const blogRevisionsRelations = relations(blogRevisionsTable, ({ one }) =>
   blog: one(blogsTable, {
     fields: [blogRevisionsTable.blogId],
     references: [blogsTable.id]
+  })
+}))
+
+export const linkedinInsightsRelations = relations(
+  linkedinInsightsTable,
+  ({ one }) => ({
+    account: one(accountsTable, {
+      fields: [linkedinInsightsTable.accountId],
+      references: [accountsTable.id]
+    })
+  })
+)
+
+export const postMetricsRelations = relations(postMetricsTable, ({ one }) => ({
+  account: one(accountsTable, {
+    fields: [postMetricsTable.accountId],
+    references: [accountsTable.id]
+  }),
+  draft: one(postDraftsTable, {
+    fields: [postMetricsTable.draftId],
+    references: [postDraftsTable.id]
+  }),
+  publication: one(publicationsTable, {
+    fields: [postMetricsTable.publicationId],
+    references: [publicationsTable.id]
   })
 }))

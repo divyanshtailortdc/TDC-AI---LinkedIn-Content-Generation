@@ -381,7 +381,7 @@ export function NewslettersClient({
   )
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="Discover Newsletters"
         description="Newsletters that fit your profile."
@@ -442,7 +442,7 @@ export function NewslettersClient({
         }
       />
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="clear-help-button flex-1 overflow-y-auto p-4 sm:p-6">
         {/* A container, so the grids follow the room left beside the sidebar
             (open or collapsed), not the width of the screen. */}
         <div className="@container mx-auto max-w-7xl space-y-6">

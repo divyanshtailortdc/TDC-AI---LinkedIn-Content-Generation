@@ -511,7 +511,7 @@ export function SetupFrame({
                   </div>
                 )}
               </div>
-              <div className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4 sm:px-6 sm:pb-5">
+              <div className="clear-help-button relative min-h-0 flex-1 overflow-y-auto px-4 pb-4 sm:px-6 sm:pb-5">
                 <StepViewContext.Provider value={viewCtx}>
                   {children}
                 </StepViewContext.Provider>

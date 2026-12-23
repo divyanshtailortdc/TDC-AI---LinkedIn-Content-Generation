@@ -23,7 +23,7 @@ import {
 
 /**
  * The skills table: reading an identity's library, and the changes the
- * Skills page, the pickers' Upload and Robin make. Callers check the
+ * Skills page, the pickers' Upload and Kavi make. Callers check the
  * identity is the user's first; every function here is scoped to it.
  */
 

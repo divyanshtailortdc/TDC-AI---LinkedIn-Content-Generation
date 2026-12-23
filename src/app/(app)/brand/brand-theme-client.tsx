@@ -802,7 +802,7 @@ export function BrandThemeClient({
         }
       />
 
-      <div className="relative flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5">
+      <div className="clear-help-button relative flex-1 overflow-y-auto p-4 sm:px-6 sm:pb-5">
         <div className="grid w-full gap-6 lg:grid-cols-12">
           <div className="space-y-5 lg:col-span-5">
             {error && (

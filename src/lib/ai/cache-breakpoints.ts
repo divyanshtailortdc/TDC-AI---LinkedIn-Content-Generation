@@ -100,3 +100,51 @@ export function withRollingCacheBreakpoint<M extends WithProviderOptions>(
     }
   })
 }
+
+/** The value with every object's keys in sorted order, at every depth. */
+function withSortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withSortedKeys)
+  if (value === null || typeof value !== 'object') return value
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
+  const object = value as Record<string, unknown>
+  return Object.fromEntries(
+    Object.keys(object)
+      .sort()
+      .map(key => [key, withSortedKeys(object[key])])
+  )
+}
+
+const JSON_OUTPUTS: readonly unknown[] = ['json', 'error-json']
+
+function withStablePart<P>(part: P): P {
+  if (part === null || typeof part !== 'object') return part
+  const p = part as { type?: unknown; input?: unknown; output?: unknown }
+  if (p.type === 'tool-call') return { ...part, input: withSortedKeys(p.input) }
+  if (p.type !== 'tool-result' || p.output === null || typeof p.output !== 'object')
+    return part
+  const output = p.output as { type?: unknown; value?: unknown }
+  return JSON_OUTPUTS.includes(output.type)
+    ? { ...part, output: { ...output, value: withSortedKeys(output.value) } }
+    : part
+}
+
+/**
+ * The conversation with the keys of every tool call's input and tool
+ * result's value in one order. A chat is saved as jsonb, which stores an
+ * object's keys in an order of its own (shortest first), not the order they
+ * were written in, so a saved turn came back with its tool calls and results
+ * worded differently
+ * from when it was sent, and the next turn could not read that part of the
+ * conversation from the cache: it was written again, from the first tool
+ * call on. Sorted both times, the turn reads the same either way.
+ */
+export function withStableToolJson<M extends { content: unknown }>(
+  messages: readonly M[]
+): M[] {
+  return messages.map(message =>
+    Array.isArray(message.content)
+      ? { ...message, content: message.content.map(withStablePart) }
+      : message
+  )
+}

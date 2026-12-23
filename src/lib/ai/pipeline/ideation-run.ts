@@ -9,7 +9,11 @@ import {
   type Run
 } from '@/db/schema'
 import { and, eq, inArray } from 'drizzle-orm'
-import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
+import {
+  ACTIVE_RUN_STATUSES,
+  NO_IDEAS_RUN_ERROR,
+  NO_IDEAS_RUN_REASON
+} from '@/lib/run-status'
 import { env } from '~/env'
 import { FUNCTION_MAX_DURATION_S, onVercel } from '~/lib/function-limit'
 import { EMPTY_USAGE, getLanguageModel, type CallUsage } from '~/lib/ai'
@@ -79,12 +83,21 @@ import { channelAudience } from '../channel-context'
 import {
   cleanFormats,
   cleanGoalPlatforms,
+  DEFAULT_FORMAT,
   goalServes,
   initialTargetFormats,
   PLATFORMS,
   type StyleMix
 } from '@/lib/formats'
 import { buildGroundingCorpus } from './grounding-corpus'
+import { isLinkedInOnlyRun } from '~/lib/linkedin-insights/cache'
+import { ensureFreshLinkedInInsights } from '~/lib/linkedin-insights/refresh'
+import { getLinkedInInsightsRow } from '~/lib/linkedin-insights/store'
+import { loadAndAnalyzeLinkedIn } from '~/lib/linkedin-analytics/store'
+import { generateLinkedInIdeas } from '~/lib/ai/skills/linkedin-ideation'
+import { classifyLinkedInHook } from '~/lib/linkedin-hooks/formulas'
+import { desc } from 'drizzle-orm'
+import { postDraftsTable } from '@/db/schema'
 
 /**
  * A run's first half: gather context, research (fixed search or the research
@@ -441,6 +454,38 @@ async function researchAndIdeate(
   // at once: none needs the others.
   const style = ideationStyle(ctx, channels)
   const platformIds = runPlatforms(ctx, channels)
+
+  // Phase 1 auto-refresh strategy: when a LinkedIn-only ideation run detects
+  // stale/expired insights, refresh them in place. Multi-platform and
+  // non-LinkedIn runs never call this. Non-fatal so ideation still finishes.
+  let linkedInInsightsRefresh: {
+    status: string
+    reason: string
+    expiresAt: string | null
+  } | null = null
+  if (isLinkedInOnlyRun(platformIds)) {
+    try {
+      const outcome = await ensureFreshLinkedInInsights(ctx, {
+        runId,
+        abortSignal: signal
+      })
+      linkedInInsightsRefresh = {
+        status: outcome.status,
+        reason: outcome.view.staleness.reason,
+        expiresAt: outcome.view.expiresAt
+      }
+    } catch (err) {
+      console.warn(
+        `LinkedIn insights auto-refresh skipped for run ${runId}:`,
+        err
+      )
+      linkedInInsightsRefresh = {
+        status: 'failed',
+        reason: 'error',
+        expiresAt: null
+      }
+    }
+  }
   const trendQueries: ResearchQuery[] = []
   // The knowledge base and the newsletters both look for the goals' texts:
   // embedded once, by whichever asks first.
@@ -523,6 +568,9 @@ async function researchAndIdeate(
           offeringFacts: corpus.sources.offeringFacts,
           newOnSite: corpus.sources.newOnSite,
           totalEvidence: corpus.verifiedClaims.length,
+          ...(linkedInInsightsRefresh
+            ? { linkedinInsights: linkedInInsightsRefresh }
+            : {}),
           ...research.details,
           usage: research.usage
         }
@@ -550,6 +598,171 @@ async function researchAndIdeate(
     throw new Error(
       'No AI provider configured. Add ANTHROPIC_API_KEY or AI_GATEWAY_API_KEY to generate ideas.'
     )
+  }
+
+  // ------------------------------------------------------------------ ideas
+  // Automatic LinkedIn-only ideation mode (Phase 3): uses Phase 1 research
+  // brief + Phase 2 analytics + F1–F20 hook rotation + five-line story spine.
+  // Multi-platform and non-LinkedIn runs never enter this branch.
+  if (isLinkedInOnlyRun(platformIds)) {
+    try {
+      const [insightsRow, analyticsReport, recentIdeas, recentDrafts] =
+        await Promise.all([
+          getLinkedInInsightsRow(db, run.accountId).catch(() => null),
+          loadAndAnalyzeLinkedIn(db, run.accountId).catch(() => null),
+          db
+            .select({ title: ideasTable.title })
+            .from(ideasTable)
+            .where(eq(ideasTable.accountId, run.accountId))
+            .orderBy(desc(ideasTable.createdAt))
+            .limit(30),
+          db
+            .select({ hook: postDraftsTable.hook })
+            .from(postDraftsTable)
+            .where(
+              and(
+                eq(postDraftsTable.accountId, run.accountId),
+                eq(postDraftsTable.platform, 'linkedin')
+              )
+            )
+            .orderBy(desc(postDraftsTable.createdAt))
+            .limit(12)
+        ])
+      const recentFormulaIds = recentDrafts
+        .map(d => classifyLinkedInHook(d.hook).formulaId)
+        .filter((id): id is Exclude<typeof id, 'unclassified'> => id !== 'unclassified')
+
+      const li = await generateLinkedInIdeas(ctx, {
+        researchBrief: insightsRow?.brief ?? null,
+        researchSources: insightsRow?.sources ?? [],
+        analyticsReport,
+        recentTopics: recentIdeas
+          .map(i => i.title)
+          .filter((t): t is string => Boolean(t)),
+        recentFormulaIds,
+        targetCount: targetIdeas
+      })
+
+      if (li.ideas.length > 0) {
+        const goalByTitle = new Map(ctx.selectedGoals.map(g => [g.title, g]))
+        const fallbackGoal = ctx.selectedGoals[0]!
+        await db.transaction(async tx => {
+          signal.throwIfAborted()
+          await tx.insert(ideasTable).values(
+            li.ideas.map(item => {
+              const goal = goalByTitle.get(item.relatedGoal) ?? fallbackGoal
+              return {
+                accountId: ctx.account.id,
+                runId,
+                goalId: goal.id,
+                goalIds: [goal.id],
+                goalSnapshot: snapshotGoal(goal),
+                title: item.topic,
+                thesis: item.angle,
+                perspectiveAngle: item.contentStyle,
+                hook: item.hookDirection,
+                angle: item.contentStyle,
+                format: DEFAULT_FORMAT,
+                whyNow: item.whyNow,
+                hookConcept: `[${item.suggestedHookFormula}] ${item.hookDirection}`,
+                coreArgument: `${item.storySpine.moment} ${item.storySpine.tension} ${item.storySpine.turn} ${item.storySpine.evidence} ${item.storySpine.takeaway}`.trim(),
+                audienceTakeaway: withReaderGroup(
+                  item.storySpine.takeaway,
+                  item.targetAudience
+                ),
+                supportingEvidence: item.supportingEvidence.map(e => ({
+                  claim: e.claim,
+                  sourceTitle: e.sourceUrl || undefined,
+                  sourceUrl: e.sourceUrl || undefined,
+                  factType:
+                    e.classification === 'verified_fact'
+                      ? ('verified' as const)
+                      : e.classification === 'observation' && e.sourceUrl
+                        ? ('sourced' as const)
+                        : ('inferred' as const)
+                })),
+                suggestedMedia: { mode: 'none' as const },
+                noveltyNote: `Hook formula ${item.suggestedHookFormula}; style ${item.contentStyle}`,
+                score: 85,
+                groundingScore: item.supportingEvidence.some(
+                  e => e.classification === 'verified_fact'
+                )
+                  ? 90
+                  : 70,
+                originalityScore: 85,
+                unsupportedClaims: [],
+                sourceIds: item.supportingEvidence
+                  .map(e => e.sourceUrl)
+                  .filter(Boolean),
+                risks: item.needsPersonalInput
+                  ? ['Needs author personal perspective or anecdote before publishing.']
+                  : [],
+                status: 'proposed',
+                formatFit: [DEFAULT_FORMAT],
+                skillIds: skillChoice,
+                targetFormats: initialTargetFormats({
+                  enabled: enabledFormats,
+                  fit: [DEFAULT_FORMAT],
+                  channel: channels?.target ?? null,
+                  goalPlatforms: cleanGoalPlatforms(goal.platforms)
+                })
+              }
+            })
+          )
+          if (ideationStep) {
+            await tx
+              .update(runStepsTable)
+              .set({
+                status: 'completed',
+                completedAt: new Date(),
+                durationMs: Date.now() - ideationStart,
+                responseJson: {
+                  mode: 'linkedin_intelligence_v1',
+                  selected: li.ideas.length,
+                  styleDiversityRatio: li.styleDiversityRatio,
+                  hookDiversityRatio: li.hookDiversityRatio,
+                  droppedRepeated: li.droppedRepeated,
+                  droppedGeneric: li.droppedGeneric,
+                  droppedInvalidUrls: li.droppedInvalidUrls,
+                  downgradedEvidence: li.downgradedEvidence,
+                  flaggedForPersonalInput: li.flaggedForPersonalInput,
+                  model: li.modelUsed
+                }
+              })
+              .where(eq(runStepsTable.id, ideationStep.id))
+          }
+          const [settled] = await tx
+            .update(runsTable)
+            .set({
+              status: 'awaiting_idea_approval',
+              currentStep: 2,
+              totalSteps: 3,
+              model: li.modelUsed,
+              error: null
+            })
+            .where(
+              and(
+                eq(runsTable.id, runId),
+                inArray(runsTable.status, ACTIVE_RUN_STATUSES)
+              )
+            )
+            .returning({ id: runsTable.id })
+          if (!settled) throw new RunStoppedError()
+        })
+        await refreshRunTotals(runId)
+        return {
+          ideasCount: li.ideas.length,
+          findingsCount: findings.length,
+          runId,
+          status: 'awaiting_idea_approval'
+        }
+      }
+    } catch (err) {
+      console.warn(
+        `LinkedIn-only ideation skill failed for run ${runId}; falling back to default ideation:`,
+        err
+      )
+    }
   }
 
   // Over-generate so grounding, the review and the diversity filters have
@@ -845,16 +1058,12 @@ async function researchAndIdeate(
         .set({
           ...ideationOutcome,
           status: 'failed',
-          error:
-            modelError || 'No idea survived grounding and novelty checks'
+          error: modelError || NO_IDEAS_RUN_REASON
         })
         .where(eq(runStepsTable.id, ideationStep.id))
     }
     // The caller fails the run with this message and settles its totals.
-    throw new Error(
-      modelError ||
-        'No idea survived grounding and novelty checks. Add knowledge base sources or relax the research policy, then run again.'
-    )
+    throw new Error(modelError || NO_IDEAS_RUN_ERROR)
   }
 
   // One transaction: inserting ideas row by row meant a failure part-way
