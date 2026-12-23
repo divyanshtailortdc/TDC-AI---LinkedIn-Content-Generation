@@ -1,6 +1,7 @@
 'use client'
 
 import { loadSkillLibrary, uploadSkill } from '@/app/(app)/identity/skills/actions'
+import { useAiSkillOn } from '@/components/ai-skills-context'
 import { showToast } from '@/components/toast-notification'
 import { cn } from '@/lib/cn'
 import { IDENTITY_PATH } from '@/lib/identity-path'
@@ -95,7 +96,14 @@ export function useSkillLibrary(): LibraryState {
  * (addGoalSkills), so they show ticked and locked, marked "From goal". They
  * are never sent: picking another goal must not leave them picked.
  */
-export function SkillPicker({
+export function SkillPicker(props: Parameters<typeof SkillPickerList>[0]) {
+  // Skills turned off in Settings → Configurations: no picker anywhere, and
+  // the library is not read.
+  const on = useAiSkillOn('custom_skills')
+  return on ? <SkillPickerList {...props} /> : null
+}
+
+function SkillPickerList({
   target,
   value,
   onChange,
@@ -360,7 +368,9 @@ export function SkillsUsedNote({
   skills: SkillUse[] | null | undefined
   className?: string
 }) {
-  if (!skills || skills.length === 0) return null
+  // Skills turned off: what earlier pieces were written with is not shown either.
+  const on = useAiSkillOn('custom_skills')
+  if (!on || !skills || skills.length === 0) return null
   return (
     <p className={cn('text-muted flex items-center gap-1.5 text-[11px]', className)}>
       <Sparkles className="text-accent h-3 w-3 shrink-0" aria-hidden />

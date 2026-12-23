@@ -165,8 +165,7 @@ export async function generateLinkedInIdeasAction(
 
 const DraftRequestSchema = z.object({
   idea: LinkedInIdeaItemSchema,
-  suppliedPersonalContext: z.string().max(4000).nullable().optional(),
-  forceJudge: z.boolean().optional()
+  suppliedPersonalContext: z.string().max(4000).nullable().optional()
 })
 
 export async function draftLinkedInPostAction(
@@ -175,8 +174,6 @@ export async function draftLinkedInPostAction(
 ): Promise<
   Result<{
     finalText: string
-    revisionsUsed: number
-    judgeRan: boolean
     humanizerScore: number
     passesTarget: boolean
     needsHumanReview: boolean
@@ -213,19 +210,14 @@ export async function draftLinkedInPostAction(
         ctx,
         idea: payload.idea,
         suppliedPersonalContext: payload.suppliedPersonalContext ?? null,
-        recentFormulaIds,
-        forceJudge: payload.forceJudge
+        recentFormulaIds
       })
 
       return {
         success: true,
         finalText: result.finalText,
-        revisionsUsed: result.revisionsUsed,
-        judgeRan: result.judgeRan,
         humanizerScore: result.humanizer.score,
-        passesTarget: result.verdict
-          ? result.verdict.passesTarget
-          : result.humanizer.passesTarget,
+        passesTarget: result.humanizer.passesTarget,
         needsHumanReview: result.post.needsHumanReview,
         humanReviewFlags: result.post.humanReviewFlags,
         modelUsed: result.modelUsed

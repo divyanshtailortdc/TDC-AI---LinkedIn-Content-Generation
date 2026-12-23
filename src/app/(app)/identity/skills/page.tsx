@@ -4,6 +4,8 @@ import { db } from '@/db'
 import { audiencesTable, preferencesTable } from '@/db/schema'
 import { resolveChannels } from '@/lib/formats'
 import { requireIdentity } from '@/lib/identity'
+import { loadAiSkills } from '@/lib/ai-skills/server'
+import { CONFIGURATIONS_SETTINGS_PATH } from '@/lib/settings-path'
 import {
   SKILL_TEMPLATES,
   skillProfileOf,
@@ -12,6 +14,7 @@ import {
 } from '@/lib/skill-library'
 import { listSkills } from '@/lib/skill-library/server'
 import { eq } from 'drizzle-orm'
+import { redirect } from 'next/navigation'
 import { SkillsClient, type TemplateView } from './skills-client'
 
 export const metadata: Metadata = { title: 'Skills · Account Setup' }
@@ -20,6 +23,11 @@ export const dynamic = 'force-dynamic'
 
 export default async function SkillsPage() {
   const account = await requireIdentity()
+  // Skills turned off in Settings → Configurations: the step is hidden, and
+  // its address leads to the switch. The skills themselves are kept.
+  if (!(await loadAiSkills(account.id)).custom_skills.enabled) {
+    redirect(CONFIGURATIONS_SETTINGS_PATH)
+  }
   const [skills, preferences, audiences] = await Promise.all([
     listSkills(account.id),
     db.query.preferencesTable.findFirst({

@@ -1,4 +1,8 @@
 import type { Metadata } from 'next'
+import {
+  AiSkillsProvider,
+  DEFAULT_AI_SKILL_STATES
+} from '@/components/ai-skills-context'
 import { AssistantDrawer } from '@/components/assistant/assistant-launcher'
 import { CommandPalette } from '@/components/command-palette'
 import { MobileNavProvider } from '@/components/mobile-nav'
@@ -13,6 +17,7 @@ import { db } from '@/db'
 import { ideasTable } from '@/db/schema'
 import { HelpButton } from '@/docs/components/help-button'
 import { isAICapable } from '@/lib/ai'
+import { loadAllAiSkillStates } from '@/lib/ai-skills/server'
 import { getIdentity, listIdentities } from '@/lib/identity'
 import { loadOnboardingView } from '@/lib/onboarding/view'
 import { activeProviderOf, configuredPlatformsFor } from '@/lib/publishing/config'
@@ -54,8 +59,13 @@ export default async function AppLayout({
   // chose another (no database read when only Buffer is set up).
   const via = await activeProviderOf(user.id, identity?.id)
   const configuredPlatforms = configuredPlatformsFor(via).map(id => ({ id }))
-  const [[{ pending = 0 } = {}], cookieStore, connections, onboarding] =
-    await Promise.all([
+  const [
+    [{ pending = 0 } = {}],
+    cookieStore,
+    connections,
+    onboarding,
+    aiSkillStates
+  ] = await Promise.all([
       // The badge on Ideas: what the active identity still has to approve.
       identity
         ? db
@@ -78,12 +88,27 @@ export default async function AppLayout({
         : [],
       // The getting-started progress: the first-run tour and the publish
       // review read it.
-      loadOnboardingView(user.id, identity)
+      loadOnboardingView(user.id, identity),
+      // The identity's AI switches (Settings → Configurations): what they
+      // turn off is hidden everywhere. A failed read (a database without
+      // their migration) keeps the defaults rather than breaking every page.
+      identity
+        ? loadAllAiSkillStates(identity.id).then(
+            r => r.states,
+            err => {
+              console.error('Could not read the AI skill switches:', err)
+              return DEFAULT_AI_SKILL_STATES
+            }
+          )
+        : DEFAULT_AI_SKILL_STATES
     ])
   const sidebarCollapsed =
     cookieStore.get(SIDEBAR_COLLAPSED_COOKIE)?.value === '1'
 
   return (
+    // The AI switches reach every client component (the tree inside is not
+    // re-indented, to keep this change small).
+    <AiSkillsProvider states={aiSkillStates}>
     <MobileNavProvider>
       <OnboardingProvider key={identity?.id ?? 'none'} initial={onboarding}>
         <PublishingStatusProvider
@@ -157,5 +182,6 @@ export default async function AppLayout({
         </PublishingStatusProvider>
       </OnboardingProvider>
     </MobileNavProvider>
+    </AiSkillsProvider>
   )
 }

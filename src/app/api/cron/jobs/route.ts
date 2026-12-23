@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { after } from 'next/server'
 import { env } from '~/env'
+import { runCompetitorJobs } from '~/jobs/competitors'
 import { recoverAbandonedDrafting } from '~/jobs/drafting-queue'
 import { runKnowledgeJobs } from '~/jobs/knowledge'
 import { runLearningPass } from '~/lib/learning/pass'
@@ -71,7 +72,9 @@ export async function GET(request: Request) {
       runLearningPass().catch(err => console.error('Cron learning error:', err)),
       // Published posts' results, and what they teach (src/lib/performance/pass.ts).
       // Each post is read at most once every 20 hours, so frequent calls cost little.
-      runPerformancePass().catch(err => console.error('Cron performance error:', err))
+      runPerformancePass().catch(err => console.error('Cron performance error:', err)),
+      // Competitor research that is due (src/jobs/competitors.ts).
+      runCompetitorJobs().catch(err => console.error('Cron competitor error:', err))
     ])
   )
 

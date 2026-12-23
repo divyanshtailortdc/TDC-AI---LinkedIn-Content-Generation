@@ -24,6 +24,8 @@ import { goalActionsOf, goalCtasOf, type GoalCta } from '@/lib/goal-ctas'
 import { otherProfileLink, profileLinksOf } from '@/lib/profile-links'
 import type { PlatformInsights } from '@/lib/profile-insights/render'
 import type { ActiveSkill } from '@/lib/skill-library'
+import { resolveAiSkills, type ResolvedAiSkills } from '@/lib/ai-skills/registry'
+import type { CompetitorIntel } from '@/lib/competitors/render'
 import {
   goalServes,
   isCasualStyle,
@@ -137,6 +139,12 @@ export interface ResolvedPreferences {
   guardrails: Guardrails
   /** The formats this identity drafts and what it said about each platform. */
   channels: ResolvedChannels
+  /**
+   * Which built-in AI capabilities are on (src/lib/ai-skills). Optional so
+   * contexts built by hand keep compiling; read it through isAiSkillEnabled,
+   * which gives today's defaults when it is absent.
+   */
+  aiSkills?: ResolvedAiSkills
 }
 
 export interface HistoryDraft {
@@ -253,6 +261,12 @@ export interface GenerationContext {
    */
   platformInsights?: PlatformInsights
   /**
+   * The identity's competitor research summary (src/lib/competitors), set by
+   * ideation runs only while Competitor Intelligence is on and a brief
+   * exists. Absent, every prompt reads as it did without it.
+   */
+  competitorIntel?: CompetitorIntel
+  /**
    * What the author's own feedback taught (src/lib/learning): preferences
    * every prompt follows, and recent feedback in their words. Absent (tests,
    * a database without the learning tables) or turned off, prompts carry the
@@ -309,6 +323,7 @@ type OptionalPreferenceColumns =
   | 'channelSettings'
   | 'identitySkills'
   | 'disabledSkills'
+  | 'aiSkills'
 
 export function resolvePreferences(
   // The channel columns are optional so a row read before they existed (or
@@ -335,7 +350,8 @@ export function resolvePreferences(
       hashtags: parseHashtagPolicy(hashtagPolicy)
     },
     guardrails: merge(DEFAULT_GUARDRAILS, row?.guardrails),
-    channels: resolveChannels(row)
+    channels: resolveChannels(row),
+    aiSkills: resolveAiSkills(row?.aiSkills)
   }
 }
 

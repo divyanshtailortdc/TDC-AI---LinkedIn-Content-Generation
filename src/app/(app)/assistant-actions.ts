@@ -75,6 +75,7 @@ import { pollRunProgressForUser, stopRunForUser } from '@/lib/services/runs'
 import { isNoIdeasRunError } from '@/lib/run-status'
 import { requireUser } from '@/lib/session'
 import { listSkills } from '@/lib/skill-library/server'
+import { loadAiSkills } from '@/lib/ai-skills/server'
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { after } from 'next/server'
 
@@ -266,7 +267,7 @@ export async function assistantIdeaChoices(
       limit: 30
     }),
     loadChannels(identity.id),
-    listSkills(identity.id)
+    listUsableSkills(identity.id)
   ])
   const ideas = listed.ideas
     .filter(i =>
@@ -543,6 +544,13 @@ async function previewPost(
   }
 }
 
+/** The skills Kavi's cards offer: none while Skills is turned off (Settings → Configurations). */
+async function listUsableSkills(accountId: string) {
+  return (await loadAiSkills(accountId)).custom_skills.enabled
+    ? listSkills(accountId)
+    : []
+}
+
 /**
  * What the find-ideas card offers (startIdeaRun, ideasFromFile): the
  * identity's active goals, the platforms it writes for, and its skills, so
@@ -556,7 +564,7 @@ export async function assistantRunSetup(identityId: string) {
   const [goals, channels, skills] = await Promise.all([
     listIdentityGoals(identity.id),
     loadChannels(identity.id),
-    listSkills(identity.id)
+    listUsableSkills(identity.id)
   ])
   const platforms = [
     ...new Set(

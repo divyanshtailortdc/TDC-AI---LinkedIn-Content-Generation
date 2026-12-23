@@ -98,6 +98,10 @@ import { generateLinkedInIdeas } from '~/lib/ai/skills/linkedin-ideation'
 import { classifyLinkedInHook } from '~/lib/linkedin-hooks/formulas'
 import { desc } from 'drizzle-orm'
 import { postDraftsTable } from '@/db/schema'
+import { isAiSkillEnabled } from '~/lib/ai-skills/registry'
+import { loadCompetitorIntel } from '~/lib/competitors/views'
+import { opportunitiesFor, type TaggableIdea } from '~/lib/content-gaps/opportunities'
+import { tagIdeaOpportunities } from '~/lib/ai/skills/opportunity-tagging'
 
 /**
  * A run's first half: gather context, research (fixed search or the research
@@ -379,14 +383,29 @@ async function researchAndIdeate(
       `None of the goals picked for this run are for ${label}. Start a new run with a goal set for ${label} or for every platform.`
     )
   }
+  // The last competitor research, only while Competitor Intelligence is on.
+  // Never researched here: src/jobs/competitors.ts does that in the
+  // background. Without it the prompts read exactly as before.
+  const competitorIntel = await loadCompetitorIntel(run.accountId, baseCtx.prefs.aiSkills)
   const ctx: GenerationContext = {
     ...baseCtx,
     selectedGoals,
     primaryGoal: selectedGoals[0] ?? null,
     ...(targetAudience
       ? { audiences: [targetAudience, ...baseCtx.audiences] }
-      : {})
+      : {}),
+    ...(competitorIntel ? { competitorIntel } : {})
   }
+  // Trend Intelligence off: no trend scan, and LinkedIn-only runs neither
+  // refresh nor read the LinkedIn research brief. Goal research still runs.
+  const trendOn = isAiSkillEnabled(ctx.prefs, 'trend_intelligence')
+  /** The opportunity each idea acts on, when competitor research is in use; never fails the run. */
+  const tagOpportunities = <T,>(items: T[], toTaggable: (item: T, ref: string) => TaggableIdea) =>
+    competitorIntel
+      ? opportunitiesFor(items, toTaggable, ideas =>
+          tagIdeaOpportunities(ideas, competitorIntel.brief, competitorIntel.fetchedAt, signal)
+        )
+      : Promise.resolve(items.map(() => null))
 
   let ideationUsage: CallUsage = EMPTY_USAGE
 
@@ -463,7 +482,7 @@ async function researchAndIdeate(
     reason: string
     expiresAt: string | null
   } | null = null
-  if (isLinkedInOnlyRun(platformIds)) {
+  if (trendOn && isLinkedInOnlyRun(platformIds)) {
     try {
       const outcome = await ensureFreshLinkedInInsights(ctx, {
         runId,
@@ -495,11 +514,13 @@ async function researchAndIdeate(
   // and remove the standalone `retrieveKnowledgePassages` / `researchTheWeb` / `runTrendScan` grouping below.
   const [research, trendFindings, passages, stories] = await Promise.all([
     researchTheWeb(ctx, style),
-    runTrendScan(
-      ctx,
-      { platforms: platformIds.map(p => PLATFORMS[p].label), platformIds, style },
-      q => trendQueries.push(q)
-    ),
+    trendOn
+      ? runTrendScan(
+          ctx,
+          { platforms: platformIds.map(p => PLATFORMS[p].label), platformIds, style },
+          q => trendQueries.push(q)
+        )
+      : Promise.resolve([] as Finding[]),
     retrieveKnowledgePassages(ctx, selectKnowledgeDocs(ctx), { embed }),
     Promise.resolve([] as Awaited<ReturnType<typeof retrieveNewsletterStories>>)
   ])
@@ -571,6 +592,17 @@ async function researchAndIdeate(
           ...(linkedInInsightsRefresh
             ? { linkedinInsights: linkedInInsightsRefresh }
             : {}),
+          // Only when not the default, so existing runs record what they did.
+          ...(!trendOn ? { trendIntelligence: 'off' } : {}),
+          ...(competitorIntel
+            ? {
+                competitorIntel: {
+                  researchedAt: competitorIntel.fetchedAt,
+                  competitors: competitorIntel.brief.competitors.length,
+                  opportunities: competitorIntel.brief.opportunities.length
+                }
+              }
+            : {}),
           ...research.details,
           usage: research.usage
         }
@@ -608,7 +640,9 @@ async function researchAndIdeate(
     try {
       const [insightsRow, analyticsReport, recentIdeas, recentDrafts] =
         await Promise.all([
-          getLinkedInInsightsRow(db, run.accountId).catch(() => null),
+          trendOn
+            ? getLinkedInInsightsRow(db, run.accountId).catch(() => null)
+            : Promise.resolve(null),
           loadAndAnalyzeLinkedIn(db, run.accountId).catch(() => null),
           db
             .select({ title: ideasTable.title })
@@ -646,12 +680,19 @@ async function researchAndIdeate(
       if (li.ideas.length > 0) {
         const goalByTitle = new Map(ctx.selectedGoals.map(g => [g.title, g]))
         const fallbackGoal = ctx.selectedGoals[0]!
+        const liOpportunities = await tagOpportunities(li.ideas, (item, ref) => ({
+          ref,
+          title: item.topic,
+          thesis: item.angle,
+          angle: item.contentStyle
+        }))
         await db.transaction(async tx => {
           signal.throwIfAborted()
           await tx.insert(ideasTable).values(
-            li.ideas.map(item => {
+            li.ideas.map((item, index) => {
               const goal = goalByTitle.get(item.relatedGoal) ?? fallbackGoal
               return {
+                opportunity: liOpportunities[index] ?? null,
                 accountId: ctx.account.id,
                 runId,
                 goalId: goal.id,
@@ -1070,15 +1111,22 @@ async function researchAndIdeate(
   // (a model-written value too long for its column, say) left some ideas
   // saved on a run that then read as failed.
   const goalsById = new Map(ctx.selectedGoals.map(g => [g.id, g]))
+  const opportunities = await tagOpportunities(selected, (idea, ref) => ({
+    ref,
+    title: idea.title,
+    thesis: idea.thesis,
+    angle: idea.angle
+  }))
   await db.transaction(async tx => {
     // Inside the transaction, so a run failed at its deadline or stopped
     // meanwhile gets neither the ideas nor the status that goes with them.
     signal.throwIfAborted()
     await tx.insert(ideasTable).values(
-      selected.map(idea => {
+      selected.map((idea, index) => {
         // Validation guarantees one of the run's goals.
         const goal = goalsById.get(idea.goalId!)!
         return {
+        opportunity: opportunities[index] ?? null,
         accountId: ctx.account.id,
         runId,
         goalId: goal.id,

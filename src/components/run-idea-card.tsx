@@ -9,6 +9,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  Compass,
   Edit3,
   ExternalLink,
   Flame,
@@ -34,6 +35,9 @@ import {
 } from '@/lib/research/source-credibility'
 import { describeReference } from '@/lib/reference-post/render'
 import type { SharedPostRef } from '@/lib/reference-post/types'
+import type { IdeaOpportunity } from '@/lib/content-gaps/types'
+import { IdeaGapPanel } from '@/components/content-gaps/idea-gap-panel'
+import { useAiSkillStates } from '@/components/ai-skills-context'
 
 interface EvidenceItem {
   claim?: string
@@ -88,6 +92,8 @@ export interface RunIdeaCardData {
   reference?: SharedPostRef | null
   /** The formats it has posts in (a drafted idea): "Drafted LinkedIn post". */
   postFormats?: string[] | null
+  /** The competitor-research opportunity it acts on; null when none was used. */
+  opportunity?: IdeaOpportunity | null
   status: string
 }
 
@@ -256,9 +262,19 @@ export function RunIdeaCard({
   // states no facts needs no sources (src/lib/idea-scorecard).
   const weakSources = isOpen && hasWeakSources(idea)
   const sourcesReason = idea.scorecard?.sources?.reason
+  // A capability turned off in Settings → Configurations shows nothing of
+  // what it added, on ideas made before it was turned off too.
+  const skills = useAiSkillStates()
   const trend = idea.scorecard?.trendRelevance
-  const onTrend = isOpen && !!trend && trend.score >= ON_TREND
-  const scoreRows = scoreRowsFor(idea, evidence.length)
+  const onTrend =
+    skills.trend_intelligence && isOpen && !!trend && trend.score >= ON_TREND
+  const scoreRows = scoreRowsFor(idea, evidence.length).filter(
+    row => skills.trend_intelligence || row.key !== 'trendRelevance'
+  )
+  const opportunity = skills.competitor_intelligence
+    ? (idea.opportunity ?? null)
+    : null
+  const hasOpportunity = isOpen && !!opportunity
 
   const hasDetails =
     !!idea.hookConcept ||
@@ -269,10 +285,13 @@ export function RunIdeaCard({
     !!detailThesis ||
     !!detailTakeaway ||
     !!idea.noveltyNote ||
+    !!opportunity ||
     !!idea.goalFitNote ||
     evidence.length > 0 ||
     scoreRows.length > 0 ||
-    canEdit
+    canEdit ||
+    // Find content gaps sits in Details, so Details is offered for it.
+    (skills.content_gap_finder && idea.status !== 'drafting')
 
   const handleSaveEdit = async () => {
     const saved = await onEditSave(idea.id, {
@@ -308,6 +327,7 @@ export function RunIdeaCard({
         !!idea.reference ||
         weakSources ||
         onTrend ||
+        hasOpportunity ||
         showStatus) && (
         <div className="mb-2 flex min-w-0 items-center gap-2 text-xs">
           {showCheckbox && (
@@ -364,6 +384,15 @@ export function RunIdeaCard({
             </a>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {hasOpportunity && !weakSources && (
+              <span
+                title={`Competitor opportunity: ${opportunity!.opportunity}`}
+                className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2 py-0.5 font-semibold text-indigo-700 dark:text-indigo-400"
+              >
+                <Compass className="h-3 w-3" />
+                Opportunity
+              </span>
+            )}
             {onTrend && !weakSources && (
               <span
                 title={trend!.reason}
@@ -498,6 +527,9 @@ export function RunIdeaCard({
 
           {showDetails && (
             <div className="border-border mt-4 space-y-3 border-t pt-4 text-sm">
+              {/* Content Gap Finder first, above the details. Never while
+                  drafting: its posts are being saved against it. */}
+              {idea.status !== 'drafting' && <IdeaGapPanel ideaId={idea.id} />}
               {goals.length > 1 && (
                 <DetailRow label="Goals">
                   {goals[0]} (main goal; sets the call to action), also{' '}
@@ -536,6 +568,7 @@ export function RunIdeaCard({
                   {idea.noveltyNote}
                 </DetailRow>
               )}
+              {opportunity && <OpportunityBlock opportunity={opportunity} />}
               {scoreRows.length > 0 && <ScoreList rows={scoreRows} />}
 
               {evidence.length > 0 && (
@@ -930,6 +963,59 @@ function DetailRow({
       <p className="text-foreground/85 leading-relaxed">{children}</p>
     </div>
   )
+}
+
+/** The researched competitor opportunity the idea acts on (src/lib/competitors). */
+function OpportunityBlock({ opportunity }: { opportunity: IdeaOpportunity }) {
+  const rows: Array<[string, string]> = [
+    ['Why it matters', opportunity.whyItMatters],
+    ['Unlike competitors', opportunity.ideaDifferentiation || opportunity.competitorDifferentiation],
+    ['Unique angle', opportunity.uniqueAngle],
+    ['For your audience', opportunity.audienceRelevance]
+  ]
+  return (
+    <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-xs">
+      <p className="mb-1 flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-400">
+        <Compass className="h-3.5 w-3.5" />
+        Opportunity: {opportunity.opportunity}
+      </p>
+      <dl className="text-foreground/80 space-y-0.5 leading-relaxed">
+        {rows
+          .filter(([, text]) => text)
+          .map(([label, text]) => (
+            <div key={label}>
+              <dt className="text-muted inline font-medium">{label}: </dt>
+              <dd className="inline">{text}</dd>
+            </div>
+          ))}
+      </dl>
+      {opportunity.sourceUrls.length > 0 && (
+        <p className="text-muted mt-1 flex flex-wrap gap-x-2">
+          Sources:
+          {opportunity.sourceUrls.slice(0, 4).map(url => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent inline-flex max-w-48 items-center gap-0.5 hover:underline"
+            >
+              <span className="truncate">{hostOf(url)}</span>
+              <ExternalLink className="h-3 w-3 shrink-0" />
+            </a>
+          ))}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
 }
 
 function RiskList({ risks }: { risks: string[] }) {

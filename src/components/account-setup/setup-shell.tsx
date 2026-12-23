@@ -4,7 +4,8 @@ import dynamic from 'next/dynamic'
 import { usePathname } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { SetupFrame, SetupStepper } from './setup-frame'
-import { getStepIndex, SETUP_STEPS } from './steps'
+import { useSetupSteps } from './setup-frame'
+import { getStepIndex } from './steps'
 import { IDENTITY_PATH } from '@/lib/identity-path'
 import { initialsOf } from '@/lib/initials'
 
@@ -37,9 +38,10 @@ export function SetupShell({
   children: ReactNode
 }) {
   const pathname = usePathname()
-  const index = getStepIndex(pathname)
-  const next = SETUP_STEPS[index + 1]
-  const prev = index > 0 ? SETUP_STEPS[index - 1] : undefined
+  const steps = useSetupSteps()
+  const index = getStepIndex(pathname, steps)
+  const next = steps[index + 1]
+  const prev = index > 0 ? steps[index - 1] : undefined
 
   const initials = initialsOf(account.name)
 
