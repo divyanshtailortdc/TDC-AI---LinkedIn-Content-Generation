@@ -266,11 +266,8 @@ export function RunIdeaCard({
   // what it added, on ideas made before it was turned off too.
   const skills = useAiSkillStates()
   const trend = idea.scorecard?.trendRelevance
-  const onTrend =
-    skills.trend_intelligence && isOpen && !!trend && trend.score >= ON_TREND
-  const scoreRows = scoreRowsFor(idea, evidence.length).filter(
-    row => skills.trend_intelligence || row.key !== 'trendRelevance'
-  )
+  const onTrend = isOpen && !!trend && trend.score >= ON_TREND
+  const scoreRows = scoreRowsFor(idea, evidence.length)
   const opportunity = skills.competitor_intelligence
     ? (idea.opportunity ?? null)
     : null

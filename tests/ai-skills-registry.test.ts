@@ -35,8 +35,6 @@ describe('AI skills registry', () => {
         'competitor research is opt-in'
       )
       assert.strictEqual(skills.content_gap_finder.enabled, true)
-      assert.strictEqual(skills.trend_intelligence.enabled, true)
-      assert.strictEqual(skills.humanization.enabled, true)
       assert.strictEqual(
         skills.custom_skills.enabled,
         true,
@@ -52,15 +50,13 @@ describe('AI skills registry', () => {
   it('reads saved switches and ignores malformed values', () => {
     const skills = resolveAiSkills({
       competitor_intelligence: { enabled: true, refreshDays: 7 },
-      humanization: { enabled: false },
-      trend_intelligence: { enabled: 'no' },
+      custom_skills: { enabled: 'no' },
       content_gap_finder: 'off'
     })
     assert.strictEqual(skills.competitor_intelligence.enabled, true)
     assert.strictEqual(skills.competitor_intelligence.refreshDays, 7)
-    assert.strictEqual(skills.humanization.enabled, false)
     assert.strictEqual(
-      skills.trend_intelligence.enabled,
+      skills.custom_skills.enabled,
       true,
       'a non-boolean falls back to the default'
     )
@@ -76,13 +72,13 @@ describe('AI skills registry', () => {
   it('switches are independent: turning one off keeps every other saved value', () => {
     const saved = {
       competitor_intelligence: { enabled: true, refreshDays: 30 },
-      humanization: { enabled: false }
+      custom_skills: { enabled: false }
     }
-    const next = withAiSkillEnabled(saved, 'trend_intelligence', false)
+    const next = withAiSkillEnabled(saved, 'content_gap_finder', false)
     assert.deepStrictEqual(next, {
       competitor_intelligence: { enabled: true, refreshDays: 30 },
-      humanization: { enabled: false },
-      trend_intelligence: { enabled: false }
+      custom_skills: { enabled: false },
+      content_gap_finder: { enabled: false }
     })
     // Turning competitor intelligence off keeps its interval.
     const off = withAiSkillEnabled(next, 'competitor_intelligence', false)
@@ -90,16 +86,16 @@ describe('AI skills registry', () => {
       enabled: false,
       refreshDays: 30
     })
-    assert.deepStrictEqual(off.humanization, { enabled: false })
+    assert.deepStrictEqual(off.custom_skills, { enabled: false })
     // The input is not mutated.
     assert.strictEqual(saved.competitor_intelligence.enabled, true)
   })
 
   it('accepts only the offered refresh intervals', () => {
     assert.deepStrictEqual(
-      withCompetitorRefreshDays({ humanization: { enabled: false } }, 7),
+      withCompetitorRefreshDays({ custom_skills: { enabled: false } }, 7),
       {
-        humanization: { enabled: false },
+        custom_skills: { enabled: false },
         competitor_intelligence: { refreshDays: 7 }
       }
     )
@@ -107,23 +103,27 @@ describe('AI skills registry', () => {
   })
 
   it('isAiSkillEnabled uses the defaults when a context carries no settings', () => {
-    assert.strictEqual(isAiSkillEnabled(undefined, 'humanization'), true)
+    assert.strictEqual(isAiSkillEnabled(undefined, 'content_gap_finder'), true)
     assert.strictEqual(isAiSkillEnabled({}, 'competitor_intelligence'), false)
     const prefs = {
-      aiSkills: resolveAiSkills({ humanization: { enabled: false } })
+      aiSkills: resolveAiSkills({ content_gap_finder: { enabled: false } })
     }
-    assert.strictEqual(isAiSkillEnabled(prefs, 'humanization'), false)
-    assert.strictEqual(isAiSkillEnabled(prefs, 'trend_intelligence'), true)
+    assert.strictEqual(isAiSkillEnabled(prefs, 'content_gap_finder'), false)
+    assert.strictEqual(isAiSkillEnabled(prefs, 'custom_skills'), true)
   })
 
   it('resolvePreferences carries the switches to generation', () => {
     const prefs = resolvePreferences(undefined, undefined)
-    assert.strictEqual(prefs.aiSkills?.trend_intelligence.enabled, true)
+    assert.strictEqual(prefs.aiSkills?.content_gap_finder.enabled, true)
     assert.strictEqual(prefs.aiSkills?.competitor_intelligence.enabled, false)
   })
 
   it('guards ids from the client', () => {
-    assert.ok(isAiSkillId('humanization'))
+    assert.ok(isAiSkillId('content_gap_finder'))
+    assert.ok(
+      !isAiSkillId('humanization') && !isAiSkillId('trend_intelligence'),
+      'humanization and trend intelligence are always on, not switches'
+    )
     assert.ok(!isAiSkillId('quality_judge'), 'the quality judge was removed')
     assert.ok(
       !isAiSkillId('learning'),

@@ -109,7 +109,6 @@ import {
 } from '../variety'
 import { editMergedPost } from '../skills/merge-edit'
 import { runLinkedInHumanizerLint } from '~/lib/linkedin-lint/humanizer'
-import { isAiSkillEnabled } from '~/lib/ai-skills/registry'
 import { addUsage } from '../usage'
 import {
   cleanSkillUses,
@@ -637,15 +636,12 @@ async function prepareLinkedInPost(
   }
   let humanizer = runLinkedInHumanizerLint(postFullText(draft), humanizerOpts)
   let revisionsUsed = 0
-  // Humanization off (Settings → Configurations): its AI-tell findings neither
-  // trigger nor steer a revision. The linter is separate and keeps working.
-  const humanizationOn = isAiSkillEnabled(ctx.prefs, 'humanization')
 
   const blocking = lintFindings.filter(f => f.severity === 'error' && !f.passed)
   let currentBlockingCount = blocking.length
   let currentSevereCount = humanizer.severe.length
   const needsHumanizerRevision =
-    humanizationOn && (humanizer.severe.length > 0 || humanizer.mild.length > 5)
+    humanizer.severe.length > 0 || humanizer.mild.length > 5
 
   if (blocking.length > 0 || needsHumanizerRevision) {
     while (revisionsUsed < MAX_LINKEDIN_REVISIONS) {
@@ -654,8 +650,8 @@ async function prepareLinkedInPost(
       )
       const activeIssues = [
         ...activeBlocking.map(f => f.message),
-        ...(humanizationOn ? humanizer.severe.map(i => `[SEVERE ${i.code}] ${i.message}`) : []),
-        ...(humanizationOn && humanizer.mild.length > 5
+        ...humanizer.severe.map(i => `[SEVERE ${i.code}] ${i.message}`),
+        ...(humanizer.mild.length > 5
           ? humanizer.mild.slice(0, 6).map(i => `[MILD ${i.code}] ${i.message}`)
           : [])
       ]
@@ -751,9 +747,7 @@ async function prepareLinkedInPost(
         severeCount: humanizer.severe.length,
         mildCount: humanizer.mild.length,
         hookFormula: humanizer.hookClassification.formulaId,
-        needsHumanReview: Array.from(new Set(humanizer.needsHumanReview)),
-        // Measured, but not acted on (Settings → Configurations).
-        ...(humanizationOn ? {} : { humanizationOff: true })
+        needsHumanReview: Array.from(new Set(humanizer.needsHumanReview))
       },
       usage: checkUsage
     }

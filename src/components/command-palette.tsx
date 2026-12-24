@@ -341,7 +341,7 @@ function useCommands({
         group: 'Settings',
         icon: SlidersHorizontal,
         keywords:
-          'settings ai skills features competitor analysis intelligence gap finder trend humanization enable disable',
+          'settings ai skills features competitor analysis intelligence gap finder enable disable',
         run: go(CONFIGURATIONS_SETTINGS_PATH)
       },
       {

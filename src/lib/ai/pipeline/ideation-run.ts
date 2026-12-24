@@ -98,7 +98,6 @@ import { generateLinkedInIdeas } from '~/lib/ai/skills/linkedin-ideation'
 import { classifyLinkedInHook } from '~/lib/linkedin-hooks/formulas'
 import { desc } from 'drizzle-orm'
 import { postDraftsTable } from '@/db/schema'
-import { isAiSkillEnabled } from '~/lib/ai-skills/registry'
 import { loadCompetitorIntel } from '~/lib/competitors/views'
 import { opportunitiesFor, type TaggableIdea } from '~/lib/content-gaps/opportunities'
 import { tagIdeaOpportunities } from '~/lib/ai/skills/opportunity-tagging'
@@ -396,9 +395,6 @@ async function researchAndIdeate(
       : {}),
     ...(competitorIntel ? { competitorIntel } : {})
   }
-  // Trend Intelligence off: no trend scan, and LinkedIn-only runs neither
-  // refresh nor read the LinkedIn research brief. Goal research still runs.
-  const trendOn = isAiSkillEnabled(ctx.prefs, 'trend_intelligence')
   /** The opportunity each idea acts on, when competitor research is in use; never fails the run. */
   const tagOpportunities = <T,>(items: T[], toTaggable: (item: T, ref: string) => TaggableIdea) =>
     competitorIntel
@@ -482,7 +478,7 @@ async function researchAndIdeate(
     reason: string
     expiresAt: string | null
   } | null = null
-  if (trendOn && isLinkedInOnlyRun(platformIds)) {
+  if (isLinkedInOnlyRun(platformIds)) {
     try {
       const outcome = await ensureFreshLinkedInInsights(ctx, {
         runId,
@@ -514,13 +510,11 @@ async function researchAndIdeate(
   // and remove the standalone `retrieveKnowledgePassages` / `researchTheWeb` / `runTrendScan` grouping below.
   const [research, trendFindings, passages, stories] = await Promise.all([
     researchTheWeb(ctx, style),
-    trendOn
-      ? runTrendScan(
-          ctx,
-          { platforms: platformIds.map(p => PLATFORMS[p].label), platformIds, style },
-          q => trendQueries.push(q)
-        )
-      : Promise.resolve([] as Finding[]),
+    runTrendScan(
+      ctx,
+      { platforms: platformIds.map(p => PLATFORMS[p].label), platformIds, style },
+      q => trendQueries.push(q)
+    ),
     retrieveKnowledgePassages(ctx, selectKnowledgeDocs(ctx), { embed }),
     Promise.resolve([] as Awaited<ReturnType<typeof retrieveNewsletterStories>>)
   ])
@@ -592,8 +586,6 @@ async function researchAndIdeate(
           ...(linkedInInsightsRefresh
             ? { linkedinInsights: linkedInInsightsRefresh }
             : {}),
-          // Only when not the default, so existing runs record what they did.
-          ...(!trendOn ? { trendIntelligence: 'off' } : {}),
           ...(competitorIntel
             ? {
                 competitorIntel: {
@@ -640,9 +632,7 @@ async function researchAndIdeate(
     try {
       const [insightsRow, analyticsReport, recentIdeas, recentDrafts] =
         await Promise.all([
-          trendOn
-            ? getLinkedInInsightsRow(db, run.accountId).catch(() => null)
-            : Promise.resolve(null),
+          getLinkedInInsightsRow(db, run.accountId).catch(() => null),
           loadAndAnalyzeLinkedIn(db, run.accountId).catch(() => null),
           db
             .select({ title: ideasTable.title })
