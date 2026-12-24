@@ -29,7 +29,7 @@ import { FOCUS_RING, TONES } from '@/components/ui/tone'
 import { cn } from '@/lib/cn'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
 import type { PageInfo } from '@/lib/pagination'
-import { isPlatformId, PLATFORMS } from '@/lib/platforms'
+import { runPlatformsLabel } from '@/lib/formats'
 import type { RunSpendSummary } from '@/lib/run-spend'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import { pollRuns } from './actions'
@@ -57,6 +57,8 @@ interface RunSummary {
   trigger: string
   /** The one platform the run wrote for; null for every platform. */
   channel?: string | null
+  /** The platforms ticked for it in Kavi's chat; null for a run started elsewhere. */
+  channels?: string[] | null
   status: string
   currentStep: number
   totalSteps: number
@@ -349,7 +351,7 @@ function RunRow({ run }: { run: RunSummary }) {
     ? ideationStageOf(run.status)
     : null
   const goals = run.goalTitles ?? []
-  const platform = isPlatformId(run.channel) ? PLATFORMS[run.channel].name : null
+  const platform = runPlatformsLabel(run)
   const tokens = run.tokenCounts?.totalTokens || 0
   const outcome = outcomeOf(run)
   const hover = [

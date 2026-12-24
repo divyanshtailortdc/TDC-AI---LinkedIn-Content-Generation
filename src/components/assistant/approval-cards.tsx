@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
+import { FieldError, ProblemList, useGenerationCheck } from './generation-check'
 import {
   Callout,
   Card,
@@ -1022,6 +1023,11 @@ export function RewriteApprovalCard({
   )
   const [instruction, setInstruction] = useState(suggested)
   const canRespond = isNewest && !busy
+  const [tried, setTried] = useState(false)
+  const check = useGenerationCheck(identityId, {
+    active: asking && isNewest,
+    onOpen: { work: 'rewrite', postId }
+  })
 
   if (part.state === 'approval-responded')
     return part.approval.approved ? (
@@ -1045,12 +1051,20 @@ export function RewriteApprovalCard({
   const entry = previews.posts[0]
   const said = instruction.trim()
   const approvalId = part.approval.id
-  const submit = () =>
+  const wordsError =
+    said.length < 3 ? 'Say what to change, in a few words.' : null
+  const submit = async () => {
+    setTried(true)
+    if (wordsError || !entry?.post) return
+    // Checked again now: it may have been published since the card opened.
+    const found = await check.check({ work: 'rewrite', postId })
+    if (found.some(p => p.blocks)) return
     onRespond(
       approvalId,
       true,
       said === suggested ? undefined : encodeRewriteChoice(said)
     )
+  }
 
   return (
     <Card
@@ -1063,8 +1077,9 @@ export function RewriteApprovalCard({
           <Button
             type="button"
             size="sm"
-            disabled={!canRespond || said.length < 3 || !entry?.post}
-            onClick={submit}
+            disabled={!canRespond || !entry?.post}
+            loading={check.checking}
+            onClick={() => void submit()}
           >
             <PenLine aria-hidden className="h-3.5 w-3.5" />
             Rewrite
@@ -1078,9 +1093,6 @@ export function RewriteApprovalCard({
           >
             Not now
           </Button>
-          {said.length < 3 && (
-            <span className="text-muted text-[11px]">Say what to change first.</span>
-          )}
         </>
       }
     >
@@ -1112,8 +1124,11 @@ export function RewriteApprovalCard({
         disabled={!canRespond}
         onChange={e => setInstruction(e.target.value)}
         placeholder="For example: shorter, and end with a question."
+        aria-invalid={(tried && Boolean(wordsError)) || undefined}
         className="text-xs"
       />
+      {tried && wordsError && <FieldError>{wordsError}</FieldError>}
+      {entry?.post && <ProblemList problems={check.problems} />}
     </Card>
   )
 }

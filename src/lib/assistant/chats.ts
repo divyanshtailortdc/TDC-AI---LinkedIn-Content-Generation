@@ -5,7 +5,19 @@ import { agentMessagesTable, agentThreadsTable } from '@/db/schema'
 import { isUuid } from '@/lib/ids'
 import { deleteChatFiles } from '@/lib/media/image-store'
 import type { UIMessage } from 'ai'
-import { and, asc, desc, eq, gte, isNull, lt, max, or } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  isNull,
+  lt,
+  max,
+  notExists,
+  or,
+  sql
+} from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chatFileOf, chatFilesOf } from './chat-files'
@@ -25,10 +37,13 @@ import { ASSISTANT_TOOL_NAMES } from './tool-registry'
 /** How many chats the panel lists. */
 export const LISTED_CHATS = 30
 const TITLE_CHARS = 80
+const PREVIEW_CHARS = 140
 
 export interface SavedChat {
   id: string
   title: string
+  /** How Kavi's last answer ended, on one line: tells apart chats of the same title. */
+  preview: string | null
   updatedAt: string
 }
 
@@ -51,6 +66,19 @@ export function chatTitle(messages: UIMessage[]): string {
       : text
   }
   return 'New chat'
+}
+
+/** Text of an answer on one short line, without its Markdown marks. */
+export function chatPreview(text: string): string {
+  const line = text
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s+/gm, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return line.length > PREVIEW_CHARS
+    ? `${line.slice(0, PREVIEW_CHARS - 1).trimEnd()}…`
+    : line
 }
 
 const KNOWN_TOOLS = new Set<string>(ASSISTANT_TOOL_NAMES)
@@ -147,8 +175,27 @@ export async function openTurn(input: {
   }
 }
 
-/** Lets go of a chat after a turn that ended before its answer. */
+/**
+ * Lets go of a chat after a turn that ended before its answer. A chat with
+ * no message saved goes: the turn made it (openTurn) and was then refused,
+ * and it would stay in the list as an empty "New chat".
+ */
 export async function releaseTurn(chatId: string): Promise<void> {
+  const emptied = await db
+    .delete(agentThreadsTable)
+    .where(
+      and(
+        eq(agentThreadsTable.id, chatId),
+        notExists(
+          db
+            .select({ id: agentMessagesTable.id })
+            .from(agentMessagesTable)
+            .where(eq(agentMessagesTable.threadId, agentThreadsTable.id))
+        )
+      )
+    )
+    .returning({ id: agentThreadsTable.id })
+  if (emptied.length > 0) return
   await db
     .update(agentThreadsTable)
     .set({ activeTurnLockUntil: null })
@@ -344,16 +391,40 @@ export async function chatSummaryState(
   return row ?? null
 }
 
-/** The identity's chats for this user, most recent first. */
+/**
+ * The end of a chat's newest answer: its last text, else whether it stopped
+ * at a card. Reads that one message only. The table is named by hand: in a
+ * select from one table Drizzle writes a column without it, and "id" would
+ * then mean the message's.
+ */
+const newestAnswer = sql`(
+  select m.parts from ${agentMessagesTable} m
+  where m.thread_id = ${agentThreadsTable}.id and m.role = 'assistant'
+  order by m.seq desc limit 1
+)`
+const lastText = sql<string | null>`(
+  select left(p.part ->> 'text', 600)
+  from jsonb_array_elements(${newestAnswer}) with ordinality p(part, place)
+  where p.part ->> 'type' = 'text' and btrim(p.part ->> 'text') <> ''
+  order by p.place desc limit 1
+)`
+const lastPartState = sql<string | null>`(${newestAnswer} -> -1 ->> 'state')`
+
+/**
+ * The identity's chats for this user, most recent first, up to LISTED_CHATS;
+ * `more` when older ones are left out.
+ */
 export async function listChats(
   userId: string,
   accountId: string
-): Promise<SavedChat[]> {
+): Promise<{ chats: SavedChat[]; more: boolean }> {
   const rows = await db
     .select({
       id: agentThreadsTable.id,
       title: agentThreadsTable.title,
-      lastMessageAt: agentThreadsTable.lastMessageAt
+      lastMessageAt: agentThreadsTable.lastMessageAt,
+      lastText,
+      lastPartState
     })
     .from(agentThreadsTable)
     .where(
@@ -364,12 +435,21 @@ export async function listChats(
       )
     )
     .orderBy(desc(agentThreadsTable.lastMessageAt))
-    .limit(LISTED_CHATS)
-  return rows.map(r => ({
-    id: r.id,
-    title: r.title,
-    updatedAt: r.lastMessageAt.toISOString()
-  }))
+    .limit(LISTED_CHATS + 1)
+  return {
+    chats: rows.slice(0, LISTED_CHATS).map(r => ({
+      id: r.id,
+      title: r.title,
+      preview:
+        chatPreview(r.lastText ?? '') ||
+        (r.lastPartState === 'approval-requested' ||
+        r.lastPartState === 'input-available'
+          ? 'Stopped at a card. Open it to go on.'
+          : null),
+      updatedAt: r.lastMessageAt.toISOString()
+    })),
+    more: rows.length > LISTED_CHATS
+  }
 }
 
 /** One chat's messages, or null when it is not this user's for this identity. */
@@ -407,27 +487,42 @@ export async function loadChat(
   })
 }
 
-/** Deletes one chat; false when it is not this user's for this identity. */
+/**
+ * Deletes one chat with its messages. Busy while Kavi answers it: the turn
+ * would go on, start work and have nowhere to save its answer. Not found
+ * when it is not this user's for this identity, or already gone. The ideas,
+ * posts and runs made in it stay, as does the record of what the user
+ * approved (agent_actions). Its attached files go after the reply, through
+ * `later`; a failure there is only logged (deleteChatFiles).
+ */
 export async function deleteChat(
   userId: string,
   accountId: string,
-  chatId: string
-): Promise<boolean> {
-  if (!isUuid(chatId)) return false
+  chatId: string,
+  later: (work: () => Promise<void>) => void
+): Promise<'deleted' | 'busy' | 'not-found'> {
+  if (!isUuid(chatId)) return 'not-found'
+  const t = agentThreadsTable
+  const own = and(
+    eq(t.id, chatId),
+    eq(t.userId, userId),
+    eq(t.accountId, accountId)
+  )
   const deleted = await db
-    .delete(agentThreadsTable)
+    .delete(t)
     .where(
       and(
-        eq(agentThreadsTable.id, chatId),
-        eq(agentThreadsTable.userId, userId),
-        eq(agentThreadsTable.accountId, accountId)
+        own,
+        or(isNull(t.activeTurnLockUntil), lt(t.activeTurnLockUntil, new Date()))
       )
     )
-    .returning({ id: agentThreadsTable.id })
-  if (deleted.length === 0) return false
-  // Its attached files go too; a failure is only logged (deleteChatFiles).
-  await deleteChatFiles(accountId, chatId)
-  return true
+    .returning({ id: t.id })
+  if (deleted.length > 0) {
+    later(() => deleteChatFiles(accountId, chatId))
+    return 'deleted'
+  }
+  const [locked] = await db.select({ id: t.id }).from(t).where(own).limit(1)
+  return locked ? 'busy' : 'not-found'
 }
 
 /**

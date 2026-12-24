@@ -891,6 +891,11 @@ export const runsTable = pgTable(
     // The one platform this run's ideas are for (src/lib/formats); null for
     // every platform the identity posts on.
     channel: varchar('channel', { length: 20 }),
+    // The platforms ticked for this run in Kavi's chat, one or several: its
+    // ideas are for these only, also ones turned off in Preferences. Null
+    // for a run started elsewhere, which goes by `channel`. With one ticked,
+    // `channel` names it too. Read both with platformsOfRun.
+    channels: jsonb('channels').$type<PlatformId[] | null>(),
     // The skills picked for this run (src/lib/skill-library, SkillChoice);
     // null for the identity's "always on" ones. Its ideas keep the choice.
     skillIds: jsonb('skill_ids').$type<string[] | null>(),

@@ -34,11 +34,17 @@ import {
   PenLine,
   Quote,
   Sparkles,
-  Square,
   Target
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  fieldProblem,
+  ProblemList,
+  useGenerationCheck,
+  type CardProblem
+} from './generation-check'
+import { StopButton } from './stop-button'
 import {
   Callout,
   Card,
@@ -136,6 +142,11 @@ export function PickIdeasCard({
   // The user stopped the run from this card: Kavi is told it was them.
   const stoppedHere = useRef(false)
   const answered = useRef(false)
+  // Write was clicked: what is missing shows from then on, until it is not.
+  const [tried, setTried] = useState(false)
+  // The pick the server last checked: its problems are about that one only.
+  const [checked, setChecked] = useState<string>()
+  const { problems, checking, check } = useGenerationCheck(identityId)
 
   const runDone = runId ? Boolean(run && !run.running) : true
   // Ended without ideas: it wrote some, but none passed the checks.
@@ -178,7 +189,10 @@ export function PickIdeasCard({
     let live = true
     assistantIdeaChoices(
       identityId,
-      runId ? { runId } : { ideaIds: idsKey.split(',').filter(Boolean) }
+      {
+        ...(runId ? { runId } : { ideaIds: idsKey.split(',').filter(Boolean) }),
+        formats: formatsKey.split(',').filter(Boolean)
+      }
     )
       .then(res => {
         if (!live) return
@@ -193,7 +207,7 @@ export function PickIdeasCard({
     return () => {
       live = false
     }
-  }, [open, choices, runDone, runFailed, runNoIdeas, identityId, runId, idsKey])
+  }, [open, choices, runDone, runFailed, runNoIdeas, identityId, runId, idsKey, formatsKey])
 
   // No ideas to pick, or a run that failed: Kavi is told, and says so.
   // Finding no ideas is not an error: it goes as noIdeas, with the reason.
@@ -322,26 +336,7 @@ export function PickIdeasCard({
               onConfirm={stop}
               disabled={stopping}
             >
-              <button
-                type="button"
-                disabled={stopping}
-                className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium transition-colors hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60',
-                  TONES.danger.border,
-                  TONES.danger.text,
-                  FOCUS_RING
-                )}
-              >
-                {stopping ? (
-                  <Loader2
-                    aria-hidden
-                    className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
-                  />
-                ) : (
-                  <Square aria-hidden className="h-3 w-3 fill-current" />
-                )}
-                {stopping ? 'Stopping…' : 'Stop'}
-              </button>
+              <StopButton stopping={stopping} />
             </ConfirmPopover>
             <Link
               href={`/runs/${runId}`}
@@ -446,15 +441,69 @@ export function PickIdeasCard({
     })
   }
   const writing = picked.length * Math.max(formats.length, 1)
-  const offeredSkills = choices.skills.onRequest.filter(sk =>
-    suggestedSkills.includes(sk.id)
+  const ideaError =
+    picked.length === 0
+      ? 'Tick at least one idea.'
+      : editing
+        ? 'Save or cancel your change to the idea first.'
+        : rejecting
+          ? 'Finish or cancel rejecting the idea first.'
+          : null
+  const formatError =
+    choices.formats.length === 0
+      ? 'Turn on a format in Preferences first.'
+      : formats.length === 0
+        ? 'Tick at least one format.'
+        : null
+  const missing = [ideaError, formatError].filter(m => m !== null)
+  const pickKey = [...picked, ...formats].join(',')
+  const found = checked === pickKey ? problems : []
+  // Not what the user asked for: said before anything is written, and theirs
+  // to go on with.
+  const mismatches: CardProblem[] =
+    picked.length > 0 && formats.length > 0
+      ? pickMismatches({
+          asked: typeof input.count === 'number' ? input.count : null,
+          askedFormats: wantedFormats,
+          offered: choices.formats.map(f => f.id),
+          formats,
+          picked: picked.length,
+          listed: choices.ideas.length,
+          maxPicked: choices.maxPicked
+        })
+      : []
+  const write = async () => {
+    setTried(true)
+    if (missing.length > 0) return
+    const goingOn = found.length > 0 && !found.some(p => p.blocks)
+    const now = await check({ work: 'write', ideaIds: picked, formats })
+    setChecked(pickKey)
+    if (now.some(p => p.blocks)) return
+    // A warning the user has not seen yet: shown first, the next click goes on.
+    if (now.length > 0 && !goingOn) return
+    answer(picked, formats)
+  }
+  const shown = [
+    ...(tried ? missing.map(fieldProblem) : []),
+    ...found,
+    ...mismatches
+  ]
+  const anyway =
+    missing.length === 0 && shown.length > 0 && !shown.some(p => p.blocks)
+  // Suggested ones the ideas do not all have already (ticked for the run).
+  const offeredSkills = choices.skills.filter(
+    sk =>
+      suggestedSkills.includes(sk.id) &&
+      !choices.ideas.every(i => i.skillIds.includes(sk.id))
   )
   const pickedIdeas = choices.ideas.filter(i => picked.includes(i.id))
   const pickedGoals = [...new Set(pickedIdeas.flatMap(i => i.goals))]
-  const skillNames = [
-    ...choices.skills.alwaysOn,
-    ...offeredSkills.filter(sk => skills.includes(sk.id)).map(sk => sk.name)
-  ]
+  const skillNames = choices.skills
+    .filter(
+      sk =>
+        skills.includes(sk.id) || pickedIdeas.some(i => i.skillIds.includes(sk.id))
+    )
+    .map(sk => sk.name)
   const askedFormats = formatsKey.split(',').filter(Boolean).map(formatName)
   const asked =
     typeof input.count === 'number' || askedFormats.length > 0
@@ -511,11 +560,13 @@ export function PickIdeasCard({
           <Button
             type="button"
             size="sm"
-            disabled={busy || picked.length === 0 || formats.length === 0}
-            onClick={() => answer(picked, formats)}
+            disabled={busy}
+            loading={checking}
+            onClick={() => void write()}
           >
             <PenLine aria-hidden className="h-3.5 w-3.5" />
-            Write {plural(writing, 'post')}
+            {picked.length > 0 ? `Write ${plural(writing, 'post')}` : 'Write posts'}
+            {anyway && ' anyway'}
           </Button>
           <Button
             type="button"
@@ -526,9 +577,6 @@ export function PickIdeasCard({
           >
             None of these
           </Button>
-          {formats.length === 0 && picked.length > 0 && (
-            <span className="text-muted text-[11px]">Pick a format too.</span>
-          )}
         </>
       }
     >
@@ -775,8 +823,55 @@ export function PickIdeasCard({
           </p>
         </Callout>
       )}
+      <ProblemList problems={shown} />
     </Card>
   )
+}
+
+/**
+ * Where the pick differs from what the user asked for in the chat: more or
+ * fewer posts, or a format they named left out.
+ */
+function pickMismatches(pick: {
+  /** How many posts they asked for; null when they did not say. */
+  asked: number | null
+  askedFormats: string[]
+  offered: string[]
+  formats: string[]
+  picked: number
+  /** The ideas on the card. */
+  listed: number
+  maxPicked: number
+}): CardProblem[] {
+  const out: CardProblem[] = []
+  const writing = pick.picked * pick.formats.length
+  if (pick.asked !== null && writing !== pick.asked) {
+    const said = `You asked for ${plural(pick.asked, 'post')}, but this writes ${writing}.`
+    const need = Math.ceil(pick.asked / pick.formats.length) - pick.picked
+    const left = Math.min(pick.listed, pick.maxPicked) - pick.picked
+    const more =
+      writing > pick.asked
+        ? 'Untick an idea or a format to write fewer.'
+        : need <= left
+          ? `Tick ${need} more ${need === 1 ? 'idea' : 'ideas'} to reach ${pick.asked}.`
+          : `There ${pick.listed === 1 ? 'is' : 'are'} only ${plural(pick.listed, 'idea')} here: tick another format, or start another run after this.`
+    out.push({ message: `${said} ${more}`, blocks: false })
+  }
+  const leftOut = pick.askedFormats.filter(f => !pick.formats.includes(f))
+  const off = leftOut.filter(f => !pick.offered.includes(f))
+  const unticked = leftOut.filter(f => pick.offered.includes(f))
+  if (unticked.length > 0)
+    out.push({
+      message: `You asked for ${unticked.map(formatName).join(' and ')}, not ticked here.`,
+      blocks: false
+    })
+  if (off.length > 0)
+    out.push({
+      message: `You asked for ${off.map(formatName).join(' and ')}, turned off for this identity.`,
+      link: { href: '/identity/preferences', label: 'Open Preferences' },
+      blocks: false
+    })
+  return out
 }
 
 /** The facts a file idea quotes, with the file, the page and whether they were checked. */

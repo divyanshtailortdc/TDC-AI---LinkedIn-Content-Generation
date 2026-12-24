@@ -129,6 +129,29 @@ function InstagramBrandMark({ className }: { className: string }) {
   )
 }
 
+/** YouTube's mark, in the current text colour: the play button cut out. */
+export function YouTubeMark({ className }: { className: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className={className}>
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M5 4h14a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Zm4.75 4.5v7l6-3.5-6-3.5Z"
+      />
+    </svg>
+  )
+}
+
+/** YouTube's logo: the white play button on its red. */
+function YouTubeBrandMark({ className }: { className: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className={className}>
+      <rect x="1" y="4" width="22" height="16" rx="4" fill="#FF0033" />
+      <path fill="#fff" d="m9.75 8.5 6 3.5-6 3.5Z" />
+    </svg>
+  )
+}
+
 /** Each platform's logo in its own colours, where the app shows one. */
 const BRAND_MARKS: Partial<
   Record<PlatformId, (props: { className: string }) => ReactElement>
@@ -137,7 +160,8 @@ const BRAND_MARKS: Partial<
   x: XBrandMark,
   threads: ThreadsBrandMark,
   facebook: FacebookBrandMark,
-  instagram: InstagramBrandMark
+  instagram: InstagramBrandMark,
+  youtube: YouTubeBrandMark
 }
 
 /**
@@ -151,7 +175,8 @@ const MARKS: Partial<
   x: XMark,
   threads: ThreadsMark,
   facebook: FacebookMark,
-  instagram: InstagramMark
+  instagram: InstagramMark,
+  youtube: YouTubeMark
 }
 
 function InitialMark({ platform, className }: { platform: PlatformId; className: string }) {

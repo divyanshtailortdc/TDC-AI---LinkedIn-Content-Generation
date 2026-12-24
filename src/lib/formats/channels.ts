@@ -200,6 +200,59 @@ export function formatsForPlatforms(
 }
 
 /**
+ * The platforms a run was started for, in registry order: the ones ticked
+ * for it (runs.channels), else its one platform (runs.channel). Empty is
+ * every platform the identity posts on.
+ */
+export function platformsOfRun(run: {
+  channel?: string | null
+  channels?: unknown
+}): PlatformId[] {
+  const ticked = cleanGoalPlatforms(run.channels)
+  if (ticked.length > 0) return ticked
+  return isPlatformId(run.channel) ? [run.channel] : []
+}
+
+/** A run's platforms by name ("LinkedIn, X"); null for every platform. */
+export function runPlatformsLabel(run: {
+  channel?: string | null
+  channels?: unknown
+}): string | null {
+  const own = platformsOfRun(run)
+  return own.length > 0 ? own.map(p => PLATFORMS[p].label).join(', ') : null
+}
+
+/**
+ * The formats of the platforms ticked for a run: those turned on, and for a
+ * platform turned off in Preferences its main post, for that run only. Null
+ * when none were ticked: the run goes by the formats turned on.
+ */
+export function tickedFormats(
+  enabledFormats: FormatId[],
+  channels: unknown
+): FormatId[] | null {
+  const ticked = cleanGoalPlatforms(channels)
+  if (ticked.length === 0) return null
+  const formats = formatsForPlatforms(enabledFormats, ticked).filter(isCreatableFormat)
+  return formats.length > 0 ? formats : null
+}
+
+/**
+ * The formats an idea's posts can be written in: every one turned on, and
+ * those of the platforms ticked for its run. An idea without a run (from a
+ * file or a link) keeps the formats it was made for (its formatFit).
+ */
+export function formatsForIdeaPosts(
+  enabledFormats: readonly FormatId[],
+  idea: { runId?: string | null; runChannels?: unknown; formatFit?: unknown }
+): FormatId[] {
+  const own = idea.runId
+    ? (tickedFormats([...enabledFormats], idea.runChannels) ?? [])
+    : cleanFormats(idea.formatFit).filter(isCreatableFormat)
+  return cleanFormats([...enabledFormats, ...own])
+}
+
+/**
  * The formats to draft for an idea: the ones chosen for it, else the ones it
  * suits, else LinkedIn. Only formats the registry knows; an idea saved before
  * formats existed drafts LinkedIn, as it always did.

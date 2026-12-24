@@ -87,6 +87,8 @@ import {
   goalServes,
   initialTargetFormats,
   PLATFORMS,
+  platformsOfRun,
+  tickedFormats,
   type StyleMix
 } from '@/lib/formats'
 import { buildGroundingCorpus } from './grounding-corpus'
@@ -357,7 +359,12 @@ async function researchAndIdeate(
   })
   // The platforms this run plans for: its own, or every format the identity
   // drafts. Null for an identity on LinkedIn alone, whose runs are unchanged.
-  const enabledFormats = baseCtx.prefs.channels.enabledFormats
+  // Platforms ticked in Kavi's chat narrow it to their formats, and add the
+  // main post of one turned off in Preferences, for this run only.
+  const ticked = platformsOfRun({ channels: run.channels })
+  const enabledFormats =
+    tickedFormats(baseCtx.prefs.channels.enabledFormats, run.channels) ??
+    baseCtx.prefs.channels.enabledFormats
   const channels = ideationChannels(enabledFormats, run.channel)
   // A run for one platform writes for the people who follow the identity
   // there, when it has said who they are.
@@ -371,13 +378,16 @@ async function researchAndIdeate(
       'None of the goals picked for this run exist any more. Start a new run and pick at least one goal.'
     )
   }
-  // A run for one platform serves only the goals meant for it.
+  // A run for one platform, or for those ticked, serves only the goals meant
+  // for them.
   const target = channels?.target ?? null
-  const selectedGoals = target
-    ? baseCtx.selectedGoals.filter(g => goalServes(g, target))
-    : baseCtx.selectedGoals
-  if (target && selectedGoals.length === 0) {
-    const label = PLATFORMS[target].label
+  const only = ticked.length > 0 ? ticked : target ? [target] : []
+  const selectedGoals =
+    only.length > 0
+      ? baseCtx.selectedGoals.filter(g => only.some(p => goalServes(g, p)))
+      : baseCtx.selectedGoals
+  if (only.length > 0 && selectedGoals.length === 0) {
+    const label = only.map(p => PLATFORMS[p].label).join(' or ')
     throw new Error(
       `None of the goals picked for this run are for ${label}. Start a new run with a goal set for ${label} or for every platform.`
     )

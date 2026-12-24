@@ -14,11 +14,9 @@ import {
 import { loadChannels } from '@/lib/channels'
 import {
   canHaveImage,
-  FORMATS,
-  isCreatableFormat,
-  PLATFORMS,
   platformsOf,
   supportsMediaFormat,
+  tickedFormats,
   type FormatId,
   type PlatformId
 } from '@/lib/formats'
@@ -48,7 +46,8 @@ export interface FileIdeasRequest {
   count: number
   /** The goals the user ticked, which each idea may serve; empty: no goal. */
   goalIds: string[]
-  platform?: PlatformId
+  /** The platforms the user ticked; one turned off gets its main post. */
+  platforms: PlatformId[]
   /** What the user asked for, in their words. */
   request: string
   skills?: SkillChoice
@@ -79,19 +78,13 @@ export async function ideasFromChatFiles(
   const { actor } = input
   const accountId = actor.accountId
 
-  // What the posts can be: the identity's formats, on the platform asked for.
-  const enabled = (await loadChannels(accountId)).enabledFormats.filter(
-    isCreatableFormat
+  // What the posts can be: the formats of the platforms ticked.
+  const formats = tickedFormats(
+    (await loadChannels(accountId)).enabledFormats,
+    input.platforms
   )
-  const formats = input.platform
-    ? enabled.filter(f => FORMATS[f].platform === input.platform)
-    : enabled
-  if (formats.length === 0)
-    return {
-      error: input.platform
-        ? `${PLATFORMS[input.platform].label} posts are turned off. Turn them on under [Preferences](/identity/preferences) first.`
-        : 'No post formats are turned on. Turn one on under [Preferences](/identity/preferences) first.'
-    }
+  if (!formats)
+    return { error: 'No platform was ticked that posts can be written for.' }
 
   const read = await Promise.all(input.files.map(ref => input.read(ref.fileId)))
   const files: IdeationFile[] = []

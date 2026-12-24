@@ -124,6 +124,8 @@ export async function loadIdeasPage(
             // before the identity was renamed) can be told apart.
             runId: ideasTable.runId,
             runCreatedAt: runsTable.createdAt,
+            // The platforms ticked for its run: its posts can go there too.
+            runChannels: runsTable.channels,
             runAccountName: accountNameAtRunSql,
             runGoalTitles: runGoalTitlesSql
           })
@@ -155,7 +157,8 @@ export async function loadIdeasPage(
       .select({
         id: runsTable.id,
         createdAt: runsTable.createdAt,
-        channel: runsTable.channel
+        channel: runsTable.channel,
+        channels: runsTable.channels
       })
       .from(runsTable)
       .where(

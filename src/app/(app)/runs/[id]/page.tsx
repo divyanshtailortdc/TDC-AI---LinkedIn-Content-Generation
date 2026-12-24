@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { db } from '@/db'
 import { loadChannels } from '@/lib/channels'
+import { formatsForIdeaPosts } from '@/lib/formats'
 import { recoverInterruptedRuns } from '@/lib/ai/run-lifecycle'
 import { findOwnedAccount, findOwnedRun } from '@/lib/ownership'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
@@ -60,7 +61,11 @@ export default async function SingleRunPage({ params }: RunPageProps) {
       initialFindings={findings}
       initialIdeas={ideas}
       account={account}
-      enabledFormats={channels.enabledFormats}
+      // Also the platforms ticked for this run that are turned off.
+      enabledFormats={formatsForIdeaPosts(channels.enabledFormats, {
+        runId: run.id,
+        runChannels: run.channels
+      })}
     />
   )
 }

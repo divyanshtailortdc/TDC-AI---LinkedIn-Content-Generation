@@ -1,8 +1,15 @@
 import 'server-only'
 
 import { cleanSkillChoice } from '@/lib/skill-library'
+import { withOwnSkills } from '@/lib/skill-library/server'
 import { db } from '@/db'
-import { feedbackTable, goalsTable, ideasTable, postDraftsTable } from '@/db/schema'
+import {
+  feedbackTable,
+  goalsTable,
+  ideasTable,
+  postDraftsTable,
+  runsTable
+} from '@/db/schema'
 import { requireOwnedIdea, requireOwnedRun } from '@/lib/account-guard'
 import { ideaGoalTitles } from '@/lib/ai/context-blocks'
 import {
@@ -20,6 +27,7 @@ import {
   canHaveImage,
   cleanFormats,
   FORMATS,
+  formatsForIdeaPosts,
   isCreatableFormat,
   supportsMediaFormat,
   type FormatId
@@ -31,6 +39,7 @@ import { and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import {
   draftingErrorOf,
   dropFromDraftingQueue,
+  wasDraftingStopped,
   enqueueDrafting,
   resumeAbandonedDrafting
 } from '~/jobs/drafting-queue'
@@ -55,6 +64,65 @@ export function chosenDraftFormats(
     )
   }
   return formats
+}
+
+/**
+ * The formats these ideas' posts can be written in: those turned on, and
+ * those of the platforms the ideas were made for (formatsForIdeaPosts).
+ */
+export async function draftableFormats(
+  accountId: string,
+  ideaIds: string[]
+): Promise<FormatId[]> {
+  const [{ enabledFormats }, ideas] = await Promise.all([
+    loadChannels(accountId),
+    db
+      .select({
+        runId: ideasTable.runId,
+        formatFit: ideasTable.formatFit,
+        runChannels: runsTable.channels
+      })
+      .from(ideasTable)
+      .leftJoin(runsTable, eq(runsTable.id, ideasTable.runId))
+      .where(
+        and(eq(ideasTable.accountId, accountId), inArray(ideasTable.id, ideaIds))
+      )
+  ])
+  return cleanFormats([
+    ...enabledFormats,
+    ...ideas.flatMap(idea => formatsForIdeaPosts(enabledFormats, idea))
+  ])
+}
+
+/**
+ * Adds skills to the ones each idea already has: its run's, or the "always
+ * on" ones when none were picked for it. A skill left out of its run stays
+ * out.
+ */
+async function addSkillsToIdeas(
+  accountId: string,
+  ideaIds: string[],
+  skillIds: string[]
+) {
+  const rows = await db
+    .select({ id: ideasTable.id, skillIds: ideasTable.skillIds })
+    .from(ideasTable)
+    .where(
+      and(
+        inArray(ideasTable.id, ideaIds),
+        eq(ideasTable.accountId, accountId),
+        inArray(ideasTable.status, ['approved', 'drafted'])
+      )
+    )
+  for (const row of rows) {
+    await db
+      .update(ideasTable)
+      .set({
+        skillIds: await withOwnSkills(accountId, skillIds, row.skillIds),
+        updatedAt: new Date()
+      })
+      .where(eq(ideasTable.id, row.id))
+  }
 }
 
 export async function listIdeasForIdentity(
@@ -379,6 +447,11 @@ export async function startDraftingForActor(
      * for their posts. Absent: each idea keeps its own (its run's).
      */
     skillIds?: string[] | null
+    /**
+     * Skills added to each idea's own (its run's, else the "always on"
+     * ones), instead of replacing them: Kavi's pick card.
+     */
+    addSkillIds?: string[]
     /** When true, only scope to `actor.accountId` instead of letting `runId` pivot accounts. */
     strictAccountScope?: boolean
   },
@@ -415,11 +488,14 @@ export async function startDraftingForActor(
       )
   }
 
+  const added = cleanSkillChoice(options.addSkillIds) ?? []
+  if (added.length > 0) await addSkillsToIdeas(accountId, ideaIds, added)
+
   const nothingNew: string[] = []
   if (options.formats !== undefined) {
     const formats = chosenDraftFormats(
       options.formats,
-      (await loadChannels(accountId)).enabledFormats
+      await draftableFormats(accountId, ideaIds)
     )
     const imageFormats =
       options.imageFormats === undefined
@@ -596,7 +672,11 @@ export async function fetchIdeaStatusesForIdentity(
     )
   }
   return ideas.map(idea => {
-    const error = idea.status === 'approved' ? draftingErrorOf(idea.id) : null
+    // Of an idea with no post only: a drafted one is over either way, and may
+    // have been written since by another server.
+    if (idea.status !== 'approved') return idea
+    if (wasDraftingStopped(idea.id)) return { ...idea, stopped: true }
+    const error = draftingErrorOf(idea.id)
     return error ? { ...idea, error } : idea
   })
 }
@@ -617,5 +697,9 @@ export async function stopDraftingForIdentity(accountId: string, ideaIds: string
       console.error(`Could not settle run ${runId}:`, err)
     )
   }
-  return { stopped: stopped.length, ideas: await fetchIdeaStatusesForIdentity(accountId, ids) }
+  return {
+    stopped: stopped.length,
+    stoppedIds: stopped.map(i => i.id),
+    ideas: await fetchIdeaStatusesForIdentity(accountId, ids)
+  }
 }

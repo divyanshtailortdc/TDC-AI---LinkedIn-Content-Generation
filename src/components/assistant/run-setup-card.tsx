@@ -3,11 +3,19 @@
 import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import { assistantRunSetup } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
+import { PlatformMark } from '@/components/platform-mark'
 import { StatusChip } from '@/components/ui/status-chip'
+import { TONES } from '@/components/ui/tone'
 import { encodeRunChoices } from '@/lib/assistant/approval-choices'
 import { MAX_PICKED_IDEAS } from '@/lib/assistant/tool-registry'
 import { cn } from '@/lib/cn'
-import { isPlatformId, type PlatformId } from '@/lib/platforms'
+import {
+  goalPlatformsLabel,
+  goalServes,
+  isPlatformId,
+  type PlatformId
+} from '@/lib/formats'
+import { goalSkillTitles, SKILL_BUDGET } from '@/lib/skill-library'
 import { getToolName } from 'ai'
 import {
   AlertCircle,
@@ -16,11 +24,16 @@ import {
   FileText,
   Loader2,
   Play,
-  Sparkles,
   Target
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
+import {
+  FieldError,
+  fieldProblem,
+  ProblemList,
+  useGenerationCheck
+} from './generation-check'
 import {
   Callout,
   Card,
@@ -41,6 +54,21 @@ type Setup = Extract<
   { success: true }
 >
 
+/** More skills than this scroll inside the card. */
+const SKILLS_SHOWN = 6
+
+/** A goal or a skill to tick: highlighted while it is. */
+const rowClass = (on: boolean, usable: boolean, className?: string) =>
+  cn(
+    'flex items-start gap-2.5 rounded-lg border px-2.5 py-2 transition-colors',
+    usable ? 'cursor-pointer' : 'cursor-not-allowed',
+    on
+      ? 'border-brand/50 bg-brand/[0.06]'
+      : 'border-border bg-background/60',
+    !on && usable && 'hover:border-muted/50',
+    className
+  )
+
 /** Kavi's suggestion, marked; never ticked for the user. */
 function Suggested() {
   return (
@@ -54,10 +82,13 @@ function Section({
   title,
   hint,
   action,
+  error,
   children
 }: {
   title: string
   hint?: string
+  /** What is wrong here, once the user has tried to start. */
+  error?: string | null
   /** A small button at the end of the title row. */
   action?: ReactNode
   children: ReactNode
@@ -72,16 +103,21 @@ function Section({
         {action}
       </legend>
       {children}
+      {error && <FieldError>{error}</FieldError>}
     </fieldset>
   )
 }
 
 /**
  * "The user confirms what an idea run (or reading a file) uses": the
- * identity's active goals, its platforms and its skills, from the server,
- * with Kavi's suggestions marked but not ticked. Start answers the approval
- * with what the user ticked (encodeRunChoices); the server runs with that,
- * not with Kavi's suggestions. Not now starts nothing.
+ * identity's active goals, every platform the app writes for and the
+ * identity's skills, from the server, with Kavi's suggestions marked but not
+ * ticked. Start answers the approval with what the user ticked
+ * (encodeRunChoices); the server runs with exactly that, not with Kavi's
+ * suggestions or the "always on" skills. Only the skills a ticked goal adds
+ * itself are on without a tick, and locked. Start always answers: with what
+ * is still missing or in the way (./generation-check.tsx), or by starting.
+ * Not now starts nothing.
  */
 export function RunSetupCard({
   part,
@@ -94,7 +130,9 @@ export function RunSetupCard({
   const input = record(part.input)
   const suggestedGoals = strings(input.goalIds)
   const suggestedSkills = strings(input.skillIds)
-  const suggestedPlatform = isPlatformId(input.platform) ? input.platform : null
+  // `platform`: what a card from before several could be ticked suggested.
+  const suggestedPlatforms = [...strings(input.platforms), text(input.platform)]
+    .filter(isPlatformId)
   const files = strings(input.files)
   const asking = part.state === 'approval-requested'
   const canRespond = isNewest && !busy
@@ -102,13 +140,21 @@ export function RunSetupCard({
   const [setup, setSetup] = useState<Setup>()
   const [problem, setProblem] = useState<string>()
   const [goals, setGoals] = useState<string[]>([])
-  const [platform, setPlatform] = useState<PlatformId | null>(null)
+  const [platforms, setPlatforms] = useState<PlatformId[]>([])
   const [skills, setSkills] = useState<string[]>([])
   const [count, setCount] = useState(
     typeof input.count === 'number'
       ? Math.min(Math.max(input.count, 1), MAX_PICKED_IDEAS)
       : 3
   )
+
+  // Start was clicked: what is missing shows from then on, until it is not.
+  const [tried, setTried] = useState(false)
+  const work = fromFile ? 'file' : 'run'
+  const { problems, checking, check } = useGenerationCheck(identityId, {
+    active: asking && isNewest,
+    onOpen: { work }
+  })
 
   useEffect(() => {
     if (!asking || !isNewest) return
@@ -171,19 +217,66 @@ export function RunSetupCard({
   ]
   const goalList = byFirst(setup.goals, suggestedGoals)
   const skillList = byFirst(setup.skills, suggestedSkills)
-  const suggestedLeft = setup.goals
+  // A goal or a skill for other platforms than those ticked is not used; its
+  // tick is kept, so changing the platforms back brings it back.
+  const goalFits = (goal: Setup['goals'][number]) =>
+    platforms.length === 0 || platforms.some(p => goalServes(goal, p))
+  const skillFits = (skill: Setup['skills'][number]) =>
+    skill.platforms.length === 0 ||
+    platforms.length === 0 ||
+    skill.platforms.some(p => platforms.includes(p))
+  const usedGoals = setup.goals
+    .filter(g => goals.includes(g.id) && goalFits(g))
     .map(g => g.id)
-    .filter(id => suggestedGoals.includes(id) && !goals.includes(id))
-  const needsGoal = !fromFile
-  const blocked = needsGoal && goals.length === 0
-  const start = () =>
+  const suggestedLeft = setup.goals
+    .filter(
+      g => suggestedGoals.includes(g.id) && !goals.includes(g.id) && goalFits(g)
+    )
+    .map(g => g.id)
+  const fromGoals = goalSkillTitles(setup.goalSkills, usedGoals)
+  const usedSkills = setup.skills.filter(
+    s => skillFits(s) && (fromGoals.has(s.id) || skills.includes(s.id))
+  ).length
+  const turnedOff = setup.platforms.filter(
+    p => !p.on && platforms.includes(p.id)
+  )
+  const videoOnly = setup.platforms.filter(p => p.formats.length === 0)
+  const names = platforms
+    .map(id => setup.platforms.find(p => p.id === id)?.label ?? id)
+    .join(', ')
+  const goalError =
+    fromFile || usedGoals.length > 0
+      ? null
+      : setup.goals.length === 0
+        ? 'Add an active goal first: a run writes ideas for a goal.'
+        : goals.length > 0 || !setup.goals.some(goalFits)
+          ? `No goal ticked is for ${names}. Tick another goal, or change the platforms.`
+          : 'Tick at least one goal.'
+  const platformError =
+    platforms.length === 0 ? 'Tick at least one platform.' : null
+  const missing = [goalError, platformError].filter(m => m !== null)
+  const start = async () => {
+    setTried(true)
+    if (missing.length > 0) return
+    // Checked again now: a run may have started, or a limit been reached,
+    // since the card opened.
+    if ((await check({ work })).some(p => p.blocks)) return
+    respond()
+  }
+  const respond = () =>
     onRespond(
       approvalId,
       true,
       encodeRunChoices({
-        goalIds: goals,
-        platform,
-        skillIds: skills,
+        goalIds: usedGoals,
+        platforms,
+        // With none to tick, the identity's default is left as it is.
+        skillIds:
+          setup.skills.length > 0
+            ? setup.skills
+                .filter(s => skillFits(s) && skills.includes(s.id))
+                .map(s => s.id)
+            : null,
         ...(fromFile ? { count } : {})
       })
     )
@@ -209,8 +302,9 @@ export function RunSetupCard({
           <Button
             type="button"
             size="sm"
-            disabled={!canRespond || blocked}
-            onClick={start}
+            disabled={!canRespond}
+            loading={checking}
+            onClick={() => void start()}
           >
             {fromFile ? (
               <FileSearch aria-hidden className="h-3.5 w-3.5" />
@@ -228,9 +322,6 @@ export function RunSetupCard({
           >
             Not now
           </Button>
-          {blocked && setup.goals.length > 0 && (
-            <span className="text-muted text-[11px]">Tick a goal first.</span>
-          )}
         </>
       }
     >
@@ -255,6 +346,7 @@ export function RunSetupCard({
       <Section
         title="Goals"
         hint={fromFile ? 'Optional: ideas can serve no goal' : 'Tick at least one'}
+        error={tried ? goalError : null}
         action={
           suggestedLeft.length > 0 && (
             <TextButton
@@ -277,21 +369,16 @@ export function RunSetupCard({
         ) : (
           <ul className="space-y-1.5">
             {goalList.map(goal => {
-              const on = goals.includes(goal.id)
+              const fits = goalFits(goal)
+              const on = fits && goals.includes(goal.id)
               return (
                 <li key={goal.id}>
                   <label
-                    className={cn(
-                      'flex gap-2.5 rounded-lg border px-2.5 py-2 transition-colors',
-                      canRespond ? 'cursor-pointer' : 'cursor-not-allowed',
-                      on
-                        ? 'border-brand/50 bg-brand/[0.06]'
-                        : 'border-border bg-background/60 hover:border-muted/50'
-                    )}
+                    className={rowClass(on, canRespond && fits)}
                   >
                     <CheckBox
                       checked={on}
-                      disabled={!canRespond}
+                      disabled={!canRespond || !fits}
                       onChange={() => setGoals(now => toggle(now, goal.id))}
                     />
                     <span className="min-w-0 flex-1">
@@ -306,6 +393,18 @@ export function RunSetupCard({
                           {goal.objective}
                         </span>
                       )}
+                      {goal.platforms.length > 0 && (
+                        <span
+                          className={cn(
+                            'mt-0.5 block text-[11px] leading-snug',
+                            fits ? 'text-muted' : TONES.warning.text
+                          )}
+                        >
+                          {fits
+                            ? goalPlatformsLabel(goal.platforms)
+                            : `For ${goalPlatformsLabel(goal.platforms)}: not used with the platforms ticked`}
+                        </span>
+                      )}
                     </span>
                   </label>
                 </li>
@@ -315,32 +414,48 @@ export function RunSetupCard({
         )}
       </Section>
 
-      {setup.platforms.length > 1 && (
-        <Section title="Platform">
-          <div className="flex flex-wrap gap-1.5">
-            <ToggleChip
-              on={platform === null}
-              disabled={!canRespond}
-              onClick={() => setPlatform(null)}
-            >
-              All platforms
-            </ToggleChip>
-            {setup.platforms.map(p => (
+      <Section
+        title="Platforms"
+        hint="Tick at least one"
+        error={tried ? platformError : null}
+      >
+        <div className="flex flex-wrap gap-1.5">
+          {setup.platforms.map(p => {
+            const writable = p.formats.length > 0
+            return (
               <ToggleChip
                 key={p.id}
-                on={platform === p.id}
-                disabled={!canRespond}
-                onClick={() => setPlatform(p.id)}
+                on={platforms.includes(p.id)}
+                disabled={!canRespond || !writable}
+                onClick={() =>
+                  setPlatforms(now =>
+                    now.includes(p.id) ? now.filter(x => x !== p.id) : [...now, p.id]
+                  )
+                }
               >
+                <PlatformMark platform={p.id} className="h-3.5 w-3.5 shrink-0" />
                 {p.label}
-                {suggestedPlatform === p.id && (
+                {writable && suggestedPlatforms.includes(p.id) && (
                   <span className="text-muted font-normal"> · suggested</span>
                 )}
               </ToggleChip>
-            ))}
-          </div>
-        </Section>
-      )}
+            )
+          })}
+        </div>
+        {turnedOff.length > 0 && (
+          <p className="text-muted mt-1.5 text-[11px] leading-snug">
+            {turnedOff.map(p => p.label).join(' and ')}{' '}
+            {turnedOff.length === 1 ? 'is' : 'are'} off in Preferences: used this
+            time only, as {turnedOff.flatMap(p => p.formats).join(' and ')}.
+          </p>
+        )}
+        {videoOnly.length > 0 && (
+          <p className="text-muted mt-1.5 text-[11px] leading-snug">
+            {videoOnly.map(p => p.label).join(' and ')}: videos only, from Create
+            posts → Short video.
+          </p>
+        )}
+      </Section>
 
       {fromFile && (
         <Section title="How many ideas">
@@ -359,30 +474,70 @@ export function RunSetupCard({
         </Section>
       )}
 
-      {(skillList.length > 0 || setup.alwaysOn.length > 0) && (
-        <Section title="Skills">
-          {setup.alwaysOn.length > 0 && (
-            <p className="text-muted mb-1.5 flex items-start gap-1.5 leading-snug">
-              <Sparkles aria-hidden className="mt-px h-3 w-3 shrink-0" />
-              <span>Always used: {setup.alwaysOn.join(', ')}</span>
+      {skillList.length > 0 && (
+        <Section title="Skills" hint="Optional: only ticked ones are used">
+          <ul
+            className={cn(
+              'space-y-1',
+              skillList.length > SKILLS_SHOWN && 'max-h-64 overflow-y-auto pr-1'
+            )}
+          >
+            {skillList.map(skill => {
+              const goalTitles = fromGoals.get(skill.id)
+              const fits = skillFits(skill)
+              const on =
+                fits && (Boolean(goalTitles) || skills.includes(skill.id))
+              const locked = Boolean(goalTitles) || !fits
+              return (
+                <li key={skill.id}>
+                  <label
+                    title={
+                      goalTitles
+                        ? `Added by the goal ${goalTitles.map(t => `“${t}”`).join(', ')}. Change it on the goal.`
+                        : skill.description || undefined
+                    }
+                    className={rowClass(on, canRespond && !locked, 'py-1.5')}
+                  >
+                    <CheckBox
+                      checked={on}
+                      disabled={!canRespond || locked}
+                      onChange={() => setSkills(now => toggle(now, skill.id))}
+                    />
+                    <span className={cn('min-w-0 flex-1', !fits && 'opacity-60')}>
+                      <span className="text-foreground block truncate leading-snug font-medium">
+                        {skill.name}
+                      </span>
+                      {(skill.description || skill.platforms.length > 0) && (
+                        <span className="text-muted mt-0.5 block truncate text-[11px] leading-snug">
+                          {[goalPlatformsLabel(skill.platforms), skill.description]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </span>
+                    {goalTitles ? (
+                      <StatusChip tone="neutral" size="xs">
+                        From goal
+                      </StatusChip>
+                    ) : suggestedSkills.includes(skill.id) ? (
+                      <Suggested />
+                    ) : (
+                      skill.usual && (
+                        <StatusChip tone="neutral" size="xs">
+                          Usually on
+                        </StatusChip>
+                      )
+                    )}
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+          {usedSkills > SKILL_BUDGET.skills && (
+            <p className="text-muted mt-1.5 text-[11px] leading-snug">
+              One idea or post uses at most {SKILL_BUDGET.skills} skills, so some of
+              these may be left out.
             </p>
-          )}
-          {skillList.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {skillList.map(skill => (
-                <ToggleChip
-                  key={skill.id}
-                  on={skills.includes(skill.id)}
-                  disabled={!canRespond}
-                  onClick={() => setSkills(now => toggle(now, skill.id))}
-                >
-                  {skill.name}
-                  {suggestedSkills.includes(skill.id) && (
-                    <span className="text-muted font-normal"> · suggested</span>
-                  )}
-                </ToggleChip>
-              ))}
-            </div>
           )}
         </Section>
       )}
@@ -392,6 +547,12 @@ export function RunSetupCard({
           About: “{text(input.request)}”
         </p>
       )}
+      <ProblemList
+        problems={[
+          ...(tried ? missing.map(fieldProblem) : []),
+          ...problems
+        ]}
+      />
     </Card>
   )
 }

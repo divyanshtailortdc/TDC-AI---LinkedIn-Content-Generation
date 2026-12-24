@@ -6,7 +6,7 @@ import { CreatePostsDialog } from '@/components/create-posts-dialog'
 import { ideaGoalIds } from '@/lib/skill-library'
 import { Pagination } from '@/components/pagination'
 import { PAGE_SIZE, paginate } from '@/lib/pagination'
-import type { FormatId } from '@/lib/formats'
+import { platformsOfRun, runPlatformsLabel, type FormatId } from '@/lib/formats'
 import Link from 'next/link'
 import {
   AlertTriangle,
@@ -46,7 +46,6 @@ import { FOCUS_RING, TONES, type Tone } from '@/components/ui/tone'
 import { adjustIdeasToReview } from '@/lib/ideas-badge'
 import { cn } from '@/lib/cn'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
-import { isPlatformId, PLATFORMS, type PlatformId } from '@/lib/platforms'
 import { fetchRunStatus, pollRunProgress, reanalyzeRun, stopRun } from '../actions'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import { formatDuration, plural, runStatusDisplay, triggerLabel } from '../run-display'
@@ -665,7 +664,8 @@ export function RunDetailClient({
 
   const goalTitles: string[] =
     run.goalTitles && run.goalTitles.length > 0 ? run.goalTitles : list<string>(context?.goals)
-  const platform: PlatformId | null = isPlatformId(run.channel) ? run.channel : null
+  const platforms = platformsOfRun(run)
+  const platformNames = runPlatformsLabel(run)
   const status = runStatusDisplay(run.status)
   const hasProblems = Boolean(run.error) || failedSteps.length > 0 || uncoveredGoals.length > 0
   // The name the run was made under; the identity may have been renamed since.
@@ -736,7 +736,7 @@ export function RunDetailClient({
   const meta = [
     triggerLabel(run.trigger),
     hasMounted && run.createdAt ? <TimeAgo key="time" value={run.createdAt} /> : null,
-    platform ? PLATFORMS[platform].name : null,
+    platformNames,
     !isRunning && totalDurationMs > 0 ? formatDuration(totalDurationMs) : null
   ].filter(Boolean)
 
@@ -1096,8 +1096,8 @@ export function RunDetailClient({
                 <dd className="text-foreground">{run.trigger}</dd>
                 <dt className="text-muted">Identity</dt>
                 <dd className="text-foreground">{nameAtRun}</dd>
-                <dt className="text-muted">Platform</dt>
-                <dd className="text-foreground">{platform ? PLATFORMS[platform].name : 'All'}</dd>
+                <dt className="text-muted">{platforms.length > 1 ? 'Platforms' : 'Platform'}</dt>
+                <dd className="text-foreground">{platformNames ?? 'All'}</dd>
                 {run.createdAt && (
                   <>
                     <dt className="text-muted">Started</dt>

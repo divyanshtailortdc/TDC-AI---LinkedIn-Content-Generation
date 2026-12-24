@@ -160,9 +160,16 @@ function SkillPickerList({
 
   // The ticks only decide the skills shown. "Always on" skills for other
   // kinds of content stay in the choice, so a run's choice (kept by its
-  // ideas) still writes their posts with the post skills.
+  // ideas) still writes their posts with the post skills. With a choice made
+  // before (`initial`), the ones in it stay instead: a skill left out of a
+  // run is not put back here.
   const unseen = skills
-    .filter(s => s.active && s.mode === 'always' && !fitsTarget(s, target))
+    .filter(
+      s =>
+        s.active &&
+        !fitsTarget(s, target) &&
+        (initial ? initial.includes(s.id) : s.mode === 'always')
+    )
     .map(s => s.id)
   const send = (ids: string[]) =>
     onChange(

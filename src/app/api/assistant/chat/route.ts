@@ -82,6 +82,8 @@ const bodySchema = z.object({
   identityId: z.string().uuid(),
   chatId: z.string().uuid(),
   message: z.unknown(),
+  /** The browser shows an answer in this chat, so the server must have it saved. */
+  answered: z.boolean().optional(),
   timezone: z.string().max(64).optional(),
   page: z.object({ path: z.string().max(500) }).optional()
 })
@@ -210,6 +212,13 @@ export async function POST(request: Request) {
       ASSISTANT_HISTORY_LIMITS.loadedMessages
     )
     const earlier = saved.messages.map(m => m.message)
+    // The browser goes on with a chat that is no longer saved: it was
+    // deleted in another tab. Answering would bring half of it back.
+    if (
+      saved.lastSeq < 0 &&
+      (body.data.answered || message.role === 'assistant')
+    )
+      return await refuse(404, 'This chat was deleted. Start a new chat.')
 
     // The turn's history: the saved chat with the new question, or with its
     // last answer as the browser answered it. Saved once it reads.
