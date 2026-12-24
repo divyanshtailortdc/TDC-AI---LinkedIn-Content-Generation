@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic'
 /**
  * Settings → Configurations: the active identity's AI capabilities
  * (the identity's own Skills, Competitor Intelligence, the Content Gap
- * Finder, Trend Intelligence, Humanization). The only place they are
+ * Finder). The only place they are
  * turned on or off. Learned Preferences keeps its own switch.
  */
 export default async function ConfigurationsSettingsPage() {

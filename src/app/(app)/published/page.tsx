@@ -1,11 +1,14 @@
 import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { db } from '@/db'
+import type { BlogSearchResult } from '@/db/schema'
 import { getIdentity } from '@/lib/identity'
 import { parsePage } from '@/lib/pagination'
 import { parsePublishedFilters } from '@/lib/published-content'
 import { loadResultsForPosts, type PostResults } from '@/lib/performance/store'
 import { isPublishingConfigured } from '@/lib/publishing/config'
+import { searchSummary } from '@/lib/search-console/match'
+import { loadBlogSearchResults } from '@/lib/search-console/store'
 import { latestPublications } from '@/lib/publishing/engine'
 import { isOnPlatform } from '@/lib/publishing/status'
 import { PublishedClient } from './published-client'
@@ -53,10 +56,27 @@ export default async function PublishedPage({
     return new Map()
   })
 
+  // Blogs' Google search results, when Search Console is connected.
+  const blogs = items.filter(item => item.type === 'blog')
+  const searchRows = await loadBlogSearchResults(
+    identity.id,
+    blogs.map(item => item.id)
+  ).catch((error): Map<string, BlogSearchResult> => {
+    console.error('Could not read blog search results:', error)
+    return new Map()
+  })
+  const search: Record<string, string> = {}
+  for (const item of blogs) {
+    const row = searchRows.get(item.id)
+    const line = row ? searchSummary(row, item.liveUrl) : null
+    if (line) search[item.id] = line
+  }
+
   return (
     <PublishedClient
       accountId={identity.id}
       results={Object.fromEntries(results)}
+      search={search}
       identityName={identity.name}
       items={items}
       pageInfo={pageInfo}

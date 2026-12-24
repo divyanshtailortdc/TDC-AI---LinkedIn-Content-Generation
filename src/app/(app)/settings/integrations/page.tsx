@@ -37,11 +37,52 @@ import {
   RESULT_PARAM
 } from '@/lib/publishing/routes'
 import { getSessionUser } from '@/lib/session'
+import { loadBlogSearchResults, getSearchConsoleConnection, searchConsoleConfig, SEARCH_CONSOLE_CONNECT_PATH } from '@/lib/search-console/store'
+import { blogsTable } from '@/db/schema'
+import { and, count, eq, isNotNull } from 'drizzle-orm'
 import type { Metadata } from 'next'
 import { BufferSection } from './buffer-section'
 import { BundleSection } from './bundle-section'
 import { PostizSection } from './postiz-section'
 import { ProviderSection } from './provider-section'
+import { SearchConsoleSection, type SearchConsoleSummary } from './search-console-section'
+
+/** What each ?searchConsole= outcome of the connect flow says. */
+const SEARCH_CONSOLE_NOTICES: Record<string, { variant: 'success' | 'error' | 'info'; message: string }> = {
+  connected: { variant: 'success', message: 'Search Console is connected. Blog results are being read now, then every day.' },
+  no_sites: {
+    variant: 'info',
+    message: 'Connected, but this Google account has no Search Console properties. Add your site in Search Console, or connect another account.'
+  },
+  denied: { variant: 'error', message: 'Search Console was not connected: access was not allowed.' },
+  no_permission: { variant: 'error', message: 'Search Console access was not granted. Connect again and allow it.' },
+  state_error: { variant: 'error', message: 'That connection attempt expired or came from another browser. Please try again.' },
+  failed: { variant: 'error', message: 'Search Console could not be connected just now. Please try again.' },
+  not_configured: { variant: 'error', message: 'Search Console is not set up on this server.' },
+  no_identity: { variant: 'error', message: 'Set up an identity first.' }
+}
+
+async function searchConsoleSummary(accountId: string): Promise<SearchConsoleSummary | null> {
+  const connection = await getSearchConsoleConnection(accountId)
+  if (!connection) return null
+  const [[published], results] = await Promise.all([
+    db
+      .select({ n: count() })
+      .from(blogsTable)
+      .where(and(eq(blogsTable.accountId, accountId), isNotNull(blogsTable.publishedUrl))),
+    loadBlogSearchResults(accountId)
+  ])
+  return {
+    status: connection.status,
+    googleEmail: connection.googleEmail,
+    sites: connection.sites,
+    siteUrl: connection.siteUrl,
+    lastSyncedAt: connection.lastSyncedAt?.toISOString() ?? null,
+    lastError: connection.lastError,
+    blogs: published?.n ?? 0,
+    found: [...results.values()].filter(r => r.impressions > 0).length
+  }
+}
 
 export const metadata: Metadata = {
   title: 'Integrations'
@@ -92,6 +133,8 @@ export default async function IntegrationsSettingsPage({
           .then(() => getBundleSummary(db, { userId: user.id, identityId: identity.id }))
       : null
   ])
+  const searchConsole = identity ? await searchConsoleSummary(identity.id) : null
+  const searchConsoleNotice = SEARCH_CONSOLE_NOTICES[String(query.searchConsole ?? '')] ?? null
   const bufferConnectable = bufferConnectConfig() !== null
   // The identity's networks published through Buffer: all on the Buffer card.
   const bufferNetworks = connections.filter(c => isBufferPlatform(c.platform))
@@ -193,6 +236,13 @@ export default async function IntegrationsSettingsPage({
           }
         />
       )}
+      <SearchConsoleSection
+        configured={searchConsoleConfig() !== null}
+        hasIdentity={Boolean(identity)}
+        connection={searchConsole}
+        connectHref={SEARCH_CONSOLE_CONNECT_PATH}
+        notice={searchConsoleNotice}
+      />
     </div>
   )
 }

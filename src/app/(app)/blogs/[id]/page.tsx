@@ -43,6 +43,11 @@ export default async function BlogPage({
 
   // Keyed by blog, so opening another one starts from its own state.
   return (
-    <BlogView key={found.blog.id} initial={found.blog} labels={found.labels} />
+    <BlogView
+      key={found.blog.id}
+      initial={found.blog}
+      labels={found.labels}
+      search={found.search}
+    />
   )
 }

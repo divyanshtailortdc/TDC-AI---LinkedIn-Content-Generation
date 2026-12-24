@@ -94,6 +94,11 @@ import type {
 } from '../lib/content-gaps/types'
 import type { IdeaScorecard } from '../lib/idea-scorecard'
 import {
+  SEARCH_CONSOLE_STATUSES,
+  type SearchConsoleStatus,
+  type SearchQueryRow
+} from '../lib/search-console/types'
+import {
   VISUAL_EXAMPLE_SOURCES,
   type VisualExampleSource
 } from '../lib/visual-examples/types'
@@ -886,6 +891,11 @@ export const runsTable = pgTable(
     // The one platform this run's ideas are for (src/lib/formats); null for
     // every platform the identity posts on.
     channel: varchar('channel', { length: 20 }),
+    // The platforms ticked for this run in Kavi's chat, one or several: its
+    // ideas are for these only, also ones turned off in Preferences. Null
+    // for a run started elsewhere, which goes by `channel`. With one ticked,
+    // `channel` names it too. Read both with platformsOfRun.
+    channels: jsonb('channels').$type<PlatformId[] | null>(),
     // The skills picked for this run (src/lib/skill-library, SkillChoice);
     // null for the identity's "always on" ones. Its ideas keep the choice.
     skillIds: jsonb('skill_ids').$type<string[] | null>(),
@@ -3606,3 +3616,102 @@ export type WritingProfile = typeof writingProfilesTable.$inferSelect
 export type LearningSignal = typeof learningSignalsTable.$inferSelect
 export type NewLearningSignal = typeof learningSignalsTable.$inferInsert
 export type WritingPreference = typeof writingPreferencesTable.$inferSelect
+
+// ---------------------------------------------------------------------------
+// Email preferences (1:1 with a user): the weekly results email
+// ---------------------------------------------------------------------------
+
+/**
+ * What a user gets by email besides sign-in codes. No row means the
+ * defaults: the weekly results email on (src/lib/performance/weekly.ts).
+ */
+export const emailPreferencesTable = pgTable('email_preferences', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => authUsersTable.id, { onDelete: 'cascade' }),
+  weeklyResults: boolean('weekly_results').default(true).notNull(),
+  // When the weekly email was last considered (sent, or nothing to report):
+  // claimed before sending, so it goes out once a week at most.
+  weeklyResultsCheckedAt: commonFieldDefs.date('weekly_results_checked_at'),
+  weeklyResultsSentAt: commonFieldDefs.date('weekly_results_sent_at'),
+  // The secret in the email's unsubscribe link (/api/email/unsubscribe).
+  unsubscribeToken: text('unsubscribe_token').notNull().unique(),
+  ...commonFieldDefs.dates
+})
+
+// ---------------------------------------------------------------------------
+// Google Search Console (1:1 with Account): how blogs do in Google search
+// ---------------------------------------------------------------------------
+
+/**
+ * An identity's Google Search Console connection: the Google account's
+ * refresh token (encrypted, bound to the identity's id), the properties it
+ * can read and the one the identity's blogs are on.
+ */
+export const searchConsoleConnectionsTable = pgTable(
+  'search_console_connections',
+  {
+    id: commonFieldDefs.id(),
+    accountId: uuid('account_id')
+      .notNull()
+      .unique()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    connectedBy: uuid('connected_by').references(() => authUsersTable.id, {
+      onDelete: 'set null'
+    }),
+    googleEmail: text('google_email'),
+    refreshToken: text('refresh_token').notNull(),
+    sites: jsonb('sites').$type<string[]>().default([]).notNull(),
+    // Null until a property is chosen (or matched to the blogs' addresses).
+    siteUrl: text('site_url'),
+    status: varchar('status', { length: 20 })
+      .$type<SearchConsoleStatus>()
+      .default('connected')
+      .notNull(),
+    lastError: text('last_error'),
+    lastSyncedAt: commonFieldDefs.date('last_synced_at'),
+    ...commonFieldDefs.dates
+  },
+  table => [
+    check(
+      'search_console_connections_status_check',
+      sql`${table.status} in (${sqlList(SEARCH_CONSOLE_STATUSES)})`
+    )
+  ]
+)
+
+/**
+ * A published blog's Google search results: the last SEARCH_WINDOW_DAYS
+ * and the last SEARCH_WEEK_DAYS, ending SEARCH_LAG_DAYS back, with the
+ * searches that showed it. One row per blog, replaced on every read.
+ */
+export const blogSearchResultsTable = pgTable(
+  'blog_search_results',
+  {
+    blogId: uuid('blog_id')
+      .primaryKey()
+      .references(() => blogsTable.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accountsTable.id, { onDelete: 'cascade' }),
+    siteUrl: text('site_url').notNull(),
+    pageUrl: text('page_url').notNull(),
+    startDate: date('start_date', { mode: 'string' }).notNull(),
+    endDate: date('end_date', { mode: 'string' }).notNull(),
+    clicks: integer('clicks').default(0).notNull(),
+    impressions: integer('impressions').default(0).notNull(),
+    // Clicks over impressions (0.034 is 3.4%), and average position.
+    ctr: doublePrecision('ctr'),
+    position: doublePrecision('position'),
+    weekClicks: integer('week_clicks').default(0).notNull(),
+    weekImpressions: integer('week_impressions').default(0).notNull(),
+    queries: jsonb('queries').$type<SearchQueryRow[]>().default([]).notNull(),
+    fetchedAt: commonFieldDefs.date('fetched_at').notNull(),
+    ...commonFieldDefs.dates
+  },
+  table => [index('blog_search_results_account_idx').on(table.accountId)]
+)
+
+export type EmailPreferences = typeof emailPreferencesTable.$inferSelect
+export type SearchConsoleConnection = typeof searchConsoleConnectionsTable.$inferSelect
+export type BlogSearchResult = typeof blogSearchResultsTable.$inferSelect

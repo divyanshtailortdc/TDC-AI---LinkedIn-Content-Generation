@@ -5,7 +5,8 @@ import {
   ideasTable,
   knowledgeDocumentsTable,
   knowledgeSourcesTable,
-  postDraftsTable
+  postDraftsTable,
+  runsTable
 } from '@/db/schema'
 import { revisionActions, writingCalls } from '@/lib/assistant/actions'
 import {
@@ -23,6 +24,7 @@ import {
   loadChat
 } from '@/lib/assistant/chats'
 import { problemsOf } from '@/lib/assistant/content-tools'
+import { ASSISTANT_NAME } from '@/lib/assistant/name'
 import {
   ASSISTANT_RUN_WAIT_MS,
   draftStages,
@@ -31,12 +33,27 @@ import {
   type DraftStage
 } from '@/lib/assistant/progress'
 import {
+  ideaProblems,
+  rewriteProblems,
+  writeProblems
+} from '@/lib/assistant/readiness'
+import {
   MAX_BATCH_POSTS,
   MAX_PICKED_IDEAS
 } from '@/lib/assistant/tool-registry'
 import { localDateTime } from '@/lib/assistant/when'
 import { loadChannels } from '@/lib/channels'
-import { CREATABLE_FORMATS, formatOf, FORMATS } from '@/lib/formats'
+import {
+  cleanFormats,
+  cleanGoalPlatforms,
+  CREATABLE_FORMATS,
+  formatOf,
+  FORMATS,
+  PLATFORM_IDS,
+  PLATFORMS,
+  tickedFormats,
+  type FormatId
+} from '@/lib/formats'
 import { isUuid } from '@/lib/ids'
 import {
   canStoreUploads,
@@ -68,13 +85,20 @@ import {
   editIdeaForUser,
   fetchIdeaStatusesForIdentity,
   listIdeasForIdentity,
-  rejectIdeaForUser
+  rejectIdeaForUser,
+  stopDraftingForIdentity
 } from '@/lib/services/ideas'
 import { getPostDetailForActor } from '@/lib/services/posts'
 import { pollRunProgressForUser, stopRunForUser } from '@/lib/services/runs'
 import { isNoIdeasRunError } from '@/lib/run-status'
 import { requireUser } from '@/lib/session'
-import { listSkills } from '@/lib/skill-library/server'
+import {
+  addGoalSkills,
+  chosenSkills,
+  cleanSkillChoice,
+  ideaGoalIds
+} from '@/lib/skill-library'
+import { listGoalSkills, listSkills } from '@/lib/skill-library/server'
 import { loadAiSkills } from '@/lib/ai-skills/server'
 import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { after } from 'next/server'
@@ -173,10 +197,7 @@ export async function listAssistantChats(identityId: string) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
   if (!identity) return { success: false as const, error: NOT_FOUND }
-  return {
-    success: true as const,
-    chats: await listChats(user.id, identity.id)
-  }
+  return { success: true as const, ...(await listChats(user.id, identity.id)) }
 }
 
 export async function loadAssistantChat(identityId: string, chatId: string) {
@@ -184,19 +205,24 @@ export async function loadAssistantChat(identityId: string, chatId: string) {
   const identity = await ownIdentity(user.id, identityId)
   if (!identity) return { success: false as const, error: NOT_FOUND }
   const messages = await loadChat(user.id, identity.id, chatId)
-  if (!messages)
-    return { success: false as const, error: 'This chat was not found.' }
+  if (!messages) return { success: false as const, error: CHAT_NOT_FOUND }
   return { success: true as const, messages }
 }
 
+/** Deletes a saved chat. One already gone (deleted in another tab) is a success: it is what the user asked for. */
 export async function deleteAssistantChat(identityId: string, chatId: string) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
   if (!identity) return { success: false as const, error: NOT_FOUND }
-  const deleted = await deleteChat(user.id, identity.id, chatId)
-  return deleted
-    ? { success: true as const }
-    : { success: false as const, error: 'This chat was not found.' }
+  const result = await deleteChat(user.id, identity.id, chatId, work =>
+    after(work)
+  )
+  return result === 'busy'
+    ? {
+        success: false as const,
+        error: `${ASSISTANT_NAME} is still answering this chat. Delete it once the answer has ended.`
+      }
+    : { success: true as const }
 }
 
 const RUN_TOO_LONG = `The run has not finished after ${Math.round(ASSISTANT_RUN_WAIT_MS / 60_000)} minutes. Look at it on its page, or start a new one.`
@@ -249,11 +275,13 @@ export async function stopAssistantRun(identityId: string, runId: string) {
 
 /**
  * The ideas a pick card offers: a run's ideas still to be written, or the
- * ideas named, best first; and the formats the identity writes.
+ * ideas named, best first, each with the skills its posts use; and the
+ * formats to write them in: those of the platforms ticked for the ideas,
+ * with any turned on that the user asked for (`from.formats`).
  */
 export async function assistantIdeaChoices(
   identityId: string,
-  from: { runId?: string; ideaIds?: string[] }
+  from: { runId?: string; ideaIds?: string[]; formats?: string[] }
 ) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
@@ -261,13 +289,14 @@ export async function assistantIdeaChoices(
   const wanted = Array.isArray(from.ideaIds)
     ? from.ideaIds.filter(isUuid).slice(0, 12)
     : null
-  const [listed, channels, skills] = await Promise.all([
+  const [listed, channels, skills, goalSkills] = await Promise.all([
     listIdeasForIdentity(identity.id, {
       runId: from.runId && isUuid(from.runId) ? from.runId : undefined,
       limit: 30
     }),
     loadChannels(identity.id),
-    listUsableSkills(identity.id)
+    listUsableSkills(identity.id),
+    listGoalSkills(identity.id)
   ])
   const ideas = listed.ideas
     .filter(i =>
@@ -276,17 +305,24 @@ export async function assistantIdeaChoices(
         : i.status === 'proposed' || i.status === 'approved'
     )
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-  // Ideas made from a file Kavi read: which file, and facts nothing checked.
-  const evidence = new Map(
+  // Ideas made from a file Kavi read: which file, and facts nothing checked;
+  // and what each idea was made for: its platforms, its goals, its skills.
+  const details = new Map(
     ideas.length === 0
       ? []
       : (
           await db
             .select({
               id: ideasTable.id,
-              supportingEvidence: ideasTable.supportingEvidence
+              supportingEvidence: ideasTable.supportingEvidence,
+              skillIds: ideasTable.skillIds,
+              goalId: ideasTable.goalId,
+              goalIds: ideasTable.goalIds,
+              formatFit: ideasTable.formatFit,
+              runChannels: runsTable.channels
             })
             .from(ideasTable)
+            .leftJoin(runsTable, eq(runsTable.id, ideasTable.runId))
             .where(
               and(
                 eq(ideasTable.accountId, identity.id),
@@ -296,7 +332,31 @@ export async function assistantIdeaChoices(
                 )
               )
             )
-        ).map(row => [row.id, row.supportingEvidence])
+        ).map(row => [row.id, row])
+  )
+  // The skills an idea's posts are written with, as its context loads them:
+  // those ticked for its run (else the "always on" ones) and its goals' own.
+  const skillIdsOf = (id: string) => {
+    const idea = details.get(id)
+    if (!idea) return []
+    const goalIds = ideaGoalIds(idea)
+    return addGoalSkills(
+      skills,
+      chosenSkills(skills, cleanSkillChoice(idea.skillIds)),
+      goalSkills.filter(g => goalIds.includes(g.id))
+    ).map(s => s.id)
+  }
+  const madeFor = (id: string): FormatId[] => {
+    const idea = details.get(id)
+    const fromFile = fileSourcesOf(idea?.supportingEvidence).files.length > 0
+    const fit = fromFile ? cleanFormats(idea?.formatFit) : []
+    return (
+      tickedFormats(channels.enabledFormats, idea?.runChannels) ??
+      (fit.length > 0 ? fit : channels.enabledFormats)
+    )
+  }
+  const asked = cleanFormats(from.formats).filter(f =>
+    channels.enabledFormats.includes(f)
   )
   return {
     success: true as const,
@@ -308,26 +368,19 @@ export async function assistantIdeaChoices(
       score: i.score,
       status: i.status,
       goals: i.goalTitles,
-      ...fileSourcesOf(evidence.get(i.id)),
-      facts: fileFactsOf(evidence.get(i.id))
+      ...fileSourcesOf(details.get(i.id)?.supportingEvidence),
+      facts: fileFactsOf(details.get(i.id)?.supportingEvidence),
+      skillIds: skillIdsOf(i.id)
     })),
-    formats: channels.enabledFormats
+    formats: cleanFormats([...ideas.flatMap(i => madeFor(i.id)), ...asked])
       .filter(f => CREATABLE_FORMATS.includes(f))
       .map(f => ({
         id: f,
         label: FORMATS[f].label,
         platform: getPlatform(FORMATS[f].platform).name
       })),
-    // The skills the posts are written with: the always-on ones, and the
-    // others for the card to offer when Kavi suggests them.
-    skills: {
-      alwaysOn: skills
-        .filter(s => s.active && s.mode === 'always')
-        .map(s => s.name),
-      onRequest: skills
-        .filter(s => s.active && s.mode !== 'always')
-        .map(s => ({ id: s.id, name: s.name }))
-    },
+    // Names for the ideas' skills, and for those Kavi suggests on top.
+    skills: skills.filter(s => s.active).map(s => ({ id: s.id, name: s.name })),
     maxPicked: MAX_PICKED_IDEAS
   }
 }
@@ -388,6 +441,7 @@ export async function assistantDraftProgress(
     ideas: statuses.map(s => ({
       id: s.id,
       status: s.status,
+      stopped: 'stopped' in s,
       error: 'error' in s ? (s.error as string) : null
     })),
     posts: posts.map(p => ({
@@ -397,6 +451,44 @@ export async function assistantDraftProgress(
       opening: p.hook.slice(0, 300),
       problems: problemsOf(p.lintFindings ?? [])
     }))
+  }
+}
+
+/**
+ * Stops the writing a card follows, when the user clicks Stop on it, as on
+ * the Ideas page: an idea still being written goes back to how it was and
+ * its post is never saved; posts already written stay. Returns the ideas
+ * that get no post.
+ */
+export async function stopAssistantWriting(
+  identityId: string,
+  ideaIds: string[]
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  const ids = Array.isArray(ideaIds)
+    ? ideaIds.filter(isUuid).slice(0, MAX_PICKED_IDEAS)
+    : []
+  try {
+    const { stoppedIds, ideas } = await stopDraftingForIdentity(identity.id, ids)
+    return {
+      success: true as const,
+      stopped: ideas
+        .filter(
+          i =>
+            stoppedIds.includes(i.id) ||
+            // Handed back just before the click, with nothing to wait for.
+            (i.status === 'approved' && !('error' in i))
+        )
+        .map(i => i.id)
+    }
+  } catch (err) {
+    console.error('Could not stop the writing:', err)
+    return {
+      success: false as const,
+      error: 'The writing could not be stopped. Please try again.'
+    }
   }
 }
 
@@ -553,27 +645,21 @@ async function listUsableSkills(accountId: string) {
 
 /**
  * What the find-ideas card offers (startIdeaRun, ideasFromFile): the
- * identity's active goals, the platforms it writes for, and its skills, so
+ * identity's active goals, every platform the app knows, and its skills, so
  * the user ticks what the run or the file reading uses. Kavi's suggestions
- * come from the card's own call; nothing here is ticked for the user.
+ * come from the card's own call; nothing here is ticked for the user, but the
+ * skills a goal adds itself (`goalSkills`) are used with that goal.
  */
 export async function assistantRunSetup(identityId: string) {
   const user = await requireUser()
   const identity = await ownIdentity(user.id, identityId)
   if (!identity) return { success: false as const, error: NOT_FOUND }
-  const [goals, channels, skills] = await Promise.all([
+  const [goals, channels, skills, goalSkills] = await Promise.all([
     listIdentityGoals(identity.id),
     loadChannels(identity.id),
-    listUsableSkills(identity.id)
+    listUsableSkills(identity.id),
+    listGoalSkills(identity.id)
   ])
-  const platforms = [
-    ...new Set(
-      channels.enabledFormats
-        .filter(f => CREATABLE_FORMATS.includes(f))
-        .map(f => FORMATS[f].platform)
-    )
-  ]
-  const active = skills.filter(s => s.active)
   return {
     success: true as const,
     goals: goals
@@ -584,14 +670,66 @@ export async function assistantRunSetup(identityId: string) {
         // "lead_gen" as the Goals page says it.
         objective: isGoalObjective(g.objective)
           ? OBJECTIVE_LABELS[g.objective]
-          : g.objective
+          : g.objective,
+        /** Empty: every platform. */
+        platforms: cleanGoalPlatforms(g.platforms)
       })),
-    platforms: platforms.map(id => ({ id, label: getPlatform(id).name })),
-    skills: active
-      .filter(s => s.mode !== 'always')
-      .map(s => ({ id: s.id, name: s.name, description: s.description })),
-    alwaysOn: active.filter(s => s.mode === 'always').map(s => s.name)
+    platforms: PLATFORM_IDS.map(id => ({
+      id,
+      label: PLATFORMS[id].label,
+      /** Turned on in Preferences. */
+      on: channels.platforms.includes(id),
+      /** What a run writes for it; empty: ideas cannot be written for it. */
+      formats: (tickedFormats(channels.enabledFormats, [id]) ?? []).map(
+        f => FORMATS[f].label
+      )
+    })),
+    // Rules for blogs alone never reach a post.
+    skills: skills
+      .filter(s => s.active && s.contentTypes.some(t => t !== 'blog'))
+      .map(s => ({
+        id: s.id,
+        name: s.name,
+        description: s.description,
+        platforms: s.platforms,
+        /** "Always on" elsewhere in the app; here it is ticked like the rest. */
+        usual: s.mode === 'always'
+      })),
+    goalSkills
   }
+}
+
+/** What a card is about to start, for assistantGenerationCheck. */
+export type GenerationCheck =
+  | { work: 'run' | 'file' }
+  | { work: 'write'; ideaIds: string[]; formats: string[] }
+  | { work: 'rewrite'; postId: string }
+
+/**
+ * What stands in the way of the work a card starts (./readiness): read when
+ * the card opens and again when the user clicks, so the card says what is
+ * wrong instead of the work failing after. The tool checks it once more.
+ */
+export async function assistantGenerationCheck(
+  identityId: string,
+  check: GenerationCheck
+) {
+  const user = await requireUser()
+  const identity = await ownIdentity(user.id, identityId)
+  if (!identity) return { success: false as const, error: NOT_FOUND }
+  const actor = { userId: user.id, accountId: identity.id }
+  const ideaIds = check.work === 'write' ? check.ideaIds : null
+  const problems =
+    check.work === 'write'
+      ? await writeProblems(
+          actor,
+          Array.isArray(ideaIds) ? ideaIds.slice(0, MAX_PICKED_IDEAS) : [],
+          cleanFormats(check.formats)
+        )
+      : check.work === 'rewrite'
+        ? await rewriteProblems(actor, String(check.postId))
+        : await ideaProblems(actor, check.work === 'file' ? 'file' : 'run')
+  return { success: true as const, problems }
 }
 
 const isGoalObjective = (value: unknown): value is GoalObjective =>

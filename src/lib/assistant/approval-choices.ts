@@ -1,4 +1,10 @@
-import { PLATFORM_IDS } from '@/lib/platforms'
+import {
+  CREATABLE_PLATFORMS,
+  isCreatablePlatform,
+  isPlatformId,
+  type PlatformId
+} from '@/lib/formats'
+import { SKILL_LIMITS } from '@/lib/skill-library/types'
 import { z } from 'zod'
 import { modelIdSchema } from '@/lib/ids'
 import {
@@ -16,7 +22,7 @@ import {
  *   for, and new times. The signed input is the most that can run: these
  *   only take posts out of it, so the browser can never add a post the user
  *   was not shown.
- * - The find-ideas card (startIdeaRun, ideasFromFile): the goals, platform
+ * - The find-ideas card (startIdeaRun, ideasFromFile): the goals, platforms
  *   and skills the user ticked, and how many ideas.
  * - The rewrite card (revisePost): what to change, as the user left it.
  *
@@ -123,10 +129,21 @@ const RUN_PREFIX = 'run:'
 
 const runChoicesSchema = z.object({
   goalIds: z.array(uuid).max(10).default([]),
-  /** One platform, or null for every platform the identity posts on. */
-  platform: z.enum(PLATFORM_IDS).nullable().default(null),
-  /** Skills to use besides the always-on ones. */
-  skillIds: z.array(uuid).max(30).default([]),
+  /** The platforms the ideas are for: at least one, never "all" by default. */
+  platforms: z
+    .array(
+      z.custom<PlatformId>(
+        v => isPlatformId(v) && isCreatablePlatform(v),
+        'Not a platform ideas are written for'
+      )
+    )
+    .min(1)
+    .max(CREATABLE_PLATFORMS.length),
+  /**
+   * Exactly the skills to use: none ticked is none used, "always on" ones
+   * included. Null when the identity has none to tick (its default applies).
+   */
+  skillIds: z.array(uuid).max(SKILL_LIMITS.count).nullable(),
   /** How many ideas (reading a file). */
   count: z.number().int().min(1).max(MAX_PICKED_IDEAS).optional()
 })

@@ -57,6 +57,7 @@ const DESTINATION_ORDER: PublishedDestination[] = [
 export function PublishedClient({
   accountId,
   results,
+  search,
   identityName,
   items,
   pageInfo,
@@ -66,6 +67,8 @@ export function PublishedClient({
   accountId: string
   /** Social posts' results, by post id. */
   results: Record<string, PostResults>
+  /** Blogs' Google search results in a line, by blog id. */
+  search: Record<string, string>
   identityName: string
   items: PublishedItem[]
   pageInfo: PageInfo
@@ -207,6 +210,7 @@ export function PublishedClient({
                     item={item}
                     accountId={accountId}
                     results={item.type === 'social' ? (results[item.id] ?? null) : null}
+                    search={item.type === 'blog' ? (search[item.id] ?? null) : null}
                   />
                 ))}
               </ul>
@@ -238,11 +242,13 @@ function DestinationIcon({
 function PublishedRow({
   item,
   accountId,
-  results
+  results,
+  search
 }: {
   item: PublishedItem
   accountId: string
   results: PostResults | null
+  search: string | null
 }) {
   const mounted = useHasMounted()
   const [editing, setEditing] = useState(false)
@@ -299,6 +305,7 @@ function PublishedRow({
           )}
         </p>
         {results && <ResultsLine results={results} className="mt-1 block" />}
+        {search && <span className="text-muted mt-1 block text-xs">{search}</span>}
       </div>
       {item.type === 'social' && (
         <button

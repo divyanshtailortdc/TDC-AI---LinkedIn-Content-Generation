@@ -101,6 +101,7 @@ export async function loadRunsPage(
             workflow: runsTable.workflow,
             trigger: runsTable.trigger,
             channel: runsTable.channel,
+            channels: runsTable.channels,
             status: runsTable.status,
             currentStep: runsTable.currentStep,
             totalSteps: runsTable.totalSteps,

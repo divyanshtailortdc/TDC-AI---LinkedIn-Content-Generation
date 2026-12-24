@@ -76,6 +76,7 @@ import { OutlinePanel } from './outline-panel'
 import { PublishDialog, type PublishDetails } from './publish-dialog'
 import { RegenerateDialog } from './regenerate-dialog'
 import { SeoPanel } from './seo-panel'
+import type { BlogSearchView } from '@/lib/search-console/types'
 import { ShareDialog, type ShareChange } from './share-dialog'
 import { SourcesPanel } from './sources-panel'
 import { VersionsPanel } from './versions-panel'
@@ -131,10 +132,12 @@ const READING_WPM = 230
  */
 export function BlogEditor({
   initial,
-  labels
+  labels,
+  search
 }: {
   initial: BlogEditorBlog
   labels: BlogLabels
+  search: BlogSearchView | null
 }) {
   const router = useRouter()
   const [saved, setSaved] = useState(initial)
@@ -967,6 +970,8 @@ export function BlogEditor({
                     savedChecks={saved.checks}
                     notes={saved.selfFlags}
                     site={labels.site}
+                    // Results are for the page as published; a later unpublish hides them.
+                    search={saved.publishedUrl ? search : null}
                   />
                 )}
                 {tab === 'outline' && (

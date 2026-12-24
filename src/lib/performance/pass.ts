@@ -5,13 +5,17 @@ import { publishDeps } from '@/lib/publishing/config'
 import { collectPostMetrics } from '@/lib/publishing/metrics-sync'
 import { sql } from 'drizzle-orm'
 import { learnFromPerformance } from './learn'
+import { runSearchConsolePass } from '@/lib/search-console/sync'
+import { runWeeklyDigestPass } from './weekly-digest'
 
 /**
  * One pass of post performance: read published posts' results from Buffer
  * (src/lib/publishing/metrics-sync.ts), then learn again for identities
  * whose results changed since they last learned, or who last learned over a
  * day ago (a post's results settle two days after it goes out, with no new
- * numbers to say so). Run hourly by the scheduler and the cron route; never
+ * numbers to say so), read blogs' Google search results for identities with
+ * Search Console connected (daily, src/lib/search-console/sync.ts), and send
+ * the weekly results email on Monday mornings (./weekly-digest.ts). Run hourly by the scheduler and the cron route; never
  * by a page, so no one waits on it.
  */
 
@@ -62,6 +66,21 @@ export async function runPerformancePass(now = new Date()): Promise<void> {
       } catch (err) {
         console.error(`Performance learning failed for ${id}:`, err)
       }
+    }
+
+    // The weekly results email, on Monday mornings, after the lessons above.
+    // Blog search results, before the weekly email that reports them.
+    try {
+      const search = await runSearchConsolePass(now)
+      if (search.synced + search.failed > 0) console.info('Search Console:', search)
+    } catch (err) {
+      console.error('Search Console pass failed:', err)
+    }
+    try {
+      const weekly = await runWeeklyDigestPass(now)
+      if (weekly.sent + weekly.failed > 0) console.info('Weekly results email:', weekly)
+    } catch (err) {
+      console.error('Weekly results email pass failed:', err)
     }
   } catch (err) {
     console.error('Performance pass error:', err)

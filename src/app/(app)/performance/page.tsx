@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import { NoIdentity } from '@/components/no-identity'
 import { db } from '@/db'
+import { loadChannels } from '@/lib/channels'
+import { FORMATS, isCreatableFormat } from '@/lib/formats'
 import { getIdentity } from '@/lib/identity'
 import { getPlatform, PLATFORM_IDS } from '@/lib/platforms'
 import {
@@ -15,6 +17,7 @@ import {
   loadPerformancePosts,
   loadResultsForPosts
 } from '@/lib/performance/store'
+import { bestPostingTime, describePostingTime, postingTimeBasis } from '@/lib/performance/timing'
 import { isPublishingConfigured } from '@/lib/publishing/config'
 import { PerformanceClient, type PlatformView, type PostView } from './performance-client'
 
@@ -32,10 +35,11 @@ export default async function PerformancePage() {
   const identity = await getIdentity()
   if (!identity) return <NoIdentity title="Performance" />
 
-  const [{ posts, unmeasured }, rows, timeZone] = await Promise.all([
+  const [{ posts, unmeasured }, rows, timeZone, channels] = await Promise.all([
     loadPerformancePosts(db, identity.id),
     listInsightRows(db, identity.id),
-    identityTimeZone(db, identity.id)
+    identityTimeZone(db, identity.id),
+    loadChannels(identity.id)
   ])
   const results = await loadResultsForPosts(db, identity.id, [
     ...posts.map(p => p.id),
@@ -50,6 +54,7 @@ export default async function PerformancePage() {
     const own = posts.filter(p => p.platform === platform)
     const ranking = rankPosts(own, now)
     const stats = buildStats(own, ranking, timeZone)
+    const time = bestPostingTime(own, ranking, timeZone)
     const row = rowOf.get(platform)
     const byId = new Map(own.map(p => [p.id, p]))
     const hookOf = (id: string) => {
@@ -103,7 +108,10 @@ export default async function PerformancePage() {
           postedAt: p.postedAt.toISOString(),
           results: results.get(p.id) ?? null
         })),
-      toLearn: Math.max(0, MIN_POSTS_TO_LEARN - ranking.ranked.length)
+      toLearn: Math.max(0, MIN_POSTS_TO_LEARN - ranking.ranked.length),
+      bestTime: time
+        ? { text: describePostingTime(time), basis: postingTimeBasis(time), timeZone: time.timeZone }
+        : null
     }
   })
 
@@ -119,6 +127,9 @@ export default async function PerformancePage() {
       canFetch={isPublishingConfigured()}
       automaticError={automaticError}
       minPosts={MIN_POSTS_TO_LEARN}
+      formats={channels.enabledFormats
+        .filter(isCreatableFormat)
+        .map(id => ({ id, label: FORMATS[id].label, platform: FORMATS[id].platform }))}
     />
   )
 }

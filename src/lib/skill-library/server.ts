@@ -122,6 +122,23 @@ export async function loadChosenSkills(
   }
 }
 
+/**
+ * Skills asked for on top of a piece's own: the ones picked for it (`own`,
+ * even none), or the "always on" ones when nothing was picked.
+ */
+export async function withOwnSkills(
+  accountId: string,
+  ids: string[],
+  own: unknown
+): Promise<SkillChoice> {
+  const base =
+    cleanSkillChoice(own) ??
+    (await listSkills(accountId))
+      .filter(s => s.active && s.mode === 'always')
+      .map(s => s.id)
+  return cleanSkillChoice([...ids, ...base])
+}
+
 export type SkillInput = {
   name: string
   description?: string

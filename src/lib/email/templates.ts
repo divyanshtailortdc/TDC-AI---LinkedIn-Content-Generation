@@ -1,4 +1,10 @@
 import { OTP_EXPIRES_IN_MINUTES, type OtpType } from '@/lib/auth-otp'
+import {
+  identityHasNews,
+  weeklyLines,
+  weeklySubject,
+  type WeeklyIdentity
+} from '@/lib/performance/weekly'
 import type { OutgoingEmail } from './smtp'
 
 /**
@@ -33,11 +39,14 @@ const TEXT_FOOTER = `${BRAND} · ${PRODUCT}`
 /** The page around every email: the mark, a card with `body`, and a footer. */
 function layout({
   preheader,
-  body
+  body,
+  footer
 }: {
   /** The preview line inbox lists show after the subject. */
   preheader: string
   body: string
+  /** In place of the line about why this address got the email (HTML). */
+  footer?: string
 }) {
   const year = new Date().getFullYear()
   return `<!doctype html>
@@ -61,7 +70,7 @@ function layout({
 ${body}
 </td></tr>
 <tr><td style="padding:24px 8px 0;font-family:${FONT};font-size:12px;line-height:18px;color:${MUTED};text-align:center;">
-You received this email because this address was entered in ${escapeHtml(PRODUCT)}.<br><br>&copy; ${year} ${escapeHtml(BRAND)} &middot; ${escapeHtml(PRODUCT)}
+${footer ?? `You received this email because this address was entered in ${escapeHtml(PRODUCT)}.`}<br><br>&copy; ${year} ${escapeHtml(BRAND)} &middot; ${escapeHtml(PRODUCT)}
 </td></tr>
 </table>
 </td></tr>
@@ -132,6 +141,66 @@ export function otpEmail({
     `It expires in ${OTP_EXPIRES_IN_MINUTES} minutes and works once. Never share it: ${BRAND} will never ask you for it.`,
     '',
     copy.ignore,
+    '',
+    TEXT_FOOTER
+  ].join('\n')
+  return { subject, html, text }
+}
+
+const link = (href: string, label: string) =>
+  `<a href="${escapeHtml(href)}" style="color:${TEAL};text-decoration:underline;">${escapeHtml(label)}</a>`
+
+const button = (href: string, label: string) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 24px;"><tr><td style="border-radius:10px;background:${INK};"><a href="${escapeHtml(href)}" style="display:inline-block;padding:11px 20px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">${escapeHtml(label)}</a></td></tr></table>`
+
+/**
+ * The weekly results email (src/lib/performance/weekly.ts): each identity
+ * with news, as labelled lines, a button to Performance, and a way out.
+ */
+export function weeklyResultsEmail({
+  userName,
+  identities,
+  performanceUrl,
+  settingsUrl,
+  unsubscribeUrl
+}: {
+  userName: string
+  identities: WeeklyIdentity[]
+  performanceUrl: string
+  settingsUrl: string
+  unsubscribeUrl: string
+}): EmailContent {
+  const shown = identities.filter(identityHasNews)
+  const subject = weeklySubject(shown)
+  const first = shown[0] ? weeklyLines(shown[0])[0] : null
+  const firstName = userName.trim().split(/\s+/)[0] ?? ''
+  const greeting = firstName ? `Hi ${firstName}, here` : 'Here'
+  const intro = `${greeting} is how your posts did this week, and what ${PRODUCT} learned from them.`
+
+  const sections = shown.map(identity => {
+    const rows = weeklyLines(identity)
+      .map(
+        l =>
+          `<tr><td style="padding:0 0 12px;font-size:14px;line-height:22px;color:${MUTED};"><strong style="display:block;color:${INK};font-size:12px;letter-spacing:0.3px;text-transform:uppercase;">${escapeHtml(l.label)}</strong>${escapeHtml(l.text)}</td></tr>`
+      )
+      .join('')
+    return `<h2 style="margin:8px 0 12px;font-size:17px;line-height:24px;font-weight:700;color:${INK};">${escapeHtml(identity.name)}</h2><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}</table>`
+  })
+  const footer = `You get this every Monday because you use ${escapeHtml(PRODUCT)}. ${link(settingsUrl, 'Change it in Settings')} or ${link(unsubscribeUrl, 'unsubscribe')}.`
+  const html = layout({
+    preheader: first ? `${first.label}: ${first.text}` : intro,
+    body: [heading('Your week in results'), paragraph(escapeHtml(intro)), ...sections, button(performanceUrl, 'Open Performance')].join('\n'),
+    footer
+  })
+  const text = [
+    'Your week in results',
+    '',
+    intro,
+    ...shown.flatMap(identity => ['', identity.name.toUpperCase(), ...weeklyLines(identity).map(l => `${l.label}: ${l.text}`)]),
+    '',
+    `Open Performance: ${performanceUrl}`,
+    '',
+    `You get this every Monday because you use ${PRODUCT}. Change it in Settings (${settingsUrl}) or unsubscribe: ${unsubscribeUrl}`,
     '',
     TEXT_FOOTER
   ].join('\n')

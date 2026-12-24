@@ -20,9 +20,7 @@
 export const AI_SKILL_IDS = [
   'custom_skills',
   'competitor_intelligence',
-  'content_gap_finder',
-  'trend_intelligence',
-  'humanization'
+  'content_gap_finder'
 ] as const
 
 export type AiSkillId = (typeof AI_SKILL_IDS)[number]
@@ -74,26 +72,6 @@ export const AI_SKILLS: Record<AiSkillId, AiSkillDefinition> = {
     defaultEnabled: true,
     platforms: [],
     runsInBackground: false
-  },
-  trend_intelligence: {
-    id: 'trend_intelligence',
-    name: 'Trend Intelligence',
-    description: "Adds this week's news and trends to runs.",
-    whenOn: 'Runs scan recent news and trends.',
-    whenOff: 'Runs skip the news and trend scan.',
-    defaultEnabled: true,
-    platforms: [],
-    runsInBackground: false
-  },
-  humanization: {
-    id: 'humanization',
-    name: 'Humanization',
-    description: 'Rewrites posts that sound AI-written.',
-    whenOn: 'Posts are checked for AI-sounding writing.',
-    whenOff: 'The AI-writing check is skipped.',
-    defaultEnabled: true,
-    platforms: ['linkedin'],
-    runsInBackground: false
   }
 }
 
@@ -106,8 +84,6 @@ export type AiSkillSettings = {
   custom_skills?: { enabled?: boolean }
   competitor_intelligence?: { enabled?: boolean; refreshDays?: number }
   content_gap_finder?: { enabled?: boolean }
-  trend_intelligence?: { enabled?: boolean }
-  humanization?: { enabled?: boolean }
 }
 
 /** preferences.ai_skills with every default filled in. */
@@ -115,8 +91,6 @@ export type ResolvedAiSkills = {
   custom_skills: { enabled: boolean }
   competitor_intelligence: { enabled: boolean; refreshDays: number }
   content_gap_finder: { enabled: boolean }
-  trend_intelligence: { enabled: boolean }
-  humanization: { enabled: boolean }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -145,9 +119,7 @@ export function resolveAiSkills(raw: unknown): ResolvedAiSkills {
       enabled: enabledOf(raw, 'competitor_intelligence'),
       refreshDays: refreshDaysOf(raw)
     },
-    content_gap_finder: { enabled: enabledOf(raw, 'content_gap_finder') },
-    trend_intelligence: { enabled: enabledOf(raw, 'trend_intelligence') },
-    humanization: { enabled: enabledOf(raw, 'humanization') }
+    content_gap_finder: { enabled: enabledOf(raw, 'content_gap_finder') }
   }
 }
 

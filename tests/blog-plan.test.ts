@@ -359,3 +359,51 @@ describe('planning a blog', () => {
     assert.strictEqual(isUsablePlan(cleanPlan(draft(), options())), true)
   })
 })
+
+describe('planning with Search Console results', () => {
+  const base = {
+    ctx: ctx(),
+    kind: 'blog' as const,
+    brief: brief(),
+    sources: SOURCES,
+    idea: null,
+    candidates: [],
+    allowedLinks: []
+  }
+
+  it('reads as before when nothing was read', () => {
+    const plain = buildPlanPrompt(base)
+    assert.strictEqual(buildPlanPrompt({ ...base, searchLearning: null }), plain)
+    assert.strictEqual(buildPlanPrompt({ ...base, searchLearning: { page: [], site: [] } }), plain)
+    assert.ok(!plain.includes('WHAT GOOGLE SEARCH'))
+  })
+
+  it("gives the piece's own searches and the other blogs' searches, as data", () => {
+    const prompt = buildPlanPrompt({
+      ...base,
+      searchLearning: {
+        page: [{ query: 'erp for wholesale', clicks: 12, impressions: 900, position: 7.42 }],
+        site: [
+          {
+            query: 'inventory sync shopify',
+            clicks: 1,
+            impressions: 40,
+            position: 4,
+            title: 'Keep Shopify stock right',
+            url: 'https://example.com/blog/shopify-stock'
+          }
+        ]
+      }
+    })
+    const at = prompt.indexOf("WHAT GOOGLE SEARCH ALREADY SHOWS THE AUTHOR'S BLOGS FOR")
+    assert.ok(at > prompt.indexOf('QUESTIONS PEOPLE SEARCH ABOUT THIS TOPIC'), 'after the questions')
+    assert.ok(at < prompt.indexOf("PAGES OF THE AUTHOR'S SITE AND BLOG"), 'before the pages it links to')
+    assert.ok(prompt.includes('"erp for wholesale" (900 impressions, 12 clicks, position 7.4)'), prompt)
+    assert.ok(
+      prompt.includes('"inventory sync shopify" finds "Keep Shopify stock right" (40 impressions, 1 click, position 4.0)'),
+      prompt
+    )
+    assert.ok(prompt.includes('the two pages would compete'))
+    assert.ok(prompt.includes('not facts'))
+  })
+})

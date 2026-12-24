@@ -55,10 +55,17 @@ ${where}
 ${insights ? `\n${insights}\n` : ''}
 THE SHARED POST
 ${renderSharedPost(reference, REFERENCE_TEXT_MAX)}
-
+${reference.own ? `\n${ownPostNote(reference.own.mode)}\n` : ''}
 Make the idea for a post like this one, by this author.${
     input.carouselPossible
       ? ''
       : ' None of the platforms it goes to takes a carousel: postType is single.'
   }`
+}
+
+/** What the author wants from their own post: a new one like it, or the same one elsewhere. */
+function ownPostNote(mode: 'like' | 'adapt'): string {
+  return mode === 'adapt'
+    ? 'This is the author’s own post, and they want the same post on another platform: the idea is this post’s own idea, with its subject, story and point. Its facts are the author’s and may be used, quoting the words that state them.'
+    : 'This is the author’s own post, and it did well with their readers. Keep what made it work (its kind of post, its opening, how it is built) and its subject area, but make the idea a new post: a different story, example, figure or point from the author’s world, never the same one again.'
 }

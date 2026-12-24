@@ -13,7 +13,7 @@ import {
   recoverInterruptedRuns,
   stopActiveRun
 } from '@/lib/ai/run-lifecycle'
-import { isPlatformId } from '@/lib/formats'
+import { cleanGoalPlatforms, isCreatablePlatform, isPlatformId } from '@/lib/formats'
 import { isUuid } from '@/lib/ids'
 import { cleanSkillChoice } from '@/lib/skill-library'
 import { findOwnedRun, ownedByUser } from '@/lib/ownership'
@@ -36,7 +36,11 @@ function scheduleRun(runId: string, schedule?: BackgroundScheduler) {
 export async function startRunForIdentity(
   actor: Pick<ActorContext, 'accountId'>,
   goalIds: string[],
-  channel?: string | null,
+  /**
+   * One platform, or null for every one turned on; or the platforms ticked
+   * for the run (a list), which may be turned off in Preferences.
+   */
+  channel?: string | string[] | null,
   schedule?: BackgroundScheduler,
   /** The skills picked for the run (SkillChoice); null for the default. */
   skillIds?: unknown
@@ -44,7 +48,11 @@ export async function startRunForIdentity(
   if (!Array.isArray(goalIds) || !goalIds.every(isUuid)) {
     throw new Error('Goal not found.')
   }
-  if (channel != null && !isPlatformId(channel)) {
+  const ticked = Array.isArray(channel) ? cleanGoalPlatforms(channel) : null
+  if (ticked && (ticked.length === 0 || !ticked.every(isCreatablePlatform))) {
+    throw new Error('Choose at least one platform ideas can be written for.')
+  }
+  if (!Array.isArray(channel) && channel != null && !isPlatformId(channel)) {
     throw new Error('Choose a platform this identity posts on.')
   }
 
@@ -52,7 +60,8 @@ export async function startRunForIdentity(
     accountId: actor.accountId,
     goalIds,
     trigger: 'manual',
-    channel: channel ?? null,
+    channel: isPlatformId(channel) ? channel : null,
+    channels: ticked,
     skillIds: cleanSkillChoice(skillIds)
   })
 
@@ -92,7 +101,7 @@ export async function reanalyzeRunForUser(
   }
   const source = await db.query.runsTable.findFirst({
     where: eq(runsTable.id, owned.id),
-    columns: { goalIds: true, goalId: true, channel: true, skillIds: true }
+    columns: { goalIds: true, goalId: true, channel: true, channels: true, skillIds: true }
   })
   if (!source) throw new Error('Run not found')
 
@@ -101,6 +110,7 @@ export async function reanalyzeRunForUser(
     goalIds: goalIdsOfRun(source),
     trigger: 'manual',
     channel: isPlatformId(source.channel) ? source.channel : null,
+    channels: cleanGoalPlatforms(source.channels),
     // Analysed again with the skills it had.
     skillIds: cleanSkillChoice(source.skillIds)
   })

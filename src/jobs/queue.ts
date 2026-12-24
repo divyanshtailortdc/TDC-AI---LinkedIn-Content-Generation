@@ -29,6 +29,11 @@ export interface EnqueueRunOptions {
    */
   channel?: PlatformId | null
   /**
+   * The platforms ticked for the run, one or several, also ones turned off
+   * in Preferences (runs.channels). Given these, `channel` follows from them.
+   */
+  channels?: PlatformId[] | null
+  /**
    * The skills picked for the run (src/lib/skill-library, SkillChoice); its
    * ideas keep them. Null or absent for the identity's "always on" ones.
    */
@@ -68,6 +73,8 @@ export async function enqueueRun(opts: EnqueueRunOptions) {
   // that?" stays answerable if they change later.
   const researchConfig = { ...RESEARCH_SETTINGS }
 
+  const channels = opts.channels?.length ? opts.channels : null
+
   const run = await insertRunUnlessActive(db, {
     accountId: opts.accountId,
     goalId: goalIds[0]!,
@@ -77,7 +84,12 @@ export async function enqueueRun(opts: EnqueueRunOptions) {
     // Recorded up front: the database default is a leftover placeholder.
     model: defaultModel,
     trigger: opts.trigger || 'manual',
-    channel: opts.channel ?? null,
+    channel: channels
+      ? channels.length === 1
+        ? channels[0]!
+        : null
+      : (opts.channel ?? null),
+    channels,
     skillIds: opts.skillIds ?? null,
     status: 'queued',
     currentStep: 0,

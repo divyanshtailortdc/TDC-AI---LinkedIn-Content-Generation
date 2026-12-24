@@ -2,7 +2,7 @@
 
 import { markDataChanged } from '@/components/refresh-on-back'
 import { TimeAgo } from '@/components/ui/time-ago'
-import { isPlatformId, PLATFORMS } from '@/lib/formats'
+import { runPlatformsLabel } from '@/lib/formats'
 import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import { ArrowRight, Loader2 } from 'lucide-react'
 import Link from 'next/link'
@@ -14,7 +14,13 @@ import { announceRunEnd, forgetRun } from './background-generation'
 const POLL_INTERVAL_MS = 5000
 
 /** A run of the identity still making ideas, as the Ideas page lists it. */
-export type ActiveRun = { id: string; createdAt: Date | string; channel: string | null }
+export type ActiveRun = {
+  id: string
+  createdAt: Date | string
+  channel: string | null
+  /** The platforms ticked for it; null for a run that goes by `channel`. */
+  channels?: string[] | null
+}
 
 /**
  * The runs still generating ideas for the identity. A run carries on on the
@@ -84,7 +90,7 @@ export function GeneratingIdeasBanner({ runs }: { runs: ActiveRun[] }) {
           <div className="min-w-0 flex-1">
             <p className="text-foreground text-[13px] font-semibold">
               Generating ideas
-              {isPlatformId(run.channel) ? ` for ${PLATFORMS[run.channel].label}` : ''}…
+              {runPlatformsLabel(run) ? ` for ${runPlatformsLabel(run)}` : ''}…
               <TimeAgo
                 value={run.createdAt}
                 prefix="started"

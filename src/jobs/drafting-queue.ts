@@ -40,6 +40,7 @@ type DraftingQueue = {
 declare global {
   var __draftingQueue: DraftingQueue | undefined
   var __draftingErrors: Map<string, string> | undefined
+  var __draftingStopped: Set<string> | undefined
 }
 
 /**
@@ -52,6 +53,17 @@ const draftingErrors = () => (globalThis.__draftingErrors ??= new Map())
 
 export function draftingErrorOf(ideaId: string): string | null {
   return draftingErrors().get(ideaId) ?? null
+}
+
+/**
+ * Ideas whose last drafting the user stopped, so whatever else follows them
+ * (Kavi's writing card, when Stop is clicked on the Ideas page) stops waiting
+ * at once. In memory, as the errors are.
+ */
+const draftingStopped = () => (globalThis.__draftingStopped ??= new Set())
+
+export function wasDraftingStopped(ideaId: string): boolean {
+  return draftingStopped().has(ideaId)
 }
 
 /**
@@ -102,6 +114,7 @@ export function enqueueDrafting(ideas: QueuedIdea[]): Promise<void> {
   for (const idea of ideas) {
     // Drafted again: an earlier failure is no longer the news.
     draftingErrors().delete(idea.ideaId)
+    draftingStopped().delete(idea.ideaId)
     if (held.has(idea.ideaId)) continue
     held.add(idea.ideaId)
     q.waiting.push(idea)
@@ -170,6 +183,13 @@ function reportFailure(ideaId: string, err: unknown) {
 export function dropFromDraftingQueue(ideaIds: string[]) {
   const q = queue()
   const stop = new Set(ideaIds)
+  const stopped = draftingStopped()
+  for (const id of ideaIds) stopped.add(id)
+  // Only the latest few, as for the errors.
+  for (const id of stopped) {
+    if (stopped.size <= 200) break
+    stopped.delete(id)
+  }
   const dropped = q.waiting.filter(i => stop.has(i.ideaId))
   q.waiting = q.waiting.filter(i => !stop.has(i.ideaId))
   for (const idea of dropped) {

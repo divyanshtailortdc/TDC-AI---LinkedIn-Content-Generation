@@ -117,6 +117,8 @@ Each network with a working account gets a row under **Auto-publishing**. When i
 1. Tick **Publish automatically** and set the time next to **at**. The time zone in brackets is your browser's.
 2. Click **Save**, then confirm with **Yes, turn it on**.
 
+When the identity's results show a [best time to post](/docs/publishing/performance#best-time-to-post) on that network, **Use best time** appears beside the time. Click it to set that time, then **Save**.
+
 It is off until you turn it on and only publishes approved posts. A post approved, or planned for today, after that day's time is not published automatically: publish it yourself. Turning it on never publishes anything from a time already past. To turn it off, untick the box and click **Save**.
 
 ## When a connection breaks
@@ -147,11 +149,41 @@ Click **Disconnect** on the Buffer account row and confirm with **Yes, disconnec
 
 This does not remove the app from Buffer. To revoke its access there too, remove TDC AI from your Buffer account's connected apps.
 
+## Google Search Console
+
+Search Console is Google's free report of how a website shows in Google search. Connected, it tells TDC AI how the identity's published blogs do there: how often each was shown (impressions), clicked, its click rate, its average position, and the searches that showed it.
+
+- Each blog's numbers appear on its **SEO** tab and on [Published Content](/docs/publishing/published-content).
+- New blogs are planned around them: the searches that already bring readers to your blogs can become headings, FAQ questions or keywords, and a new piece does not compete for a search another of your blogs already ranks for. Writing a published blog again keeps answering the searches that find it.
+- The [weekly results email](/docs/settings/email) includes the week's impressions and clicks.
+
+### Connect it
+
+1. Click **Connect Search Console**.
+2. Choose the Google account that can see your website in Search Console. It can be different from the one you sign in with.
+3. Allow read-only access to Search Console data.
+
+You come back to this page. The property your published blogs are on is picked for you, and their results are read straight away. If it picks the wrong one, choose another under **Property**. A domain property (shown as **(whole domain)**) covers every address of the site.
+
+Connections are per identity, and read only: nothing is changed in Search Console.
+
+### How results are read
+
+- Once a day, for the last four weeks. Google's numbers trail by about two days.
+- Only blogs marked published with a **Live URL** on the property are matched, by their address. A blog whose address is not on the property says so on its **SEO** tab.
+- A new page can take a few weeks to show in search.
+- **Fetch now** reads them again straight away.
+
+If Google stops accepting the connection (the access was removed, or the password changed), the card says so and offers **Reconnect**.
+
+**Disconnect** removes the connection and the results read from it. To revoke the app's access in Google too, remove it from your Google account's third-party connections.
+
 ## Related
 
 <NextSteps
   links={[
     { title: 'Schedule', href: '/docs/publishing/schedule' },
+    { title: 'Blogs & Articles', href: '/docs/publishing/blogs' },
     { title: 'Post Types & Images', href: '/docs/publishing/posts/post-types' },
     { title: 'Identities', href: '/docs/getting-started/identities' },
     { title: 'Troubleshooting', href: '/docs/help/troubleshooting' }

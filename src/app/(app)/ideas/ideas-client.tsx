@@ -18,7 +18,15 @@ import { buttonClassName } from '@/components/button'
 import { IdeaCardData } from '@/components/idea-card'
 import { CreatePostsDialog } from '@/components/create-posts-dialog'
 import { SimilarPostDialog } from '@/components/similar-post-dialog'
-import { FORMATS, isPlatformId, PLATFORMS, type FormatId, type PlatformId } from '@/lib/formats'
+import {
+  cleanFormats,
+  FORMATS,
+  formatsForIdeaPosts,
+  isPlatformId,
+  PLATFORMS,
+  type FormatId,
+  type PlatformId
+} from '@/lib/formats'
 import {
   SIMILAR_POST_ENABLED,
   type ReferencePost,
@@ -67,6 +75,8 @@ type ClientIdeaData = IdeaCardData & {
   skillGoalIds?: string[]
   runId?: string | null
   runCreatedAt?: Date | string | null
+  /** The platforms ticked for its run; null when none were. */
+  runChannels?: string[] | null
   /** The identity's name when the run started. */
   runAccountName?: string | null
   /** The goals the run was started for. */
@@ -834,12 +844,21 @@ export function IdeasClient({
   // The skills picked for those ideas (as their run was started), ticked at
   // first so drafting keeps them; none picked: the picker's own defaults.
   const dialogSkillIds = (() => {
-    const picked = dialogTargetIds.flatMap(id => {
-      const skillIds = ideas.find(idea => idea.id === id)?.skillIds
-      return Array.isArray(skillIds) ? skillIds : []
-    })
-    return picked.length > 0 ? [...new Set(picked)] : null
+    const choices = dialogTargetIds.map(
+      id => ideas.find(idea => idea.id === id)?.skillIds
+    )
+    const picked = choices.flatMap(c => (Array.isArray(c) ? c : []))
+    // Every idea's run was started with no skill ticked: none here either.
+    const noneTicked = choices.length > 0 && choices.every(c => Array.isArray(c))
+    return picked.length > 0 || noneTicked ? [...new Set(picked)] : null
   })()
+  // Those turned on, and the platforms ticked for these ideas' runs.
+  const dialogFormats = cleanFormats([
+    ...enabledFormats,
+    ...ideas
+      .filter(idea => dialogTargetIds.includes(idea.id))
+      .flatMap(idea => formatsForIdeaPosts(enabledFormats, idea))
+  ])
   const dialogGoalIds = [
     ...new Set(
       dialogTargetIds.flatMap(id => ideas.find(idea => idea.id === id)?.skillGoalIds ?? [])
@@ -1315,7 +1334,7 @@ export function IdeasClient({
             .filter((i) => dialogTargetIds.includes(i.id))
             .flatMap((i) => i.formatFit ?? [])}
           drafted={dialogTargetIds.map(postFormatsOf)}
-          enabledFormats={enabledFormats}
+          enabledFormats={dialogFormats}
           initialPlatforms={platform ? [platform] : undefined}
           confirmLabel={
             createDialog.kind === 'approve' ? 'Approve & create' : 'Create posts'

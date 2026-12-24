@@ -1,16 +1,11 @@
 'use client'
 
 import { ASSISTANT_NAME } from '@/lib/assistant/name'
-import {
-  deleteAssistantChat,
-  listAssistantChats,
-  loadAssistantChat
-} from '@/app/(app)/assistant-actions'
+import { loadAssistantChat } from '@/app/(app)/assistant-actions'
 import { Button } from '@/components/button'
 import { FormAlert } from '@/components/form-alert'
 import { markDataChanged } from '@/components/refresh-on-back'
 import { TextArea } from '@/components/ui/field'
-import { TimeAgo } from '@/components/ui/time-ago'
 import { FOCUS_RING } from '@/components/ui/tone'
 import {
   CHAT_FILE_ACCEPT,
@@ -40,7 +35,6 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Trash2,
   Upload,
   X,
   type LucideIcon
@@ -61,6 +55,7 @@ import {
   MessageFiles,
   useAttachments
 } from './chat-attachments'
+import { ChatHistory } from './chat-history'
 import { ChatMarkdown } from './chat-markdown'
 
 /** As the server cuts a longer one (ASSISTANT_HISTORY_LIMITS.maxUserChars). */
@@ -173,7 +168,8 @@ export function AssistantPanel({
   )
   const [showHistory, setShowHistory] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [loadProblem, setLoadProblem] = useState<string>()
+  // The newest ask to change the chat: a slower one before it is dropped.
+  const changes = useRef(0)
 
   // The chat this tab had open, from the server; a new one if it is gone.
   useEffect(() => {
@@ -182,13 +178,16 @@ export function AssistantPanel({
     loadAssistantChat(identity.id, stored)
       .then(res => {
         if (!live) return
+        // Kept when the user started or opened another one meanwhile.
         setChat(
-          res.success
-            ? { id: stored, messages: res.messages }
-            : { id: newId(), messages: [] }
+          now =>
+            now ??
+            (res.success
+              ? { id: stored, messages: res.messages }
+              : { id: newId(), messages: [] })
         )
       })
-      .catch(() => live && setChat({ id: newId(), messages: [] }))
+      .catch(() => live && setChat(now => now ?? { id: newId(), messages: [] }))
     return () => {
       live = false
     }
@@ -198,25 +197,30 @@ export function AssistantPanel({
     if (chat) storeChatId(identity.id, chat.id)
   }, [chat, identity.id])
 
-  const newChat = () => {
-    setLoadProblem(undefined)
+  const startNew = () => {
+    changes.current += 1
     setChat({ id: newId(), messages: [] })
+  }
+
+  const newChat = () => {
+    startNew()
     setShowHistory(false)
   }
 
-  const openChat = async (chatId: string) => {
-    setLoadProblem(undefined)
+  /** Opens a saved chat; the problem when it could not be. */
+  const openChat = async (chatId: string): Promise<string | null> => {
+    const change = ++changes.current
     if (chatId === chat?.id) {
       setShowHistory(false)
-      return
+      return null
     }
     const res = await loadAssistantChat(identity.id, chatId).catch(() => null)
-    if (!res?.success) {
-      setLoadProblem(res?.error ?? 'That chat could not be opened.')
-      return
-    }
+    if (change !== changes.current) return null
+    if (!res?.success)
+      return res?.error ?? 'That chat could not be opened. Try again.'
     setChat({ id: chatId, messages: res.messages })
     setShowHistory(false)
+    return null
   }
 
   return (
@@ -255,10 +259,11 @@ export function AssistantPanel({
             <MessageSquarePlus aria-hidden className="h-4 w-4" />
           </HeaderButton>
           <HeaderButton
-            label={showHistory ? 'Back to the chat' : 'Past chats'}
+            label="Past chats"
             pressed={showHistory}
             onClick={() => setShowHistory(v => !v)}
-            disabled={busy}
+            // Always a way back: a card can set Kavi working behind the list.
+            disabled={busy && !showHistory}
           >
             <History aria-hidden className="h-4 w-4" />
           </HeaderButton>
@@ -272,13 +277,15 @@ export function AssistantPanel({
       {showHistory && (
         <ChatHistory
           identityId={identity.id}
-          currentId={chat?.id ?? null}
-          problem={loadProblem}
-          onOpen={id => void openChat(id)}
-          onNew={newChat}
+          open={open}
+          currentId={chat?.id ?? stored}
           busy={busy}
+          onOpen={openChat}
+          onNew={newChat}
+          onBack={() => setShowHistory(false)}
           onDeleted={id => {
-            if (id === chat?.id) newChat()
+            // The list stays open, to delete more; the chat behind it is new.
+            if (id === (chat?.id ?? stored)) startNew()
           }}
         />
       )}
@@ -377,184 +384,6 @@ function HeaderButton({
   )
 }
 
-/** The identity's saved chats: open one again, or delete it. */
-function ChatHistory({
-  identityId,
-  currentId,
-  problem,
-  onOpen,
-  onNew,
-  busy,
-  onDeleted
-}: {
-  identityId: string
-  currentId: string | null
-  problem?: string
-  onOpen: (chatId: string) => void
-  onNew: () => void
-  /** Kavi is answering: a new chat would cut it off. */
-  busy: boolean
-  onDeleted: (chatId: string) => void
-}) {
-  const [chats, setChats] =
-    useState<Array<{ id: string; title: string; updatedAt: string }>>()
-  const [error, setError] = useState<string>()
-  const [confirming, setConfirming] = useState<string | null>(null)
-
-  useEffect(() => {
-    let live = true
-    listAssistantChats(identityId)
-      .then(res => {
-        if (!live) return
-        if (res.success) setChats(res.chats)
-        else setError(res.error)
-      })
-      .catch(() => live && setError('Your chats could not be loaded.'))
-    return () => {
-      live = false
-    }
-  }, [identityId])
-
-  const remove = async (chatId: string) => {
-    setConfirming(null)
-    const res = await deleteAssistantChat(identityId, chatId).catch(() => null)
-    if (!res?.success) {
-      setError(res?.error ?? 'That chat could not be deleted.')
-      return
-    }
-    setChats(now => now?.filter(c => c.id !== chatId))
-    onDeleted(chatId)
-  }
-
-  return (
-    <div className="flex-1 overflow-y-auto px-3 py-4 text-sm">
-      <div className="flex items-center justify-between gap-2 px-1 pb-3">
-        <h3 className="text-foreground text-[13px] font-semibold">
-          Past chats
-          {chats && chats.length > 0 && (
-            <span className="text-muted ml-1.5 font-normal">
-              {chats.length}
-            </span>
-          )}
-        </h3>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          onClick={onNew}
-          disabled={busy}
-        >
-          <MessageSquarePlus aria-hidden className="h-3.5 w-3.5" />
-          New chat
-        </Button>
-      </div>
-      {(problem || error) && (
-        <div className="pb-3">
-          <FormAlert>{problem ?? error}</FormAlert>
-        </div>
-      )}
-      {!chats ? (
-        !error && (
-          <ul className="space-y-1.5" aria-label="Loading your chats">
-            {[0, 1, 2].map(i => (
-              <li
-                key={i}
-                className="border-border bg-surface h-14 animate-pulse rounded-xl border motion-reduce:animate-none"
-              />
-            ))}
-          </ul>
-        )
-      ) : chats.length === 0 ? (
-        <div className="border-border text-muted flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-8 text-center text-xs">
-          <History aria-hidden className="h-5 w-5" />
-          No saved chats yet. Each chat is saved after {ASSISTANT_NAME} answers.
-        </div>
-      ) : (
-        <ul className="space-y-1.5">
-          {chats.map(c => (
-            <li key={c.id} className="group relative">
-              {confirming === c.id ? (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs">
-                  <span className="text-foreground min-w-0 truncate">
-                    Delete “{c.title}”?
-                  </span>
-                  <span className="flex shrink-0 gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => void remove(c.id)}
-                      className="h-7 bg-rose-600 px-2.5 text-white hover:bg-rose-700"
-                    >
-                      Delete
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setConfirming(null)}
-                      className="h-7 px-2.5"
-                    >
-                      Keep
-                    </Button>
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onOpen(c.id)}
-                    aria-current={c.id === currentId ? 'true' : undefined}
-                    className={cn(
-                      'flex w-full min-w-0 items-center gap-3 rounded-xl border py-2.5 pr-11 pl-3 text-left transition-colors',
-                      FOCUS_RING,
-                      c.id === currentId
-                        ? 'border-brand/40 bg-brand/[0.07]'
-                        : 'border-border bg-surface hover:bg-surface-hover'
-                    )}
-                  >
-                    <MessageSquare
-                      aria-hidden
-                      className={cn(
-                        'h-4 w-4 shrink-0',
-                        c.id === currentId ? 'text-brand-strong' : 'text-muted'
-                      )}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="text-foreground block truncate text-[13px] font-medium">
-                        {c.title}
-                      </span>
-                      <span className="text-muted flex items-center gap-1.5 text-[11px]">
-                        <TimeAgo value={c.updatedAt} />
-                        {c.id === currentId && (
-                          <span className="text-brand-strong font-medium">
-                            · Open now
-                          </span>
-                        )}
-                      </span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirming(c.id)}
-                    aria-label={`Delete the chat “${c.title}”`}
-                    title="Delete"
-                    className={cn(
-                      'text-muted absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg opacity-70 transition group-hover:opacity-100 hover:bg-rose-500/10 hover:text-rose-600 focus-visible:opacity-100 dark:hover:text-rose-400',
-                      FOCUS_RING
-                    )}
-                  >
-                    <Trash2 aria-hidden className="h-3.5 w-3.5" />
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
 function ChatSession({
   identity,
   chat,
@@ -580,6 +409,7 @@ function ChatSession({
           identityId: identity.id,
           chatId: chat.id,
           message: messages.at(-1),
+          answered: messages.some(m => m.role === 'assistant'),
           timezone,
           page: { path: currentPagePath() }
         }

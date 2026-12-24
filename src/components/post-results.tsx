@@ -7,11 +7,10 @@ import { FIELD_CLASS } from '@/components/ui/field'
 import { savePostResults } from '@/app/(app)/performance/actions'
 import { cn } from '@/lib/cn'
 import {
-  compactNumber,
   MANUAL_METRIC_FIELDS,
   METRIC_LABELS,
-  type ManualMetricField,
-  type MetricValues
+  summarizeMetrics,
+  type ManualMetricField
 } from '@/lib/performance/numbers'
 import type { PostResults } from '@/lib/performance/store'
 import { useRouter } from 'next/navigation'
@@ -23,32 +22,8 @@ import { useId, useState } from 'react'
  * them in. Shared by Published Content and Performance.
  */
 
-/** The numbers worth a glance, in this order, at most four. */
-const SUMMARY_FIELDS: Array<keyof MetricValues> = [
-  'impressions',
-  'reach',
-  'views',
-  'reactions',
-  'comments',
-  'shares',
-  'saves',
-  'reposts'
-]
-
-export function resultsSummary(values: MetricValues, max = 4): string {
-  const parts: string[] = []
-  for (const field of SUMMARY_FIELDS) {
-    const v = values[field]
-    if (v === null) continue
-    // An audience count once is enough: impressions, else reach, else views.
-    if ((field === 'reach' && values.impressions !== null) || (field === 'views' && (values.impressions !== null || values.reach !== null))) continue
-    const label = METRIC_LABELS[field].toLowerCase()
-    // A non-breaking space keeps "21 comments" on one line.
-    parts.push(`${compactNumber(v)}\u00a0${v === 1 ? label.replace(/s$/, '') : label}`)
-    if (parts.length >= max) break
-  }
-  return parts.join(' · ')
-}
+/** "1.2k impressions · 48 reactions · 6 comments" (src/lib/performance/numbers.ts). */
+export const resultsSummary = summarizeMetrics
 
 export function ResultsLine({ results, className }: { results: PostResults; className?: string }) {
   const summary = resultsSummary(results.values)

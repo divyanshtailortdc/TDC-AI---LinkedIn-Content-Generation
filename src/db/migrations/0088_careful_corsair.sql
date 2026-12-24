@@ -1,4 +1,9 @@
-CREATE TABLE "performance_insights" (
+-- Post performance (src/lib/performance): more of what Buffer reports on
+-- post_metrics, one row per post and source, and what each platform's
+-- results taught (performance_insights). Idempotent: some databases had
+-- these changes applied by hand (as 0085/0087_post_performance) before this
+-- migration was generated.
+CREATE TABLE IF NOT EXISTS "performance_insights" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"account_id" uuid NOT NULL,
 	"platform" varchar(30) NOT NULL,
@@ -19,14 +24,26 @@ CREATE TABLE "performance_insights" (
 	CONSTRAINT "performance_insights_status_check" CHECK ("performance_insights"."status" in ('ready', 'not_enough', 'failed'))
 );
 --> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "reach" integer;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "saves" integer;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "reposts" integer;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "views" integer;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "clicks" integer;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "engagement_rate" double precision;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "extra" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "platform_updated_at" timestamp with time zone;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD COLUMN "error" text;--> statement-breakpoint
-ALTER TABLE "performance_insights" ADD CONSTRAINT "performance_insights_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "post_metrics_draft_source_uq" ON "post_metrics" USING btree ("draft_id","source") WHERE "post_metrics"."draft_id" is not null;
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "reach" integer;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "saves" integer;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "reposts" integer;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "views" integer;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "clicks" integer;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "engagement_rate" double precision;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "extra" jsonb DEFAULT '{}'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "platform_updated_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "post_metrics" ADD COLUMN IF NOT EXISTS "error" text;--> statement-breakpoint
+DO $$ BEGIN
+	ALTER TABLE "performance_insights" ADD CONSTRAINT "performance_insights_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+-- Before the index: keep the newest row of a post and source.
+DELETE FROM "post_metrics" a
+USING "post_metrics" b
+WHERE a."draft_id" IS NOT NULL
+	AND a."draft_id" = b."draft_id"
+	AND a."source" = b."source"
+	AND (a."recorded_at", a."id") < (b."recorded_at", b."id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "post_metrics_draft_source_uq" ON "post_metrics" USING btree ("draft_id","source") WHERE "post_metrics"."draft_id" is not null;

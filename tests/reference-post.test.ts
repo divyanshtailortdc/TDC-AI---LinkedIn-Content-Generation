@@ -349,6 +349,31 @@ describe('the shared post in prompts', () => {
     assert.ok(prompt.includes('<shared_post>'))
     assert.ok(prompt.includes('postType is single'))
   })
+
+  it("treats the author's own post as theirs: a new one like it, or the same one elsewhere", () => {
+    const ownLike = { ...shared, via: 'own' as const, own: { postId: 'p1', mode: 'like' as const, relative: 2.1 } }
+    const like = renderReferenceForDrafting(ownLike)
+    assert.ok(like.startsWith("A POST LIKE ONE OF THE AUTHOR'S BEST"))
+    assert.ok(like.includes('the author’s own Instagram reel (short video), which did 2.1× their usual results'))
+    assert.match(like, /must say something new/)
+    assert.ok(!like.includes('belong to whoever posted it'), 'its stories are the author’s own')
+    assert.ok(!like.includes('someone else’s post'))
+
+    const adapt = renderReferenceForDrafting({ ...ownLike, own: { postId: 'p1', mode: 'adapt', relative: 1 } })
+    assert.ok(adapt.startsWith("THE AUTHOR'S POST, FOR THIS PLATFORM"))
+    assert.match(adapt, /Keep its sentences where they fit/)
+    assert.ok(!adapt.includes('their usual results'), 'an ordinary result is not called out')
+
+    const ctx = context({ account: account(), goal: goal() })
+    const base = { ctx, platforms: ['linkedin' as const], carouselPossible: false }
+    const plain = buildReferencePrompt({ ...base, reference: shared })
+    assert.ok(!plain.includes('author’s own post'), "someone else's post reads as before")
+    assert.match(buildReferencePrompt({ ...base, reference: ownLike }), /make the idea a new post/)
+    assert.match(
+      buildReferencePrompt({ ...base, reference: { ...ownLike, own: { ...ownLike.own, mode: 'adapt' } } }),
+      /the same post on another platform/
+    )
+  })
 })
 
 describe('searching for a shared post', () => {

@@ -87,6 +87,8 @@ import {
   goalServes,
   initialTargetFormats,
   PLATFORMS,
+  platformsOfRun,
+  tickedFormats,
   type StyleMix
 } from '@/lib/formats'
 import { buildGroundingCorpus } from './grounding-corpus'
@@ -98,7 +100,6 @@ import { generateLinkedInIdeas } from '~/lib/ai/skills/linkedin-ideation'
 import { classifyLinkedInHook } from '~/lib/linkedin-hooks/formulas'
 import { desc } from 'drizzle-orm'
 import { postDraftsTable } from '@/db/schema'
-import { isAiSkillEnabled } from '~/lib/ai-skills/registry'
 import { loadCompetitorIntel } from '~/lib/competitors/views'
 import { opportunitiesFor, type TaggableIdea } from '~/lib/content-gaps/opportunities'
 import { tagIdeaOpportunities } from '~/lib/ai/skills/opportunity-tagging'
@@ -358,7 +359,12 @@ async function researchAndIdeate(
   })
   // The platforms this run plans for: its own, or every format the identity
   // drafts. Null for an identity on LinkedIn alone, whose runs are unchanged.
-  const enabledFormats = baseCtx.prefs.channels.enabledFormats
+  // Platforms ticked in Kavi's chat narrow it to their formats, and add the
+  // main post of one turned off in Preferences, for this run only.
+  const ticked = platformsOfRun({ channels: run.channels })
+  const enabledFormats =
+    tickedFormats(baseCtx.prefs.channels.enabledFormats, run.channels) ??
+    baseCtx.prefs.channels.enabledFormats
   const channels = ideationChannels(enabledFormats, run.channel)
   // A run for one platform writes for the people who follow the identity
   // there, when it has said who they are.
@@ -372,13 +378,16 @@ async function researchAndIdeate(
       'None of the goals picked for this run exist any more. Start a new run and pick at least one goal.'
     )
   }
-  // A run for one platform serves only the goals meant for it.
+  // A run for one platform, or for those ticked, serves only the goals meant
+  // for them.
   const target = channels?.target ?? null
-  const selectedGoals = target
-    ? baseCtx.selectedGoals.filter(g => goalServes(g, target))
-    : baseCtx.selectedGoals
-  if (target && selectedGoals.length === 0) {
-    const label = PLATFORMS[target].label
+  const only = ticked.length > 0 ? ticked : target ? [target] : []
+  const selectedGoals =
+    only.length > 0
+      ? baseCtx.selectedGoals.filter(g => only.some(p => goalServes(g, p)))
+      : baseCtx.selectedGoals
+  if (only.length > 0 && selectedGoals.length === 0) {
+    const label = only.map(p => PLATFORMS[p].label).join(' or ')
     throw new Error(
       `None of the goals picked for this run are for ${label}. Start a new run with a goal set for ${label} or for every platform.`
     )
@@ -396,9 +405,6 @@ async function researchAndIdeate(
       : {}),
     ...(competitorIntel ? { competitorIntel } : {})
   }
-  // Trend Intelligence off: no trend scan, and LinkedIn-only runs neither
-  // refresh nor read the LinkedIn research brief. Goal research still runs.
-  const trendOn = isAiSkillEnabled(ctx.prefs, 'trend_intelligence')
   /** The opportunity each idea acts on, when competitor research is in use; never fails the run. */
   const tagOpportunities = <T,>(items: T[], toTaggable: (item: T, ref: string) => TaggableIdea) =>
     competitorIntel
@@ -482,7 +488,7 @@ async function researchAndIdeate(
     reason: string
     expiresAt: string | null
   } | null = null
-  if (trendOn && isLinkedInOnlyRun(platformIds)) {
+  if (isLinkedInOnlyRun(platformIds)) {
     try {
       const outcome = await ensureFreshLinkedInInsights(ctx, {
         runId,
@@ -514,13 +520,11 @@ async function researchAndIdeate(
   // and remove the standalone `retrieveKnowledgePassages` / `researchTheWeb` / `runTrendScan` grouping below.
   const [research, trendFindings, passages, stories] = await Promise.all([
     researchTheWeb(ctx, style),
-    trendOn
-      ? runTrendScan(
-          ctx,
-          { platforms: platformIds.map(p => PLATFORMS[p].label), platformIds, style },
-          q => trendQueries.push(q)
-        )
-      : Promise.resolve([] as Finding[]),
+    runTrendScan(
+      ctx,
+      { platforms: platformIds.map(p => PLATFORMS[p].label), platformIds, style },
+      q => trendQueries.push(q)
+    ),
     retrieveKnowledgePassages(ctx, selectKnowledgeDocs(ctx), { embed }),
     Promise.resolve([] as Awaited<ReturnType<typeof retrieveNewsletterStories>>)
   ])
@@ -592,8 +596,6 @@ async function researchAndIdeate(
           ...(linkedInInsightsRefresh
             ? { linkedinInsights: linkedInInsightsRefresh }
             : {}),
-          // Only when not the default, so existing runs record what they did.
-          ...(!trendOn ? { trendIntelligence: 'off' } : {}),
           ...(competitorIntel
             ? {
                 competitorIntel: {
@@ -640,9 +642,7 @@ async function researchAndIdeate(
     try {
       const [insightsRow, analyticsReport, recentIdeas, recentDrafts] =
         await Promise.all([
-          trendOn
-            ? getLinkedInInsightsRow(db, run.accountId).catch(() => null)
-            : Promise.resolve(null),
+          getLinkedInInsightsRow(db, run.accountId).catch(() => null),
           loadAndAnalyzeLinkedIn(db, run.accountId).catch(() => null),
           db
             .select({ title: ideasTable.title })

@@ -35,13 +35,15 @@ export function runWait(
  * How long the writing card waits on an idea that is approved with no error.
  * Past this its error is not coming: it was kept by another server or lost
  * in a restart (drafting errors live in one process's memory), or the user
- * stopped the writing on the page.
+ * stopped the writing on the page, answered by another server.
  */
 export const DRAFT_HANDBACK_WAIT_MS = 2 * 60_000
 
 export interface DraftIdeaProgress {
   status: string
   error?: string | null
+  /** The user stopped its writing, here or on the Ideas page. */
+  stopped?: boolean
   /** How long the card has seen it approved with no error. */
   approvedForMs?: number
 }
@@ -54,6 +56,7 @@ export interface DraftIdeaProgress {
  * not written, so the card never waits forever.
  */
 export function draftIdeaSettled(idea: DraftIdeaProgress): boolean {
+  if (idea.stopped) return true
   if (idea.status === 'drafting') return false
   if (idea.status === 'approved')
     return (

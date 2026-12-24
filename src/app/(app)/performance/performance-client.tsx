@@ -17,6 +17,7 @@ import { cn } from '@/lib/cn'
 import { formatAbsoluteDate } from '@/lib/format-date'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
 import { compactNumber, round } from '@/lib/performance/numbers'
+import { MoreLikeThisForm, type FormatOption } from './more-like-this'
 import type { PlatformId } from '@/lib/platforms'
 import type { PostResults } from '@/lib/performance/store'
 import {
@@ -31,11 +32,13 @@ import {
 import { PUBLISHED_PATH } from '@/lib/published-content'
 import {
   BarChart3,
+  Clock,
   DownloadCloud,
   Lightbulb,
   ListOrdered,
   RefreshCw,
   Send,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   TrendingUp
@@ -80,6 +83,16 @@ export type PlatformView = {
   unmeasured: Array<{ id: string; hook: string; postedAt: string; results: PostResults | null }>
   /** Posts with results still needed before anything can be learned. */
   toLearn: number
+  /** When this platform's posts do best (src/lib/performance/timing.ts); null until clear. */
+  bestTime: BestTimeView | null
+}
+
+export type BestTimeView = {
+  /** "Tuesdays or Thursdays around 9 PM". */
+  text: string
+  /** "Evening posts did 1.8× the usual (4 posts)." */
+  basis: string
+  timeZone: string
 }
 
 const POST_TYPE_LABELS: Record<PostView['postType'], string> = {
@@ -95,7 +108,8 @@ export function PerformanceClient({
   platforms,
   canFetch,
   automaticError,
-  minPosts
+  minPosts,
+  formats
 }: {
   accountId: string
   identityName: string
@@ -103,6 +117,8 @@ export function PerformanceClient({
   canFetch: boolean
   automaticError: string | null
   minPosts: number
+  /** The formats the identity writes for: where "More like this" can go. */
+  formats: FormatOption[]
 }) {
   const router = useRouter()
   const [picked, setPicked] = useState<PlatformId | null>(null)
@@ -216,7 +232,13 @@ export function PerformanceClient({
                   onChange={setPicked}
                 />
               )}
-              <PlatformPanel key={current.platform} accountId={accountId} view={current} minPosts={minPosts} />
+              <PlatformPanel
+                key={current.platform}
+                accountId={accountId}
+                view={current}
+                minPosts={minPosts}
+                formats={formats}
+              />
             </>
           )}
         </div>
@@ -228,11 +250,13 @@ export function PerformanceClient({
 function PlatformPanel({
   accountId,
   view,
-  minPosts
+  minPosts,
+  formats
 }: {
   accountId: string
   view: PlatformView
   minPosts: number
+  formats: FormatOption[]
 }) {
   const followed = view.lessons.filter(l => !l.off)
   const off = view.lessons.filter(l => l.off)
@@ -286,9 +310,9 @@ function PlatformPanel({
 
       <LessonsCard accountId={accountId} platform={view.platform} followed={followed} off={off} />
 
-      {stats && <ComparisonsCard stats={stats} />}
+      {stats && <ComparisonsCard stats={stats} bestTime={view.bestTime} />}
 
-      <PostsCard accountId={accountId} view={view} />
+      <PostsCard accountId={accountId} view={view} formats={formats} />
     </div>
   )
 }
@@ -456,7 +480,7 @@ const DIMENSIONS: Array<{ key: keyof Pick<PerformanceStats, 'byType' | 'byLength
   { key: 'byTime', title: 'Time posted' }
 ]
 
-function ComparisonsCard({ stats }: { stats: PerformanceStats }) {
+function ComparisonsCard({ stats, bestTime }: { stats: PerformanceStats; bestTime: BestTimeView | null }) {
   const shown = DIMENSIONS.filter(d => stats[d.key].length > 0)
   return (
     <SectionCard
@@ -478,6 +502,17 @@ function ComparisonsCard({ stats }: { stats: PerformanceStats }) {
         )
       }
     >
+      {bestTime && (
+        <div className="border-border bg-surface mb-4 flex items-start gap-3 rounded-xl border px-3.5 py-3">
+          <Clock aria-hidden className="text-brand-strong mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-foreground text-sm font-medium">Best time to post: {bestTime.text}</p>
+            <p className="text-muted mt-0.5 text-xs">
+              {bestTime.basis} Times are in {bestTime.timeZone}. Schedule offers this time for new posts.
+            </p>
+          </div>
+        </div>
+      )}
       {shown.length === 0 ? (
         <p className="text-muted pb-4 text-sm">
           Comparisons appear once at least two groups (two post types, say) have two or more posts each.
@@ -542,7 +577,15 @@ function DivergingList({ title, buckets }: { title: string; buckets: BucketStat[
   )
 }
 
-function PostsCard({ accountId, view }: { accountId: string; view: PlatformView }) {
+function PostsCard({
+  accountId,
+  view,
+  formats
+}: {
+  accountId: string
+  view: PlatformView
+  formats: FormatOption[]
+}) {
   return (
     <SectionCard
       title="Posts"
@@ -557,7 +600,14 @@ function PostsCard({ accountId, view }: { accountId: string; view: PlatformView 
       ) : (
         <ul className="divide-border border-border mt-3 divide-y border-t">
           {view.ranked.map((post, i) => (
-            <PostRow key={post.id} accountId={accountId} post={post} rank={i + 1} />
+            <PostRow
+              key={post.id}
+              accountId={accountId}
+              post={post}
+              rank={i + 1}
+              platform={view.platform}
+              formats={formats}
+            />
           ))}
           {view.settling.map(post => (
             <PostRow key={post.id} accountId={accountId} post={post} note="Still settling" />
@@ -589,16 +639,23 @@ function PostRow({
   accountId,
   post,
   rank,
-  note
+  note,
+  platform,
+  formats
 }: {
   accountId: string
   post: Omit<PostView, 'postType'> & { postType: PostView['postType'] | null }
   rank?: number
   note?: string
+  /** With formats: offers "More like this" when the post did better than usual. */
+  platform?: PlatformId
+  formats?: FormatOption[]
 }) {
   const mounted = useHasMounted()
-  const [editing, setEditing] = useState(false)
+  const [open, setOpen] = useState<'results' | 'more' | null>(null)
   const formId = useId()
+  const moreId = useId()
+  const canRepeat = post.tier === 'top' && !!platform && !!formats && formats.length > 0
   return (
     <li className="px-4 py-3 sm:px-5">
       <div className="flex items-center gap-3">
@@ -632,24 +689,47 @@ function PostRow({
           </p>
           {post.results && <ResultsLine results={post.results} className="mt-0.5 block" />}
         </div>
+        {canRepeat && (
+          <button
+            type="button"
+            aria-expanded={open === 'more'}
+            aria-controls={moreId}
+            onClick={() => setOpen(o => (o === 'more' ? null : 'more'))}
+            className={buttonClassName({ variant: 'secondary', size: 'sm', className: cn('shrink-0', FOCUS_RING) })}
+          >
+            <Sparkles aria-hidden className="h-3.5 w-3.5" />
+            <span className="max-sm:sr-only">More like this</span>
+          </button>
+        )}
         <button
           type="button"
-          aria-expanded={editing}
+          aria-expanded={open === 'results'}
           aria-controls={formId}
-          onClick={() => setEditing(open => !open)}
+          onClick={() => setOpen(o => (o === 'results' ? null : 'results'))}
           className={buttonClassName({ variant: 'secondary', size: 'sm', className: cn('shrink-0', FOCUS_RING) })}
         >
           <BarChart3 aria-hidden className="h-3.5 w-3.5" />
           <span className="max-sm:sr-only">{post.results && resultsSummary(post.results.values) ? 'Edit results' : 'Add results'}</span>
         </button>
       </div>
-      {editing && (
+      {open === 'results' && (
         <div id={formId} className="border-border mt-3 border-t pt-3 sm:ml-9">
           <PostResultsForm
             accountId={accountId}
             postId={post.id}
             results={post.results}
-            onDone={() => setEditing(false)}
+            onDone={() => setOpen(null)}
+          />
+        </div>
+      )}
+      {open === 'more' && canRepeat && (
+        <div id={moreId} className="border-border mt-3 border-t pt-3 sm:ml-9">
+          <MoreLikeThisForm
+            accountId={accountId}
+            postId={post.id}
+            platform={platform!}
+            formats={formats!}
+            onDone={() => setOpen(null)}
           />
         </div>
       )}

@@ -1,12 +1,20 @@
 import 'server-only'
 
 import { db } from '@/db'
-import { runsTable } from '@/db/schema'
-import { FORMAT_IDS, formatOf, FORMATS, isFormatId } from '@/lib/formats'
+import { ideasTable, postDraftsTable } from '@/db/schema'
+import {
+  CREATABLE_PLATFORMS,
+  FORMAT_IDS,
+  formatOf,
+  FORMATS,
+  goalServes,
+  isFormatId,
+  PLATFORMS,
+  type PlatformId
+} from '@/lib/formats'
 import { PLATFORM_IDS } from '@/lib/platforms'
 import { postFullText } from '@/lib/post-text'
 import { publicErrorMessage } from '@/lib/public-error'
-import { ACTIVE_RUN_STATUSES } from '@/lib/run-status'
 import type { ActorContext, BackgroundScheduler } from '@/lib/services/context'
 import { listIdentityGoals } from '@/lib/services/goals'
 import {
@@ -27,9 +35,9 @@ import {
 } from '@/lib/services/publishing'
 import { startRunForIdentity } from '@/lib/services/runs'
 import { cleanSkillChoice } from '@/lib/skill-library'
-import { listSkills } from '@/lib/skill-library/server'
+import { listSkills, withOwnSkills } from '@/lib/skill-library/server'
 import { tool, type ToolSet } from 'ai'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { modelIdSchema } from '@/lib/ids'
 import { RunInProgressError } from '~/jobs/run-guard'
@@ -47,6 +55,13 @@ import {
   ideasFromChatFiles,
   type ChatFileAccess
 } from './file-ideas'
+import {
+  activeRunId,
+  ideaProblems,
+  refusalOf,
+  rewriteProblems,
+  writeProblems
+} from './readiness'
 import type { RewriteApprovals } from './rewrite-approvals'
 import { loadedSkill } from './skills'
 import {
@@ -70,9 +85,11 @@ import { localDateTime } from './when'
  *   finished posts.
  * - Kavi suggests; the user picks. startIdeaRun and ideasFromFile run only
  *   after the user approves them on the find-ideas card, with the goals,
- *   platform and skills ticked there, not the ones Kavi suggested.
+ *   platforms and skills ticked there, not the ones Kavi suggested. No skill
+ *   is added to those ticked but the ones a ticked goal adds itself.
  * - writePosts writes only a pick the user made on a pick card: those ideas,
- *   in those formats, with those skills (read back from the action log).
+ *   in those formats, with the ideas' own skills and any ticked there (read
+ *   back from the action log).
  * - revisePost runs only after the user approves it: on its own card, or on
  *   an earlier one (Fix these, Change it; ./rewrite-approvals.ts), and then
  *   with what the user approved, not with Kavi's words.
@@ -106,29 +123,47 @@ export interface ContentToolContext {
 const uuid = modelIdSchema()
 const formatId = z.enum(FORMAT_IDS)
 
-/**
- * The skills a piece is written with, by id from listSkills. Left out, the
- * identity's "always on" skills (or, for revisePost, the post's own) apply.
- */
+/** Skills to mark on the find-ideas card, by id from listSkills. */
 const skillIdsInput = z
   .array(uuid)
   .max(30)
   .optional()
   .describe(
-    "Only when the user asks for particular skills: their skillIds from listSkills, used with the always-on ones. Leave out otherwise; the always-on skills apply."
+    'Only when the user asks for particular skills: their skillIds from listSkills, suggested on the card. Leave out otherwise: the card lists every skill for the user to tick, and only those ticked are used.'
+  )
+
+/** Platforms to mark on the find-ideas card. */
+const platformsInput = z
+  .array(z.enum(PLATFORM_IDS))
+  .max(PLATFORM_IDS.length)
+  .optional()
+  .describe(
+    'Only the platforms the user names, suggested on the card. The user ticks the platforms to use.'
   )
 
 /**
- * A skillIds input as the services take it: undefined keeps the default;
- * otherwise the skills named, added to the identity's "always on" ones, so
- * asking for one skill never drops the rest.
+ * The skills a rewrite uses when the user asked for some: those, added to
+ * the ones the post's idea already has, so asking for one never drops the
+ * rest. Undefined keeps the post's own.
  */
-async function skillChoiceOf(accountId: string, ids: string[] | undefined) {
+async function rewriteSkills(
+  accountId: string,
+  postId: string,
+  ids: string[] | undefined
+) {
   if (ids === undefined) return undefined
-  const always = (await listSkills(accountId))
-    .filter(s => s.active && s.mode === 'always')
-    .map(s => s.id)
-  return cleanSkillChoice([...ids, ...always])
+  const [idea] = await db
+    .select({ skillIds: ideasTable.skillIds })
+    .from(postDraftsTable)
+    .innerJoin(ideasTable, eq(ideasTable.id, postDraftsTable.ideaId))
+    .where(
+      and(
+        eq(postDraftsTable.id, postId),
+        eq(postDraftsTable.accountId, accountId)
+      )
+    )
+    .limit(1)
+  return withOwnSkills(accountId, ids, idea?.skillIds)
 }
 
 /** Where a skill's instructions are cut in listSkills: enough to recognise it. */
@@ -186,21 +221,6 @@ export function safely<I, O>(
   }
 }
 
-async function activeRunId(accountId: string): Promise<string | null> {
-  const [run] = await db
-    .select({ id: runsTable.id })
-    .from(runsTable)
-    .where(
-      and(
-        eq(runsTable.accountId, accountId),
-        inArray(runsTable.status, ACTIVE_RUN_STATUSES)
-      )
-    )
-    .orderBy(desc(runsTable.createdAt))
-    .limit(1)
-  return run?.id ?? null
-}
-
 function publishOutcome(result: PublishResult) {
   if (!result.success) return { error: result.error }
   const p = result.publication
@@ -238,11 +258,20 @@ const NO_IDEAS_NEXT =
 
 const uniquePosts = (ids: string[]) => new Set(ids).size === ids.length
 
-/** The goals the user ticked that are this identity's active goals. */
-async function ownActiveGoals(accountId: string, ids: string[]) {
+/**
+ * The goals the user ticked that are this identity's active goals and meant
+ * for at least one of the platforms ticked.
+ */
+async function ownActiveGoals(
+  accountId: string,
+  ids: string[],
+  platforms: PlatformId[]
+) {
   if (ids.length === 0) return []
   const active = new Set(
-    (await listIdentityGoals(accountId)).filter(g => g.isActive).map(g => g.id)
+    (await listIdentityGoals(accountId))
+      .filter(g => g.isActive && platforms.some(p => goalServes(g, p)))
+      .map(g => g.id)
   )
   return [...new Set(ids)].filter(id => active.has(id))
 }
@@ -257,10 +286,6 @@ export function fixInstruction(problems: string[]): string {
     ? `${said.slice(0, MAX_INSTRUCTION_CHARS - 1)}…`
     : said
 }
-
-/** Skills the user ticked on a card, added to the always-on ones; none: the default. */
-const tickedSkills = (accountId: string, ids: string[]) =>
-  skillChoiceOf(accountId, ids.length > 0 ? ids : undefined)
 
 export function contentTools(ctx: ContentToolContext): ToolSet {
   const { actor } = ctx
@@ -399,7 +424,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
 
     startIdeaRun: tool({
       description:
-        'Start an idea run: research and idea writing, in the background for a few minutes. The app first shows the user a card with their goals, platforms and skills, with yours marked as suggestions; they tick what to use, and it starts only when they click. Then call pickIdeas with its runId.',
+        'Start an idea run: research and idea writing, in the background for a few minutes. The app first shows the user a card with their goals, every platform and their skills, with yours marked as suggestions; they tick what to use (one platform or several), and it starts only when they click. Then call pickIdeas with its runId.',
       inputSchema: z.object({
         goalIds: z
           .array(uuid)
@@ -408,34 +433,42 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .describe(
             'Goals from listGoals that fit the request, suggested on the card. The user ticks the goals to use.'
           ),
-        platform: z
-          .enum(PLATFORM_IDS)
-          .optional()
-          .describe('Only when the user names one platform'),
+        platforms: platformsInput,
         skillIds: skillIdsInput
       }),
       execute: safely('startIdeaRun', async (_input, { toolCallId }) => {
         // What the user ticked on the card, not what Kavi suggested.
         const choices = decodeRunChoices(ctx.approvalReasons.get(toolCallId))
         if (!choices) return { error: UNREADABLE_CHOICES }
-        const goalIds = await ownActiveGoals(accountId, choices.goalIds)
+        const goalIds = await ownActiveGoals(
+          accountId,
+          choices.goalIds,
+          choices.platforms
+        )
         if (goalIds.length === 0)
           return {
             error:
-              'None of the goals ticked is an active goal, so no run was started.'
+              'None of the goals ticked is an active goal for the platforms ticked, so no run was started.'
+          }
+        const running = await activeRunId(accountId)
+        const refused = refusalOf(await ideaProblems(actor, 'run'))
+        if (refused)
+          return {
+            error: `${refused}${running ? ' Call pickIdeas with activeRunId to offer its ideas when it finishes.' : ''}`,
+            ...(running ? { activeRunId: running } : {})
           }
         try {
           const run = await startRunForIdentity(
             { accountId },
             goalIds,
-            choices.platform,
+            choices.platforms,
             ctx.schedule,
-            await tickedSkills(accountId, choices.skillIds)
+            cleanSkillChoice(choices.skillIds)
           )
           return {
             runId: run.id,
             goalIds,
-            platform: choices.platform ?? 'every platform',
+            platforms: choices.platforms.map(p => PLATFORMS[p].label),
             status:
               'Started with what the user ticked. The pick card shows its progress.'
           }
@@ -452,7 +485,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
 
     ideasFromFile: tool({
       description:
-        'Make ideas for posts from files the user attached in this chat (PDFs, images): it reads them and saves ideas whose facts are quoted from them. The app first shows the user a card with the files, their goals and platforms (yours marked as suggestions) and how many ideas; it reads only when they click, with what they ticked. Takes up to a minute. Then call pickIdeas with the ideaIds it returns: the pick card shows each idea\'s facts.',
+        'Make ideas for posts from files the user attached in this chat (PDFs, images): it reads them and saves ideas whose facts are quoted from them. The app first shows the user a card with the files, their goals, every platform and their skills (yours marked as suggestions) and how many ideas; it reads only when they click, with what they ticked. Takes up to a minute. Then call pickIdeas with the ideaIds it returns: the pick card shows each idea\'s facts.',
       inputSchema: z.object({
         files: z
           .array(z.string().min(1).max(200))
@@ -477,10 +510,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .describe(
             'Goals from listGoals that fit the request, suggested on the card. Leave out when none fits. The user ticks the goals, or none.'
           ),
-        platform: z
-          .enum(PLATFORM_IDS)
-          .optional()
-          .describe('Only when the user names one platform'),
+        platforms: platformsInput,
         request: z
           .string()
           .max(500)
@@ -500,20 +530,26 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             return { error: 'Files can only be read in a chat.' }
           const chosen = chooseChatFiles(ctx.chatFiles, files)
           if ('error' in chosen) return chosen
-          const goalIds = await ownActiveGoals(accountId, choices.goalIds)
+          const goalIds = await ownActiveGoals(
+            accountId,
+            choices.goalIds,
+            choices.platforms
+          )
           if (choices.goalIds.length > 0 && goalIds.length === 0)
             return {
-              error: 'None of the goals ticked is an active goal, so the file was not read.'
+              error: 'None of the goals ticked is an active goal for the platforms ticked, so the file was not read.'
             }
+          const refused = refusalOf(await ideaProblems(actor, 'file'))
+          if (refused) return { error: refused }
           const result = await ideasFromChatFiles({
             actor,
             files: chosen,
             read: ctx.chatFiles.read,
             count: choices.count ?? count,
             goalIds,
-            platform: choices.platform ?? undefined,
+            platforms: choices.platforms,
             request,
-            skills: await tickedSkills(accountId, choices.skillIds)
+            skills: cleanSkillChoice(choices.skillIds)
           })
           if ('error' in result) return result
           if ('noIdeas' in result)
@@ -554,7 +590,9 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             .min(1)
             .max(MAX_PICKED_IDEAS)
             .optional()
-            .describe('How many posts the user asked for'),
+            .describe(
+              'How many posts the user asked for. Leave out if they did not say: the card warns when the pick makes more or fewer.'
+            ),
           formats: z
             .array(formatId)
             .max(6)
@@ -565,7 +603,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             .max(30)
             .optional()
             .describe(
-              'Only when the user asked for particular skills: their skillIds from listSkills, shown on the card for the user to tick. The always-on skills apply anyway.'
+              'Only when the user asked for particular skills: their skillIds from listSkills, shown on the card for the user to tick, on top of the skills the ideas already have.'
             )
         })
         .refine(
@@ -576,7 +614,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         z.object({
           ideaIds: z.array(uuid).max(MAX_PICKED_IDEAS),
           formats: z.array(formatId).max(6),
-          /** Skills the user ticked, besides the always-on ones. */
+          /** Skills the user ticked, besides the ideas' own. */
           skillIds: z.array(uuid).max(30).optional(),
           /** Ideas the user edited or rejected on the card. */
           edited: z.array(uuid).max(12).optional(),
@@ -611,6 +649,8 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         const formats = pick.formats.filter(isFormatId)
         if (formats.length === 0)
           return { error: 'No format was picked. Call pickIdeas again.' }
+        const refused = refusalOf(await writeProblems(actor, ideaIds, formats))
+        if (refused) return { error: refused }
         // Proposed ideas become approved, as on the run's page; drafted
         // ones (a new format for an idea with posts) are left as they are.
         await approveManyIdeasForIdentity(accountId, ideaIds)
@@ -619,10 +659,8 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           {
             ideaIds,
             formats,
-            // None ticked: each idea keeps its own skills (its run's).
-            ...(pick.skillIds.length > 0 && {
-              skillIds: await skillChoiceOf(accountId, pick.skillIds)
-            }),
+            // On top of each idea's own skills (those ticked for its run).
+            addSkillIds: pick.skillIds,
             strictAccountScope: true
           },
           ctx.schedule
@@ -640,7 +678,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
     // posts with what the checks found.
     waitForPosts: tool({
       description:
-        'Wait for the posts writePosts started, as a card showing their progress. Returns each post with the problems the checks found, any idea that could not be written, and fix: the posts the user chose to have fixed.',
+        'Wait for the posts writePosts started, as a card showing their progress. Returns each post with the problems the checks found, any idea that could not be written, stopped: the ideas whose writing the user stopped on the card, and fix: the posts the user chose to have fixed.',
       inputSchema: z.object({
         ideaIds: z.array(uuid).min(1).max(MAX_PICKED_IDEAS)
       }),
@@ -659,6 +697,8 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
         failed: z
           .array(z.object({ ideaId: uuid, error: z.string().max(500) }))
           .max(MAX_PICKED_IDEAS),
+        /** Ideas whose writing the user stopped: no post was made, and it is not a failure. */
+        stopped: z.array(uuid).max(MAX_PICKED_IDEAS).optional(),
         /** Posts the user chose to have fixed: call revisePost for each. */
         fix: z.array(uuid).max(40).optional()
       })
@@ -677,13 +717,21 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
           .describe(
             'What to change, for a rewrite the user asked for in the chat. Leave out for posts they chose to fix or change on a card.'
           ),
-        skillIds: skillIdsInput
+        skillIds: z
+          .array(uuid)
+          .max(30)
+          .optional()
+          .describe(
+            "Only when the user asks for particular skills: their skillIds from listSkills, used with the post's own. Leave out otherwise."
+          )
       }),
       execute: safely(
         'revisePost',
         async ({ postId, instruction: suggested, skillIds }, { toolCallId }) => {
           const post = await getPostDetailForActor(actor, postId)
           if (!post) return { error: 'Post not found.' }
+          const refused = refusalOf(await rewriteProblems(actor, postId))
+          if (refused) return { error: refused }
           // What the user approved, not Kavi's words: the change they typed
           // or "fix the problems" from an earlier card, else this call's
           // card, as they left it.
@@ -706,7 +754,7 @@ export function contentTools(ctx: ContentToolContext): ToolSet {
             if (!chosen) return { error: 'Say what to change in the post.' }
             instruction = chosen
           }
-          const skills = await skillChoiceOf(accountId, skillIds)
+          const skills = await rewriteSkills(accountId, postId, skillIds)
           ctx.schedule(async () => {
             try {
               await regeneratePostForActor(

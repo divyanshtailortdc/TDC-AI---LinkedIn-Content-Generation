@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn'
 import { AlertTriangle, ArrowUpRight, Wrench } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
+import { FieldError } from './generation-check'
 import { Card, CheckBox, LINK_CLASS, TextButton, plural } from './tool-line'
 
 export interface FixablePost {
@@ -38,6 +39,7 @@ export function FixChoice({
   onAnswer: (fix: string[]) => void
 }) {
   const [ticked, setTicked] = useState<string[]>([])
+  const [tried, setTried] = useState(false)
   const toggle = (id: string) =>
     setTicked(now =>
       now.includes(id) ? now.filter(x => x !== id) : [...now, id]
@@ -61,8 +63,10 @@ export function FixChoice({
           <Button
             type="button"
             size="sm"
-            disabled={busy || ticked.length === 0}
-            onClick={() => onAnswer(ticked)}
+            disabled={busy}
+            onClick={() =>
+              ticked.length > 0 ? onAnswer(ticked) : setTried(true)
+            }
           >
             <Wrench aria-hidden className="h-3.5 w-3.5" />
             {ticked.length > 0 ? `Fix ${plural(ticked.length, 'post')}` : 'Fix'}
@@ -136,6 +140,9 @@ export function FixChoice({
           )
         })}
       </ul>
+      {tried && ticked.length === 0 && (
+        <FieldError>Tick at least one post to fix, or keep them as they are.</FieldError>
+      )}
     </Card>
   )
 }
