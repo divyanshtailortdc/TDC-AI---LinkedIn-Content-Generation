@@ -6,3 +6,6 @@ export const THEME_SETTINGS_PATH = '/settings/theme'
 
 /** Settings → Integrations, where the user connects platforms to publish to. */
 export const INTEGRATIONS_SETTINGS_PATH = '/settings/integrations'
+
+/** Settings → Email: the weekly results email. */
+export const EMAIL_SETTINGS_PATH = '/settings/email'

@@ -27,6 +27,7 @@ import {
   WEB_PAGE_CTA
 } from '../blog-drafting/prompt'
 import { frameEvidenceText } from '../shared/evidence'
+import type { SearchLearning, SearchQueryRow } from '@/lib/search-console/types'
 
 /**
  * The planner's prompt. Its instructions are the writer's own
@@ -50,6 +51,12 @@ export type BlogPlanInput = {
   questions?: SearchQuestion[]
   /** What readers type for the topic, when the brief gave no keyword. */
   phrases?: string[]
+  /**
+   * What Google search already shows the author's blogs for (Search
+   * Console): this piece's own searches once it is published, and those
+   * that find their other blogs. Absent or null: nothing was read.
+   */
+  searchLearning?: SearchLearning | null
   /** False: the piece keeps the pictures it has; plan none. Absent: plan them. */
   newPictures?: boolean
   /**
@@ -98,6 +105,46 @@ export function renderSearchQuestions(questions: SearchQuestion[]): string {
     .join('\n')
 }
 
+const searchNumbers = (q: SearchQueryRow) =>
+  [
+    `${q.impressions} ${q.impressions === 1 ? 'impression' : 'impressions'}`,
+    `${q.clicks} ${q.clicks === 1 ? 'click' : 'clicks'}`,
+    q.position === null ? '' : `position ${q.position.toFixed(1)}`
+  ]
+    .filter(Boolean)
+    .join(', ')
+
+/**
+ * What Google search shows the author's blogs for, as the planner reads it:
+ * searches (data, never facts), with what to do with them. Empty with
+ * nothing read, so plans without Search Console read as before.
+ */
+export function renderSearchLearning(learning: SearchLearning | null | undefined): string {
+  if (!learning || (learning.page.length === 0 && learning.site.length === 0)) return ''
+  return [
+    "WHAT GOOGLE SEARCH ALREADY SHOWS THE AUTHOR'S BLOGS FOR — from their Search Console, the last four weeks. Searches people typed, not facts",
+    learning.page.length > 0
+      ? [
+          'Searches that show this piece now (it is published):',
+          ...learning.page.slice(0, 10).map(q => `- "${frameEvidenceText(q.query, 120)}" (${searchNumbers(q)})`),
+          "Keep these readers' searches answered: keep the headings and FAQ questions that match them, and answer more directly the ones it shows for but is rarely clicked on (position 5-20, few clicks). Change the primary keyword only when the request asks for it."
+        ].join('\n')
+      : '',
+    learning.site.length > 0
+      ? [
+          "Searches that bring readers to the author's other blogs:",
+          ...learning.site.map(
+            q =>
+              `- "${frameEvidenceText(q.query, 120)}" finds "${frameEvidenceText(q.title, 120)}" (${searchNumbers(q)})`
+          ),
+          'Where one of these fits this topic, use it as a heading, an FAQ question or a secondary keyword. Never choose as the primary keyword a search another of these blogs already shows for at position 10 or better: the two pages would compete. When that blog is among the pages listed below, link to it where it fits instead. Ignore the searches that do not fit this topic.'
+        ].join('\n')
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 function renderCandidates(candidates: LinkCandidate[]): string {
   if (candidates.length === 0) return 'None: leave internalLinks empty.'
   return candidates
@@ -130,6 +177,7 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
   const pictures =
     input.newPictures === false ? '0' : pictureRange(kind, brief.length, own.length)
   const ownBlock = renderOwnPictures(input)
+  const learned = renderSearchLearning(input.searchLearning)
   return [
     `Plan the ${pieceName(kind)} described below. Do not write it yet: decide what it says, how it is built, and which source backs each claim. A writer will follow this plan.`,
     '',
@@ -166,6 +214,7 @@ export function buildPlanPrompt(input: BlogPlanInput): string {
     'QUESTIONS PEOPLE SEARCH ABOUT THIS TOPIC — real searches; use them for headings and the FAQ. They are not facts: their answers come from the sources only',
     renderSearchQuestions(questions),
     '',
+    learned ? `${learned}\n` : '',
     "PAGES OF THE AUTHOR'S SITE AND BLOG THE PIECE COULD LINK TO",
     renderCandidates(candidates),
     '',

@@ -61,7 +61,19 @@ export type ReferenceKind = (typeof REFERENCE_KINDS)[number]
  * engine's copy (search), the page itself (page: articles only), or typed
  * in by the user (pasted).
  */
-export type ReferenceVia = 'oembed' | 'search' | 'page' | 'pasted'
+export type ReferenceVia = 'oembed' | 'search' | 'page' | 'pasted' | 'own'
+
+/**
+ * The author's own published post, shared from Performance ("More like
+ * this"): 'like' writes a new post built the same way, 'adapt' the same post
+ * for another platform. Its stories and numbers are the author's.
+ */
+export type OwnPostRef = {
+  postId: string
+  mode: 'like' | 'adapt'
+  /** Its result against its platform's usual (2.1 is 2.1×), when ranked. */
+  relative: number | null
+}
 
 export type ReferencePost = {
   /** The link as shared, tidied (https, no tracking parameters). */
@@ -90,6 +102,8 @@ export type ReferencePost = {
    * read it when the idea was made; drafting copies the build, not the words.
    */
   structure?: string
+  /** Set when it is the author's own post (OwnPostRef); absent for anyone else's. */
+  own?: OwnPostRef
 }
 
 /** Longest reference text kept and shown to the model: a long article is cut. */
@@ -101,4 +115,6 @@ export const REFERENCE_TEXT_MIN = 20
 /** Where a shared post is and what it is, without its text: what idea cards show. */
 export type SharedPostRef = Pick<ReferencePost, 'url' | 'source' | 'kind'> & {
   author?: string | null
+  /** The author's own post (More like this), not someone else's. */
+  own?: boolean | null
 }

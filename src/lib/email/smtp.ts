@@ -25,6 +25,8 @@ export type OutgoingEmail = {
   subject: string
   html: string
   text: string
+  /** Extra headers, such as List-Unsubscribe on the weekly results email. */
+  headers?: Record<string, string>
 }
 
 /** Where email goes and how; smtpSettings() reads them from env. */

@@ -151,16 +151,24 @@ const POST_TYPE_LABELS: Record<PerformancePost['postType'], string> = {
   video: 'Video'
 }
 
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** Parts of the day, by the hour they start. */
-const DAY_PARTS: Array<{ key: string; label: string; from: number; to: number }> = [
+export type DayPart = { key: string; label: string; from: number; to: number }
+
+/** Parts of the day, by the hour they start; night runs past midnight to 5. */
+export const DAY_PARTS: DayPart[] = [
   { key: 'morning', label: 'Morning (5–11)', from: 5, to: 11 },
   { key: 'midday', label: 'Midday (11–14)', from: 11, to: 14 },
   { key: 'afternoon', label: 'Afternoon (14–17)', from: 14, to: 17 },
   { key: 'evening', label: 'Evening (17–21)', from: 17, to: 21 },
   { key: 'night', label: 'Night (21–5)', from: 21, to: 29 }
 ]
+
+/** The part of the day an hour (0–23) falls in. */
+export function dayPartOf(hour: number): DayPart {
+  const h = hour < 5 ? hour + 24 : hour
+  return DAY_PARTS.find(p => h >= p.from && h < p.to) ?? DAY_PARTS[4]!
+}
 
 /** The weekday (0 = Sunday) and hour a moment falls on in a time zone. */
 export function localDayHour(at: Date, timeZone: string): { day: number; hour: number } {
@@ -274,9 +282,7 @@ export function buildStats(
     ),
     byTime: buckets(
       rows.map(r => {
-        const { hour } = localDayHour(r.post.postedAt, timeZone)
-        const h = hour < 5 ? hour + 24 : hour
-        const part = DAY_PARTS.find(p => h >= p.from && h < p.to) ?? DAY_PARTS[4]!
+        const part = dayPartOf(localDayHour(r.post.postedAt, timeZone).hour)
         return { key: part.key, label: part.label, relative: r.relative }
       })
     )

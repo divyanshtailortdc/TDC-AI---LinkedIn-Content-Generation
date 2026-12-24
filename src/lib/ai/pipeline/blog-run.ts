@@ -145,6 +145,7 @@ import { gatherBlogSources, refreshAuthorLinks } from './blog-evidence'
 import { gatherLinkCandidates } from './blog-links'
 import { describeUploadedPicture } from './blog-pictures'
 import { gatherSearchQuestions, type GatheredQuestions } from './blog-questions'
+import { loadSearchLearning } from '@/lib/search-console/store'
 import {
   figureSourcesText,
   readSourcesOnly,
@@ -227,6 +228,8 @@ export type BlogRunDeps = {
   ) => Promise<{ image: BlogImage | null; error?: string; usage: CallUsage }>
   /** Words for a picture the author uploaded; null text when it could not be read. */
   describePicture: typeof describeUploadedPicture
+  /** What Google search shows the identity's blogs for (null: nothing read). */
+  searchLearning: typeof loadSearchLearning
   /** How often to poll the DB for remote cancellation (0 disables). */
   pollClaimMs: number
   now: () => number
@@ -284,6 +287,7 @@ const DEFAULT_DEPS: BlogRunDeps = {
       newId: () => randomUUID()
     }),
   describePicture: describeUploadedPicture,
+  searchLearning: loadSearchLearning,
   pollClaimMs: 4_000,
   now: () => Date.now(),
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -1206,6 +1210,10 @@ export async function runBlogGeneration(
     const links = d
       .gatherLinks(ctx, { blogId: row.id, abortSignal: runAbort.signal })
       .catch(() => ({ candidates: [] as LinkCandidate[], related: [] }))
+    // What Google search shows the identity's blogs for, when it was read.
+    const searchJob = d
+      .searchLearning(row.accountId, { id: row.id, publishedUrl: row.publishedUrl })
+      .catch(() => null)
     // Research is done when there is none yet or new research is asked for.
     // A first generation has none, unless an earlier attempt that failed
     // after its research kept it (failBlogGeneration): the brief is the same.
@@ -1246,6 +1254,7 @@ export async function runBlogGeneration(
       notes.push(...refreshed.notes)
     }
     const { candidates } = await links
+    const searchLearning = await searchJob
     const asked = await questionsJob
     usage = addUsage(usage, asked.usage)
     if (researching) researched.searchQuestions = asked.questions
@@ -1284,6 +1293,7 @@ export async function runBlogGeneration(
             allowedLinks: ownLinks,
             questions: asked.questions,
             phrases: asked.phrases,
+            searchLearning,
             newPictures,
             ...(newPictures &&
               own.pictures.length > 0 && { ownPictures: own.pictures }),

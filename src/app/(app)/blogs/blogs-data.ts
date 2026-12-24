@@ -16,6 +16,8 @@ import type { BlogDestinationId } from '@/lib/blogs/destinations'
 import { docImages, type BlogDoc } from '@/lib/blogs/doc'
 import type { BlogInclude } from '@/lib/blogs/render'
 import { searchResultHost } from '@/lib/blogs/seo'
+import { blogSearchView } from '@/lib/search-console/store'
+import type { BlogSearchView } from '@/lib/search-console/types'
 import { findIdentityBlog } from '@/lib/blogs/store'
 import {
   BLOG_KIND_DEFAULTS,
@@ -278,11 +280,11 @@ export type BlogLabels = {
 export async function loadBlogEditor(
   accountId: string,
   blogId: string
-): Promise<{ blog: BlogEditorBlog; labels: BlogLabels } | null> {
+): Promise<{ blog: BlogEditorBlog; labels: BlogLabels; search: BlogSearchView | null } | null> {
   const blog = await findIdentityBlog(db, accountId, blogId)
   if (!blog) return null
   const audienceId = blog.brief.audience.audienceId
-  const [idea, goal, audience, account, theme, others] = await Promise.all([
+  const [idea, goal, audience, account, theme, others, search] = await Promise.all([
     blog.ideaId
       ? db.query.ideasTable.findFirst({
           columns: { title: true, hook: true },
@@ -327,10 +329,12 @@ export async function loadBlogEditor(
       .from(blogsTable)
       .where(eq(blogsTable.accountId, accountId))
       .orderBy(desc(blogsTable.updatedAt))
-      .limit(40)
+      .limit(40),
+    blogSearchView(accountId, blog)
   ])
   const website = account?.websiteUrl?.trim() || null
   return {
+    search,
     blog: await editorBlogOf(blog),
     labels: {
       idea: idea ? idea.title || idea.hook : null,

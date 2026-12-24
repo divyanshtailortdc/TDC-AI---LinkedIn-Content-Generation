@@ -242,7 +242,13 @@ export const DOCS_NAV: DocNavSection[] = [
         title: 'Integrations',
         icon: 'plug',
         slug: 'settings/integrations',
-        description: 'Connect the accounts your posts are published to.'
+        description: 'Connect the accounts your posts are published to, and Google Search Console.'
+      },
+      {
+        title: 'Email',
+        icon: 'mail',
+        slug: 'settings/email',
+        description: 'The weekly results email.'
       },
       {
         title: 'Theme',

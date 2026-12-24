@@ -119,6 +119,9 @@ describe('every API route checks the session first', () => {
     .filter(file => !file.includes(`${path.sep}publishing-media${path.sep}`))
     // Called by Bundle.social with a signed body; checked below instead.
     .filter(file => !file.includes(`${path.sep}webhooks${path.sep}bundle-social${path.sep}`))
+    // Opened from the weekly email without signing in: its token is the
+    // key, and it can only turn that email off; checked below instead.
+    .filter(file => !file.includes(`${path.sep}email${path.sep}unsubscribe${path.sep}`))
     // The help pages' text, for docs search: as public as /docs itself, and
     // reads no account data. (Search by meaning, /api/docs/search, is checked.)
     .filter(
@@ -200,6 +203,20 @@ describe('the Bundle.social webhook checks its signature first', () => {
       })
     }
   }
+})
+
+describe('the unsubscribe link can only turn the weekly email off', () => {
+  const file = path.join(SRC, 'app', 'api', 'email', 'unsubscribe', 'route.ts')
+  const text = fs.readFileSync(file, 'utf8')
+
+  it('acts only through the token, and imports nothing else that reads or writes data', () => {
+    const imports = [...text.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1])
+    assert.deepStrictEqual(imports.sort(), ['@/lib/performance/weekly-digest', '@/lib/settings-path'])
+    assert.match(text, /import \{ unsubscribeWeekly \} from '@\/lib\/performance\/weekly-digest'/)
+    // GET only shows the button: mail scanners open links.
+    const get = text.slice(text.indexOf('export function GET'), text.indexOf('export async function POST'))
+    assert.ok(!get.includes('unsubscribeWeekly'), 'GET must not unsubscribe')
+  })
 })
 
 describe('every cron route checks its secret first', () => {

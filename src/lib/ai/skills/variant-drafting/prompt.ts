@@ -261,12 +261,25 @@ function renderExemplars(ctx: GenerationContext, spec: FormatSpec): string {
     .join('\n\n')}`
 }
 
+/**
+ * A new post built like the author's own post that did well on this same
+ * platform keeps near that post's length (src/lib/performance/repeat.ts):
+ * the length was part of what worked. Null otherwise.
+ */
+function ownPostLength(spec: FormatSpec, idea?: { reference?: Idea['reference'] }): number | null {
+  const ref = idea?.reference
+  if (!ref?.own || ref.own.mode !== 'like' || ref.source !== spec.platform || spec.structure !== 'single') return null
+  return Math.min(spec.limits.maxChars, Math.max(80, ref.text.length))
+}
+
 function renderProduceList(
   ctx: GenerationContext,
   spec: FormatSpec,
   media?: MediaPlan,
   /** Their posts on this platform were analyzed (WHAT THEIR … ALREADY LOOKS LIKE). */
-  analyzed = false
+  analyzed = false,
+  /** ownPostLength: the length to aim for in place of the format's. */
+  ownLength: number | null = null
 ): string {
   const hashtags =
     spec.hashtags === 'voice'
@@ -309,7 +322,7 @@ ${spec.platform === 'youtube' ? '3. title — at most 100 characters: exactly wh
   const fold = spec.limits.foldChars
   return `Produce:
 1. hook — the opening line${fold ? `, a complete thought within ${fold} characters` : ''}
-2. body — the rest of the post; do not repeat the hook. Hook, body, call to action and hashtags together about ${spec.limits.targetChars} characters${analyzed ? `, and no longer than their own ${PLATFORMS[spec.platform].label} captions run (see what their ${PLATFORMS[spec.platform].label} already looks like): an account that posts one-liners gets a short caption` : ''}, never over ${spec.limits.maxChars}
+2. body — the rest of the post; do not repeat the hook. Hook, body, call to action and hashtags together about ${ownLength ?? spec.limits.targetChars} characters${ownLength ? ", the length of the author's own post this one is built like" : analyzed ? `, and no longer than their own ${PLATFORMS[spec.platform].label} captions run (see what their ${PLATFORMS[spec.platform].label} already looks like): an account that posts one-liners gets a short caption` : ''}, never over ${spec.limits.maxChars}
 3. cta — ${cta}
 4. linkComment — as the link rule above says
 5. hashtags — ${hashtags}, without the # symbol
@@ -361,7 +374,7 @@ export function buildFormatPrompt(
    * or illustrate differently from the author's recent posts.
    */
   options: {
-    idea?: Pick<Idea, 'id' | 'supportingEvidence'>
+    idea?: Pick<Idea, 'id' | 'supportingEvidence'> & { reference?: Idea['reference'] }
     variety?: boolean
     fromVersions?: boolean
   } = {}
@@ -464,7 +477,7 @@ export function buildFormatPrompt(
     ...(performed ? ['', performed] : []),
     ...(exemplars ? ['', exemplars] : []),
     '',
-    renderProduceList(ctx, spec, media, Boolean(profile))
+    renderProduceList(ctx, spec, media, Boolean(profile), ownPostLength(spec, options.idea))
   ]
   return lines.join('\n')
 }

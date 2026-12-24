@@ -14,12 +14,15 @@ import type { LintFinding } from '@/lib/lint/run-linter'
 import { AlertTriangle, CircleCheck, CircleX, Info } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { KeywordInput } from '../keyword-input'
+import { SearchResultsSection } from './search-results-section'
+import type { BlogSearchView } from '@/lib/search-console/types'
 
 /**
  * The SEO side of the blog: its meta title and description, slug and
  * keywords, how it shows in search results, the SEO checklist (live, as the
  * text changes) and the other checks from its last save, in four groups:
- * accuracy, sources, writing, and search & AI answers.
+ * accuracy, sources, writing, and search & AI answers. Once published, how
+ * it does in Google search comes first.
  */
 export function SeoPanel({
   edit,
@@ -28,9 +31,12 @@ export function SeoPanel({
   liveChecks,
   savedChecks,
   notes,
-  site
+  site,
+  search
 }: {
   edit: BlogEdit
+  /** How the published blog does in Google search; null before it is published. */
+  search: BlogSearchView | null
   onChange: (patch: Partial<BlogEdit>) => void
   disabled: boolean
   /** The identity's site for the search preview, e.g. "tdccommerce.com". */
@@ -52,6 +58,7 @@ export function SeoPanel({
   })).filter(entry => entry.findings.length > 0)
   return (
     <div className="space-y-6">
+      {search && <SearchResultsSection search={search} />}
       <section className="space-y-4">
         <CountedField
           label="Meta title"

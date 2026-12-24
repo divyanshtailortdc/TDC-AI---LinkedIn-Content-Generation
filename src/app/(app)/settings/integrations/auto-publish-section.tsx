@@ -8,11 +8,19 @@ import { FIELD_CLASS } from '@/components/ui/field'
 import { cn } from '@/lib/cn'
 import { useHasMounted } from '@/lib/hooks/use-has-mounted'
 import type { PlatformSpec } from '@/lib/platforms'
+import type { PostingTimeSuggestion } from '@/lib/performance/posting-time'
 import type { ConnectionSummary } from '@/lib/publishing/connection'
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock, Clock } from 'lucide-react'
 import Link from 'next/link'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { suggestPlatformPostingTime } from '../../performance/actions'
 import { saveAutoPublish } from './actions'
+
+/** "21:00" as the viewer's clock shows `iso`, for a time field. */
+const localTimeValue = (iso: string) => {
+  const d = new Date(iso)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
 
 const STATUS = {
   connected: {
@@ -56,6 +64,18 @@ export function AutoPublishSection({
   const [time, setTime] = useState(connection.autoPublishTime)
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  // When this network's posts do best for the identity, once its results say.
+  const [suggestion, setSuggestion] = useState<PostingTimeSuggestion | null>(null)
+  useEffect(() => {
+    let live = true
+    suggestPlatformPostingTime(platform.id)
+      .then(s => live && setSuggestion(s))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [platform.id])
+  const suggestedTime = suggestion && mounted ? localTimeValue(suggestion.at) : null
 
   // The viewer's zone, which a save stores; before mount, the saved one.
   const zone = mounted
@@ -187,6 +207,17 @@ export function AutoPublishSection({
             onChange={e => setTime(e.target.value)}
             className={cn(FIELD_CLASS, 'h-8 w-auto px-2 py-1')}
           />
+          {suggestedTime && suggestedTime !== time && (
+            <button
+              type="button"
+              onClick={() => setTime(suggestedTime)}
+              title={`${suggestion!.text} (${suggestion!.timeZone}). ${suggestion!.basis}`}
+              className="text-brand-strong hover:bg-brand/10 inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium"
+            >
+              <Clock aria-hidden className="h-3.5 w-3.5" />
+              Use best time ({suggestedTime})
+            </button>
+          )}
           {/* The zone in use until a save stores the viewer's own. */}
           {(savedZone ?? zone) && (
             <span className="text-muted text-xs">

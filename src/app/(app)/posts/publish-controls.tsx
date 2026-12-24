@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Loader2,
   Trash2,
@@ -34,6 +35,8 @@ import {
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useEffect, useEffectEvent, useId, useState } from 'react'
+import { suggestPostingTime } from '../performance/actions'
+import type { PostingTimeSuggestion } from '@/lib/performance/posting-time'
 import {
   cancelPostPublication,
   deletePostFromPlatform,
@@ -42,14 +45,27 @@ import {
   schedulePostPublication
 } from './publish-actions'
 
-/** A datetime-local value an hour from now, in the viewer's zone. */
-function inAnHour(): string {
-  const d = new Date(Date.now() + 60 * 60_000)
-  d.setSeconds(0, 0)
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000)
+/** A moment as a datetime-local field holds it, in the viewer's zone. */
+function localInputValue(d: Date): string {
+  const at = new Date(d)
+  at.setSeconds(0, 0)
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000)
     .toISOString()
     .slice(0, 16)
 }
+
+/** A datetime-local value an hour from now, in the viewer's zone. */
+const inAnHour = () => localInputValue(new Date(Date.now() + 60 * 60_000))
+
+/** "Tue 23 Dec, 9:00 PM", in the viewer's zone. */
+const suggestionLabel = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit'
+  })
 
 /**
  * Connect (or Reconnect) the account a post is published to, in place of
@@ -205,6 +221,8 @@ function PublishControlsInner({
   const firstPost = Boolean(review && onboarding && !onboarding.view.progress.complete)
   const [scheduling, setScheduling] = useState(false)
   const [scheduleAt, setScheduleAt] = useState('')
+  // When this platform's posts do best, offered beside the time field.
+  const [suggestion, setSuggestion] = useState<PostingTimeSuggestion | null>(null)
 
   // The worker publishes (and retries) without this page: while it has the
   // post, or a retry is due, the publication is re-read so its outcome shows.
@@ -596,6 +614,17 @@ function PublishControlsInner({
               onChange={e => setScheduleAt(e.target.value)}
               className={cn(FIELD_CLASS, 'bg-surface h-8 w-auto px-2 py-1 text-xs')}
             />
+            {suggestion && (
+              <button
+                type="button"
+                onClick={() => setScheduleAt(localInputValue(new Date(suggestion.at)))}
+                title={`${suggestion.text} (${suggestion.timeZone}). ${suggestion.basis}`}
+                className="text-brand-strong hover:bg-brand/10 inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-[12px] font-medium"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                Best time: {suggestionLabel(suggestion.at)}
+              </button>
+            )}
             <button
               type="submit"
               disabled={busy || !scheduleAt || textReplacing || Boolean(otherVersionShown)}
@@ -646,6 +675,10 @@ function PublishControlsInner({
                 if (blockedByTextOnScreen()) return
                 setScheduleAt(inAnHour())
                 setScheduling(true)
+                setSuggestion(null)
+                suggestPostingTime(postId)
+                  .then(setSuggestion)
+                  .catch(() => setSuggestion(null))
               }}
               className={`${SMALL_BUTTON} border-border text-foreground hover:bg-surface-hover border`}
             >

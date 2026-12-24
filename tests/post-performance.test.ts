@@ -28,7 +28,22 @@ import {
   renderPerformanceForIdeas,
   renderPerformanceForPosts
 } from '../src/lib/performance/render'
+import {
+  bestPostingTime,
+  describePostingTime,
+  formatClock,
+  nextPostingSlot,
+  postingTimeBasis
+} from '../src/lib/performance/timing'
 import type { PerformanceContext } from '../src/lib/performance/types'
+import {
+  identityHasNews,
+  isWeeklySendTime,
+  weeklyLines,
+  weeklySubject,
+  type WeeklyIdentity
+} from '../src/lib/performance/weekly'
+import { weeklyResultsEmail } from '../src/lib/email/templates'
 import { getPostMetrics } from '../src/lib/publishing/buffer/api'
 import { PlatformApiError } from '../src/lib/publishing/errors'
 import { goldenCases } from './fixtures/generation'
@@ -415,5 +430,131 @@ describe("post performance: reading Buffer's results", () => {
       ),
       (err: unknown) => err instanceof PlatformApiError && err.code === 'missing_permission'
     )
+  })
+})
+
+describe('post performance: best time to post', () => {
+  // December in Chicago is UTC-6. 1 December 2026 is a Tuesday.
+  const zone = 'America/Chicago'
+  const at = (iso: string) => new Date(iso)
+  const rate = (r: number) => metrics({ impressions: 1000, reactions: r * 10 })
+  const evening = [
+    post({ postedAt: at('2026-12-02T00:00:00Z'), metrics: rate(6) }), // Tue 18:00
+    post({ postedAt: at('2026-12-09T01:00:00Z'), metrics: rate(6) }), // Tue 19:00
+    post({ postedAt: at('2026-12-04T00:00:00Z'), metrics: rate(6) }), // Thu 18:00
+    post({ postedAt: at('2026-12-11T01:00:00Z'), metrics: rate(6) }) // Thu 19:00
+  ]
+  const morning = [
+    post({ postedAt: at('2026-12-07T14:00:00Z'), metrics: rate(2) }), // Mon 8:00
+    post({ postedAt: at('2026-12-02T14:00:00Z'), metrics: rate(2) }), // Wed 8:00
+    post({ postedAt: at('2026-12-04T15:00:00Z'), metrics: rate(2) }) // Fri 9:00
+  ]
+  const midday = [
+    post({ postedAt: at('2026-12-14T18:00:00Z'), metrics: rate(3) }), // Mon 12:00
+    post({ postedAt: at('2026-12-09T18:00:00Z'), metrics: rate(3) }), // Wed 12:00
+    post({ postedAt: at('2026-12-11T18:00:00Z'), metrics: rate(3) }) // Fri 12:00
+  ]
+  const all = [...evening, ...morning, ...midday]
+
+  it('suggests the hour the clearly better part of the day went out, and its weekdays', () => {
+    const time = bestPostingTime(all, rankPosts(all, NOW), zone)
+    assert.ok(time)
+    assert.equal(time.part.key, 'evening')
+    assert.equal(time.part.posts, 4)
+    assert.deepEqual([time.hour, time.minute], [18, 30])
+    assert.deepEqual(time.days.map(d => d.day), [2, 4])
+    assert.equal(describePostingTime(time), 'Tuesdays or Thursdays around 6:30 PM')
+    assert.match(postingTimeBasis(time), /^Evening posts did 1\.98× the usual \(4 posts\); Tuesdays 1\.98× \(2\)/)
+    // Monday 06:00 in Chicago: the next Tuesday evening.
+    assert.equal(nextPostingSlot(time, NOW)?.toISOString(), '2026-12-23T00:30:00.000Z')
+  })
+
+  it('suggests nothing without enough posts, a clear lead, or enough posts in the lead', () => {
+    const few = all.slice(0, 7)
+    assert.equal(bestPostingTime(few, rankPosts(few, NOW), zone), null, 'under eight ranked posts')
+    const even = all.map(p => ({ ...p, metrics: rate(3) }))
+    assert.equal(bestPostingTime(even, rankPosts(even, NOW), zone), null, 'no part of the day leads')
+    const twoEvening = [...evening.slice(0, 2), ...morning, ...midday]
+    assert.equal(bestPostingTime(twoEvening, rankPosts(twoEvening, NOW), zone), null, 'two posts are not a pattern')
+  })
+
+  it('reads an unknown time zone as UTC, and writes the clock plainly', () => {
+    const time = bestPostingTime(all, rankPosts(all, NOW), 'Not/AZone')
+    assert.equal(time?.timeZone, 'UTC')
+    assert.equal(formatClock(0, 0), '12 AM')
+    assert.equal(formatClock(12, 30), '12:30 PM')
+    assert.equal(formatClock(21, 0), '9 PM')
+  })
+})
+
+describe('post performance: the weekly results email', () => {
+  const week = (w: Partial<WeeklyIdentity>): WeeklyIdentity => ({
+    accountId: 'a1',
+    name: 'Northwind',
+    published: [],
+    best: null,
+    needResults: 0,
+    lessons: [],
+    bestTimes: [],
+    search: null,
+    ...w
+  })
+  const busy = week({
+    published: [
+      { platform: 'linkedin', count: 3 },
+      { platform: 'instagram', count: 1 }
+    ],
+    best: { hook: 'A retailer paid one invoice <three> times.', platform: 'linkedin', relative: 2.1, numbers: '2.4k\u00a0impressions' },
+    lessons: [{ platform: 'linkedin', direction: 'do', lesson: 'Open on one concrete case.' }],
+    bestTimes: [{ platform: 'linkedin', text: 'Tuesdays around 9 AM' }],
+    search: { clicks: 34, impressions: 1200, top: { title: 'Freight audits', clicks: 20, impressions: 700 } },
+    needResults: 1
+  })
+
+  it('writes one line per kind of news, in order', () => {
+    assert.deepEqual(
+      weeklyLines(busy).map(l => `${l.label}: ${l.text}`),
+      [
+        'Published: 3 LinkedIn posts and 1 Instagram post in the last seven days.',
+        'Best recent post: “A retailer paid one invoice <three> times.” did 2.1× the usual on LinkedIn (2.4k impressions).',
+        'Do more on LinkedIn: Open on one concrete case.',
+        'Best time on LinkedIn: Tuesdays around 9 AM.',
+        'Google search: 1.2k impressions and 34 clicks in the last seven days. Top blog: “Freight audits” (20 clicks).',
+        'Waiting: 1 post out for two days or more has no results yet. Add them so the lessons can use them.'
+      ]
+    )
+    assert.equal(weeklySubject([busy]), 'Your week: one post did 2.1× the usual')
+  })
+
+  it('stays quiet without news: a best time or posts waiting are not enough', () => {
+    const quiet = week({ needResults: 4, bestTimes: [{ platform: 'linkedin', text: 'Any day around 9 AM' }] })
+    assert.equal(identityHasNews(quiet), false)
+    assert.equal(identityHasNews(week({ search: { clicks: 0, impressions: 0, top: null } })), false)
+    assert.equal(identityHasNews(busy), true)
+  })
+
+  it('escapes what posts say, leaves out identities without news, and links to unsubscribe', () => {
+    const email = weeklyResultsEmail({
+      userName: 'Ayla Stone',
+      identities: [busy, week({ name: 'Quiet Co' })],
+      performanceUrl: 'https://app.test/performance',
+      settingsUrl: 'https://app.test/settings/email',
+      unsubscribeUrl: 'https://app.test/api/email/unsubscribe?token=abc'
+    })
+    assert.ok(email.html.includes('&lt;three&gt;'))
+    assert.ok(!email.html.includes('<three>'))
+    assert.ok(!email.html.includes('Quiet Co'))
+    assert.ok(email.html.includes('Hi Ayla, here is how your posts did this week'))
+    assert.ok(email.html.includes('href="https://app.test/api/email/unsubscribe?token=abc"'))
+    assert.ok(email.text.includes('NORTHWIND\nPublished: 3 LinkedIn posts'))
+  })
+
+  it('goes out on Monday morning in the user’s zone', () => {
+    // Monday 21 December 2026, 14:00 UTC: 08:00 in Chicago, 19:30 in Kolkata.
+    const monday = new Date('2026-12-21T14:00:00Z')
+    assert.equal(isWeeklySendTime(monday, 'America/Chicago'), true)
+    assert.equal(isWeeklySendTime(monday, 'Asia/Kolkata'), true)
+    assert.equal(isWeeklySendTime(monday, 'Asia/Tokyo'), false, 'already Monday 23:00 there')
+    assert.equal(isWeeklySendTime(new Date('2026-12-21T13:00:00Z'), 'America/Chicago'), false, 'before 8 in the morning')
   })
 })

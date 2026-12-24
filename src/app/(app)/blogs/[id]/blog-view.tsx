@@ -2,6 +2,7 @@
 
 import { PageHeader } from '@/components/page-header'
 import { blogViewKey, isBlogCancelled } from '@/lib/blogs/types'
+import type { BlogSearchView } from '@/lib/search-console/types'
 import { useRouter } from 'next/navigation'
 import { useCallback } from 'react'
 import type { BlogEditorBlog, BlogLabels } from '../blogs-data'
@@ -14,10 +15,13 @@ import { BlogProgress } from './blog-progress'
  */
 export function BlogView({
   initial,
-  labels
+  labels,
+  search
 }: {
   initial: BlogEditorBlog
   labels: BlogLabels
+  /** How it does in Google search, once published. */
+  search: BlogSearchView | null
 }) {
   const router = useRouter()
   const refresh = useCallback(() => router.refresh(), [router])
@@ -65,6 +69,11 @@ export function BlogView({
   // Keyed by the version it shows and the run it is in: a finished, failed
   // or stopped run (refreshed from the server) opens the editor afresh.
   return (
-    <BlogEditor key={blogViewKey(initial)} initial={initial} labels={labels} />
+    <BlogEditor
+      key={blogViewKey(initial)}
+      initial={initial}
+      labels={labels}
+      search={search}
+    />
   )
 }
