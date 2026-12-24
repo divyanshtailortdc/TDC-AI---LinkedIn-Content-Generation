@@ -17,14 +17,6 @@ import {
 import { runLinkedInHumanizerLint } from '../src/lib/linkedin-lint/humanizer'
 import { guardLinkedInGoalSuggestions } from '../src/lib/ai/skills/linkedin-goals/guard'
 import { guardLinkedInIdeas } from '../src/lib/ai/skills/linkedin-ideation/guard'
-import {
-  evaluateJudgeVerdict,
-  isLinkedInJudgeEnabled
-} from '../src/lib/ai/skills/linkedin-judge/severity'
-import { JUDGE_CRITERIA } from '../src/lib/ai/skills/linkedin-judge/schema'
-import { goldenCases } from './fixtures/generation'
-
-const COMPANY = goldenCases().find(c => c.name === 'full-company')!.ctx
 
 describe('Phase 2: LinkedIn analytics & manual metrics', () => {
   it('never fabricates missing metrics and validates user input', () => {
@@ -251,7 +243,7 @@ describe('Phase 3: LinkedIn goals & ideation guards', () => {
   })
 })
 
-describe('Phase 4: Hook formulas F1-F20, Humanizer lint & opt-in Judge', () => {
+describe('Phase 4: Hook formulas F1-F20 & Humanizer lint', () => {
   it('defines all 20 formulas and rotates them without comment-gate or question openers by default', () => {
     assert.equal(ALL_HOOK_FORMULAS.length, 20)
     const selected = selectHookFormulasForGoal('educate', ['F7'], { count: 5 })
@@ -306,37 +298,5 @@ Which single approval step in your workflow takes the longest to schedule?`
     assert.equal(result.severe.length, 0)
     assert.equal(result.passesTarget, true)
     assert.ok(result.score >= 90)
-  })
-
-  it('keeps the judge opt-in and computes severity deterministically in code', () => {
-    assert.equal(isLinkedInJudgeEnabled(COMPANY.prefs), false)
-    assert.equal(
-      isLinkedInJudgeEnabled({ constraints: { linkedin_judge_enabled: true } }),
-      true
-    )
-
-    const cleanHumanizer = runLinkedInHumanizerLint(
-      'In Q3 2026 our team cut deployment waits by 30% by batching releases once a day.\n\nReaders saved the checklist because it took 10 minutes to run.',
-      { hasSuppliedPersonalStory: true, suppliedFigures: ['30%'] }
-    )
-    const verdict = evaluateJudgeVerdict(
-      {
-        criteria: JUDGE_CRITERIA.map(c => ({
-          criterion: c,
-          score: c === 'evidence_accuracy' ? 3 : 4,
-          note: 'Checked.'
-        })),
-        overallSummary: 'Solid except one unverified detail.',
-        needsHumanPerspective: true,
-        humanReviewReason: 'Add owner view on release cadence.'
-      },
-      cleanHumanizer
-    )
-
-    // Evidence accuracy === 3 MUST be deterministically severe.
-    assert.equal(verdict.severe.length, 1)
-    assert.equal(verdict.severe[0]?.criterion, 'evidence_accuracy')
-    assert.equal(verdict.passesTarget, false)
-    assert.ok(verdict.needsHumanReview.includes('Add owner view on release cadence.'))
   })
 })

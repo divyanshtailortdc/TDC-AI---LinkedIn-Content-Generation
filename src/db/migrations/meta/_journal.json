@@ -614,15 +614,22 @@
     {
       "idx": 87,
       "version": "7",
-      "when": 1798008025637,
-      "tag": "0087_post_performance",
+      "when": 1797922554132,
+      "tag": "0087_competitor_intelligence",
       "breakpoints": true
     },
     {
       "idx": 88,
       "version": "7",
-      "when": 1798009249396,
-      "tag": "0088_results_email_search_console",
+      "when": 1798028244721,
+      "tag": "0088_careful_corsair",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798090305887,
+      "tag": "0089_results_email_search_console",
       "breakpoints": true
     }
   ]

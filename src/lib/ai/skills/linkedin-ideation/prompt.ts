@@ -5,6 +5,7 @@ import {
   renderVoiceBlock,
   type GenerationContext
 } from '@/lib/ai/context-blocks'
+import { renderCompetitorIdeationBlock } from '@/lib/competitors/render'
 import { goalServes } from '@/lib/formats'
 import { renderAnalyticsForPrompt } from '@/lib/linkedin-analytics/analyze'
 import { renderPerformanceForIdeas } from '@/lib/performance/render'
@@ -47,6 +48,15 @@ export interface BuildLinkedInIdeationPromptInput {
   recentTopics?: string[]
   recentFormulaIds?: string[]
   targetCount: number
+}
+
+/**
+ * Competitor Intelligence's summary for LinkedIn, when the run carries one
+ * (ctx.competitorIntel); nothing otherwise, so the prompt is unchanged.
+ */
+function competitorLandscape(ctx: GenerationContext): string {
+  const block = renderCompetitorIdeationBlock(ctx.competitorIntel, ['linkedin']).trim()
+  return block ? `\n<competitor_landscape>\n${block}\n</competitor_landscape>\n` : ''
 }
 
 export function buildPrompt(input: BuildLinkedInIdeationPromptInput): string {
@@ -98,7 +108,7 @@ ${renderAnalyticsForPrompt(analyticsReport) || '(No analytics report available.)
 <research_brief>
 ${renderResearchBriefForPrompt(researchBrief, { maxPerSection: 4 }) || '(No cached LinkedIn research brief available.)'}
 </research_brief>
-
+${competitorLandscape(ctx)}
 <knowledge_base>
 ${knowledgeList || '(No active knowledge documents.)'}
 </knowledge_base>

@@ -1,5 +1,6 @@
 'use client'
 
+import { useAiSkillOn } from '@/components/ai-skills-context'
 import { Button } from '@/components/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { PageHeader } from '@/components/page-header'
@@ -140,6 +141,8 @@ export function BlogEditor({
 }) {
   const router = useRouter()
   const [saved, setSaved] = useState(initial)
+  // Skills turned off in Settings → Configurations: "Written with" is hidden.
+  const skillsOn = useAiSkillOn('custom_skills')
   const [draft, setDraft] = useState<BlogEdit>(() => editOf(initial))
   const draftRef = useRef(draft)
   useEffect(() => {
@@ -640,7 +643,7 @@ export function BlogEditor({
                   : 'All changes saved'}
             </span>
             {/* Inline: the description is a paragraph (SkillsUsedNote is one too). */}
-            {saved.skillsUsed && saved.skillsUsed.length > 0 && (
+            {skillsOn && saved.skillsUsed && saved.skillsUsed.length > 0 && (
               <span
                 className="hidden min-w-0 items-center gap-1 truncate sm:inline-flex"
                 title={saved.skillsUsed.map(s => s.name).join(', ')}

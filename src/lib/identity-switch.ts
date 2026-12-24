@@ -2,6 +2,8 @@ import {
   accountsTable,
   audiencesTable,
   brandThemesTable,
+  competitorInsightsTable,
+  competitorsTable,
   goalsTable,
   ideasTable,
   knowledgeDocumentsTable,
@@ -63,7 +65,8 @@ import { activeProviderSql } from '@/lib/publishing/provider-settings'
  *   go with them), the old company's own website in the knowledge base
  *   (with its crawled pages; the new website is crawled after the switch),
  *   profile insights, untouched newsletter suggestions, extra
- *   audiences, the schedule's goal picks, and the brand theme when picked;
+ *   audiences, the schedule's goal picks, the old company's competitors
+ *   and their research, and the brand theme when picked;
  * - kept as they are: posts, publications, runs and their research, and
  *   newsletters the user acted on.
  *
@@ -685,6 +688,15 @@ export async function switchIdentityData(
         .delete(platformInsightsTable)
         .where(inArray(platformInsightsTable.id, clearedIds))
     }
+
+    // The old company's competitors, and the research on them, would go on
+    // steering the new company's ideas and gap analyses.
+    await tx
+      .delete(competitorsTable)
+      .where(eq(competitorsTable.accountId, accountId))
+    await tx
+      .delete(competitorInsightsTable)
+      .where(eq(competitorInsightsTable.accountId, accountId))
 
     const newslettersRemoved = await tx
       .delete(newslettersTable)

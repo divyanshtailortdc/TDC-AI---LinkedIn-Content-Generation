@@ -5,6 +5,7 @@ import { goalServes, PLATFORMS } from '@/lib/formats'
 import { scheduledChannel } from '@/lib/schedule-payload'
 import { dueSlot, WEEKDAY_NAMES } from '@/lib/schedule-time'
 import { and, desc, eq } from 'drizzle-orm'
+import { runCompetitorJobs } from './competitors'
 import { runKnowledgeJobs } from './knowledge'
 import { runLearningPass } from '~/lib/learning/pass'
 import { runPerformancePass } from '~/lib/performance/pass'
@@ -210,7 +211,17 @@ export function startScheduler() {
     },
     { missedExecutionTolerance: 60_000 }
   )
+  // Every 15 minutes: competitor research that is due (src/jobs/competitors.ts).
+  // Only identities with Competitor Intelligence on and competitors added
+  // are read; a refresh is due every week or few, so most ticks do nothing.
+  cron.schedule(
+    '*/15 * * * *',
+    () => {
+      void runCompetitorJobs()
+    },
+    { missedExecutionTolerance: 60_000 }
+  )
   console.info(
-    'Scheduler started: checking schedules every 5 minutes, learning every 10, post results hourly, and the inbox, publishing and knowledge base every minute.'
+    'Scheduler started: checking schedules every 5 minutes, learning every 10, competitor research every 15, post results hourly, and the inbox, publishing and knowledge base every minute.'
   )
 }

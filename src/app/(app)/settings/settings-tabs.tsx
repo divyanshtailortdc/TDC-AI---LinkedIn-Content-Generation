@@ -2,18 +2,20 @@
 
 import { cn } from '@/lib/cn'
 import {
+  CONFIGURATIONS_SETTINGS_PATH,
   EMAIL_SETTINGS_PATH,
   INTEGRATIONS_SETTINGS_PATH,
   SECURITY_SETTINGS_PATH,
   THEME_SETTINGS_PATH
 } from '@/lib/settings-path'
-import { Mail, Paintbrush, Send, ShieldCheck } from 'lucide-react'
+import { Mail, Paintbrush, Send, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 const TABS = [
   { href: SECURITY_SETTINGS_PATH, label: 'Security', icon: ShieldCheck },
   { href: INTEGRATIONS_SETTINGS_PATH, label: 'Integrations', icon: Send },
+  { href: CONFIGURATIONS_SETTINGS_PATH, label: 'Configurations', icon: SlidersHorizontal },
   { href: EMAIL_SETTINGS_PATH, label: 'Email', icon: Mail },
   { href: THEME_SETTINGS_PATH, label: 'Theme', icon: Paintbrush }
 ]

@@ -18,7 +18,18 @@ import {
   type MouseEvent,
   type ReactNode
 } from 'react'
-import { SETUP_STEPS } from './steps'
+import { useAiSkillStates } from '@/components/ai-skills-context'
+import { visibleSetupSteps, type SetupStep } from './steps'
+
+/**
+ * The setup steps this identity sees: a step tied to an AI capability that
+ * is off (Settings → Configurations) is left out of the bar, the step count
+ * and Back/Next.
+ */
+export function useSetupSteps(): SetupStep[] {
+  const states = useAiSkillStates()
+  return useMemo(() => visibleSetupSteps(states), [states])
+}
 
 // ---------------------------------------------------------------------------
 // Save: the step's form hands its save to the header button
@@ -143,6 +154,7 @@ export function SetupStepper({
   draftKey: string
 }) {
   const suggested = useSuggestedSections(draftKey)
+  const steps = useSetupSteps()
 
   return (
     <nav aria-label="Setup steps">
@@ -153,10 +165,10 @@ export function SetupStepper({
       <ol
         className="grid"
         style={{
-          gridTemplateColumns: `repeat(${SETUP_STEPS.length}, minmax(0, 1fr))`
+          gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))`
         }}
       >
-        {SETUP_STEPS.map((step, index) => {
+        {steps.map((step, index) => {
           const active = index === activeIndex
           const Icon = step.icon
           const hasSuggestions = suggested.has(step.key as SetupSection)
@@ -286,8 +298,9 @@ export function SetupFrame({
   cardAction?: ReactNode
   children: ReactNode
 }) {
-  const step = SETUP_STEPS[stepIndex]!
-  const isLast = stepIndex === SETUP_STEPS.length - 1
+  const steps = useSetupSteps()
+  const step = steps[stepIndex] ?? steps[0]!
+  const isLast = stepIndex === steps.length - 1
 
   const saves = useRef(new Set<StepSave>())
   // Whether any form on this step has something to save from the header; a
@@ -505,7 +518,7 @@ export function SetupFrame({
                     {cardAction}
                     {!hideStepCount && (
                       <span className="border-border bg-surface text-foreground shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium">
-                        Step {stepIndex + 1} of {SETUP_STEPS.length}
+                        Step {stepIndex + 1} of {steps.length}
                       </span>
                     )}
                   </div>

@@ -32,6 +32,7 @@ import {
 } from '@/lib/goal-objectives'
 import { goalSuggestionValues, type GoalValues } from '@/lib/settings-merge'
 import { PlatformMark } from '@/components/platform-mark'
+import { useAiSkillOn } from '@/components/ai-skills-context'
 import { SkillPicker, useSkillLibrary } from '@/components/skills/skill-picker'
 import { SKILL_CONTENT_TYPES } from '@/lib/skill-library'
 import { DEFAULT_PLATFORM_ID } from '@/lib/platforms'
@@ -205,6 +206,8 @@ export function GoalsClient({
   // How Suggest Goals was picked: skills first, or straight to suggestions
   // with only the always-on skills (no picker shown).
   const [suggestMode, setSuggestMode] = useState<'skills' | 'direct'>('skills')
+  // Skills turned off in Settings → Configurations: no skill choices here.
+  const skillsOn = useAiSkillOn('custom_skills')
   // The skills the suggestions follow; null until the picker has read them.
   const [suggestSkillIds, setSuggestSkillIds] = useState<string[] | null>(null)
   // Suggested goals ticked to save together, by title
@@ -693,14 +696,18 @@ export function GoalsClient({
                 )
               }
               items={[
-                {
-                  label: 'Suggest by skills',
-                  icon: <Sparkles aria-hidden className="text-accent h-4 w-4" />,
-                  onSelect: () => {
-                    setSuggestMode('skills')
-                    setSuggestOpen(true)
-                  }
-                },
+                ...(skillsOn
+                  ? [
+                      {
+                        label: 'Suggest by skills',
+                        icon: <Sparkles aria-hidden className="text-accent h-4 w-4" />,
+                        onSelect: () => {
+                          setSuggestMode('skills')
+                          setSuggestOpen(true)
+                        }
+                      }
+                    ]
+                  : []),
                 {
                   label: 'Suggest directly',
                   icon: <Zap aria-hidden className="text-accent h-4 w-4" />,
@@ -1143,6 +1150,7 @@ export function GoalsClient({
             </div>
 
             {/* Not a FormField: a label around the picker would steal its clicks. */}
+            {skillsOn && (
             <div className="min-w-0">
               <span className="text-foreground block text-sm font-medium">
                 Skills <span className="text-muted font-normal">(Optional)</span>
@@ -1168,6 +1176,7 @@ export function GoalsClient({
                 disabled={isSubmitting}
               />
             </div>
+            )}
           </div>
 
           <div className="border-border bg-surface-hover/30 flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3.5 sm:px-6">
@@ -1417,7 +1426,7 @@ export function GoalsClient({
                                 No CTA added
                               </span>
                             )}
-                            {(() => {
+                            {skillsOn && (() => {
                               const names = g.skillIds.flatMap(id => {
                                 const skill = skillLibrary.skills.find(
                                   s => s.id === id && s.active

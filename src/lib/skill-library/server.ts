@@ -3,6 +3,7 @@ import 'server-only'
 import { db } from '@/db'
 import { accountsTable, goalsTable, skillsTable, type Skill } from '@/db/schema'
 import { PLATFORM_IDS } from '@/lib/platforms'
+import { loadAiSkills } from '@/lib/ai-skills/server'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import {
   addGoalSkills,
@@ -97,8 +98,9 @@ export async function listGoalSkills(accountId: string): Promise<GoalSkills[]> {
 /**
  * The skills one generation uses (chosenSkills), with those its goals add
  * (addGoalSkills): the same skills loadGenerationContext gives the prompt,
- * for saving as "Written with". Never throws: a piece is still written, as
- * before skills, when they cannot be read.
+ * for saving as "Written with". None while Skills is turned off (Settings →
+ * Configurations). Never throws: a piece is still written, as before
+ * skills, when they cannot be read.
  */
 export async function loadChosenSkills(
   accountId: string,
@@ -107,6 +109,7 @@ export async function loadChosenSkills(
   goalIds: string[] = []
 ): Promise<ActiveSkill[]> {
   try {
+    if (!(await loadAiSkills(accountId)).custom_skills.enabled) return []
     const [library, goals] = await Promise.all([
       listSkills(accountId),
       goalIds.length > 0 ? listGoalSkills(accountId) : Promise.resolve([])

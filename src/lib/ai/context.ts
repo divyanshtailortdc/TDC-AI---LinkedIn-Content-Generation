@@ -29,6 +29,7 @@ import {
   type SkillRecord
 } from '@/lib/skill-library'
 import { listSkills } from '@/lib/skill-library/server'
+import { resolveAiSkills } from '@/lib/ai-skills/registry'
 import { loadReviewHistory } from './review-history'
 import { loadLearningContext } from '@/lib/learning/store'
 import { loadPerformanceContext } from '@/lib/performance/store'
@@ -220,12 +221,15 @@ export async function loadGenerationContext(
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
 
   // The work's skills, plus those picked on the goals it is written for. Only
-  // goals it names: without goalIds it is for no goal in particular.
-  const skills = addGoalSkills(
-    skillLibrary,
-    chosenSkills(skillLibrary, options?.skills),
-    options?.goalIds ? selectedGoals : []
-  )
+  // goals it names: without goalIds it is for no goal in particular. Skills
+  // turned off (Settings → Configurations): none at all, always-on included.
+  const skills = resolveAiSkills(preferences?.aiSkills).custom_skills.enabled
+    ? addGoalSkills(
+        skillLibrary,
+        chosenSkills(skillLibrary, options?.skills),
+        options?.goalIds ? selectedGoals : []
+      )
+    : []
 
   return {
     account,

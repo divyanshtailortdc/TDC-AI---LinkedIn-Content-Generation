@@ -1,6 +1,8 @@
 -- Post performance (src/lib/performance): more of what Buffer reports on
 -- post_metrics, one row per post and source, and what each platform's
--- results taught (performance_insights). Idempotent, like 0082/0083.
+-- results taught (performance_insights). Idempotent: some databases had
+-- these changes applied by hand (as 0085/0087_post_performance) before this
+-- migration was generated.
 CREATE TABLE IF NOT EXISTS "performance_insights" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"account_id" uuid NOT NULL,
